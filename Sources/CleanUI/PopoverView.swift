@@ -1,0 +1,378 @@
+import SwiftUI
+import AppKit
+import CleanCore
+
+/// The menu bar popover. Layout follows `state.phase`: monitoring, asking, cleaning.
+public struct PopoverView: View {
+    let state: AppState
+    let actions: any AppActions
+    /// Called by the Settings button. The scene injects one that opens the settings window.
+    var openSettings: () -> Void
+
+    @State private var confirmingOrb = false
+
+    public init(state: AppState, actions: any AppActions, openSettings: @escaping () -> Void = {}) {
+        self.init(state: state, actions: actions, openSettings: openSettings, confirmingOrb: false)
+    }
+
+    /// `confirmingOrb` starts with the OrbStack confirmation shown (snapshots).
+    init(state: AppState, actions: any AppActions, openSettings: @escaping () -> Void = {}, confirmingOrb: Bool) {
+        self.state = state
+        self.actions = actions
+        self.openSettings = openSettings
+        self._confirmingOrb = State(initialValue: confirmingOrb)
+    }
+
+    private var mode: PopoverMode { PopoverMode.of(state.phase) }
+    private var level: DiskLevel { DiskLevel.of(state.disk, settings: state.settings) }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            switch state.phase {
+            case .asking(let report): askingBody(report)
+            case .cleaning: cleaningBody
+            default: monitoringBody
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(state.disk.map { "\(Format.bytes($0.freeBytes)) free" } ?? "Reading disk…")
+                    .font(.title2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(mode == .asking ? Color.red : Color.primary)
+                Spacer()
+                if mode == .cleaning {
+                    Text("+\(Format.bytes(state.freedThisRun)) so far")
+                        .font(.callout.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.green)
+                } else if let disk = state.disk {
+                    Text("of \(Format.capacity(disk.totalBytes))")
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            CapacityBar(fraction: Format.usedFraction(state.disk), color: level.color)
+            if mode != .cleaning, let line = Texts.statusLine(state.activity) {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+    }
+
+    // MARK: Monitoring
+
+    @ViewBuilder private var monitoringBody: some View {
+        if let notice = Texts.rootNotice(state.rootDaemon) {
+            Notice(systemImage: "lock.shield", tint: .orange, text: notice.text) {
+                Button(notice.button) {
+                    switch notice.action {
+                    case .register: actions.registerRootDaemon()
+                    case .openLoginItems: NSWorkspace.shared.open(Texts.loginItemsURL)
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
+        if let error = state.lastError {
+            Notice(systemImage: "exclamationmark.octagon", tint: .red, text: error) { EmptyView() }
+        }
+
+        VStack(spacing: 0) {
+            ForEach(CleanerID.allCases) { id in
+                if id == .orbstack && confirmingOrb {
+                    orbConfirmRow
+                } else {
+                    monitoringRow(id)
+                }
+                if id != CleanerID.allCases.last { Divider().padding(.leading, 30) }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+
+        HStack {
+            Button("Clean all now") { actions.cleanAllNow() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            Spacer()
+            Button("Settings…") { openSettings() }
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+            if let line = Texts.phaseFooter(state.phase) {
+                Text(line).foregroundStyle(.orange)
+            }
+            HStack {
+                Text(Texts.autoCleanFooter(state.settings))
+                Spacer()
+                Text(Texts.lastCleanFooter(state.history))
+            }
+            .foregroundStyle(.secondary)
+        }
+        .font(.caption)
+        .monospacedDigit()
+    }
+
+    private func monitoringRow(_ id: CleanerID) -> some View {
+        let enabled = state.settings.enabledCleaners.contains(id)
+        let status = state.steps[id] ?? .idle
+        let showResults = Texts.hasResults(state.steps)
+        let trailing = Texts.rowTrailing(status: showResults ? status : .idle,
+                                         estimate: state.estimates[id], mode: .monitoring)
+        return CleanerRow(id: id, trailing: enabled ? trailing : RowTrailing("off", .secondary)) {
+            Button {
+                if id == .orbstack { confirmingOrb = true } else { actions.runSingle(id) }
+            } label: {
+                Image(systemName: "play.circle")
+            }
+            .buttonStyle(.borderless)
+            .help("Run \(id.title) now")
+            .disabled(!enabled)
+        }
+        .opacity(enabled ? 1 : 0.45)
+    }
+
+    private var orbConfirmRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .frame(width: 20)
+            Text("Delete all OrbStack data?")
+                .font(.callout.weight(.medium))
+            Spacer()
+            Button("Delete", role: .destructive) {
+                confirmingOrb = false
+                actions.runSingle(.orbstack)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .controlSize(.small)
+            Button("Cancel") { confirmingOrb = false }
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: Asking
+
+    @ViewBuilder private func askingBody(_ report: ActivityReport) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(Texts.bannerTitle(report), systemImage: "exclamationmark.triangle.fill")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.orange)
+            ForEach(Texts.bannerLines(report), id: \.self) { line in
+                Text(line)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.35)))
+
+        VStack(spacing: 0) {
+            ForEach(CleanerID.allCases) { id in
+                let status = report.busy.contains(id) ? .held(report.reasons[id] ?? "") : (state.steps[id] ?? .idle)
+                CleanerRow(id: id, trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking)) {
+                    EmptyView()
+                }
+                if id != CleanerID.allCases.last { Divider().padding(.leading, 30) }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+
+        HStack(spacing: 8) {
+            Button("Clean everything") { actions.answer(.cleanEverything) }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .fixedSize()
+            Button(Texts.skipLabel(report.busy)) { actions.answer(.skipBusy) }
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+
+        HStack(alignment: .center) {
+            Text(Texts.askAgainFooter(state.settings))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Not now") { actions.answer(.notNow) }
+                .keyboardShortcut(.cancelAction)
+                .fixedSize()
+        }
+    }
+
+    // MARK: Cleaning
+
+    @ViewBuilder private var cleaningBody: some View {
+        VStack(spacing: 0) {
+            ForEach(CleanerID.allCases) { id in
+                let status = state.steps[id] ?? .idle
+                let pos = Texts.stepPosition(of: id, steps: state.steps)
+                CleanerRow(id: id,
+                           trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .cleaning,
+                                                       stepNumber: pos.number, stepCount: pos.count),
+                           running: status == .running) { EmptyView() }
+                    .opacity(status == .idle ? 0.45 : 1)
+                if id != CleanerID.allCases.last { Divider().padding(.leading, 30) }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+
+        LogBox(lines: state.logTail)
+
+        if state.stopRequested {
+            Text("Stopping after this step…")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 3)
+        } else {
+            Button {
+                actions.stopAfterCurrentStep()
+            } label: {
+                Text("Stop after this step").frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+// MARK: - Pieces
+
+/// Thin used-space bar.
+struct CapacityBar: View {
+    let fraction: Double
+    let color: Color
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(color).frame(width: max(0, min(1, fraction)) * geo.size.width)
+            }
+        }
+        .frame(height: 5)
+        .accessibilityElement()
+        .accessibilityLabel("Disk \(Int((fraction * 100).rounded())) percent used")
+    }
+}
+
+/// One cleaner row: icon, title + subtitle, right-hand text, optional accessory.
+struct CleanerRow<Accessory: View>: View {
+    let id: CleanerID
+    let trailing: RowTrailing
+    var running: Bool = false
+    @ViewBuilder var accessory: () -> Accessory
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: Self.icon(id))
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(id.title).font(.callout.weight(.medium))
+                Text(id.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if running {
+                ProgressView().controlSize(.small)
+            }
+            Text(trailing.text)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(Self.color(trailing.style))
+                .lineLimit(1)
+                .fixedSize()
+            accessory()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+    }
+
+    static func icon(_ id: CleanerID) -> String {
+        switch id {
+        case .powerlog: "bolt.horizontal"
+        case .appleAI: "sparkles"
+        case .pnpm: "shippingbox"
+        case .orbstack: "cube.transparent"
+        }
+    }
+
+    static func color(_ style: RowTrailing.Style) -> Color {
+        switch style {
+        case .plain: .primary
+        case .secondary: .secondary
+        case .success: .green
+        case .running: .accentColor
+        case .warning: .orange
+        case .failure: .red
+        }
+    }
+}
+
+/// Compact notice with an optional button.
+struct Notice<Trailing: View>: View {
+    let systemImage: String
+    let tint: Color
+    let text: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: systemImage).foregroundStyle(tint)
+            Text(text)
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            trailing()
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.1)))
+    }
+}
+
+/// Monospaced box showing the last 8 log lines, newest at the bottom.
+/// It always shows the tail, so it "auto-scrolls" without a ScrollView (which also keeps it
+/// renderable by ImageRenderer for snapshots).
+struct LogBox: View {
+    static let visibleLines = 8
+    let lines: [String]
+
+    var body: some View {
+        let shown = Array(lines.suffix(Self.visibleLines))
+        VStack(alignment: .leading, spacing: 1) {
+            Spacer(minLength: 0)
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
+                Text(line.isEmpty ? " " : line)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if shown.isEmpty {
+                Text("Waiting for output…").foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 10.5, design: .monospaced))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(6)
+        .frame(height: 8 * 14 + 12, alignment: .bottom)
+        .clipped()
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor).opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+        .textSelection(.enabled)
+    }
+}

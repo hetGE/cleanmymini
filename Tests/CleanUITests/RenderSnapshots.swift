@@ -1,0 +1,74 @@
+import XCTest
+import SwiftUI
+import AppKit
+import CleanCore
+@testable import CleanUI
+
+/// Writes PNGs of the popover for a human to look at. Runs only when CLEANUI_RENDER_DIR is set,
+/// e.g. `CLEANUI_RENDER_DIR=/tmp/cleanui swift test --filter RenderSnapshots`.
+@MainActor
+final class RenderSnapshots: XCTestCase {
+    func testRenderPopoverStates() throws {
+        guard let dir = ProcessInfo.processInfo.environment["CLEANUI_RENDER_DIR"] else {
+            throw XCTSkip("set CLEANUI_RENDER_DIR to render snapshots")
+        }
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+
+        let fixtures: [(String, AppState)] = [
+            ("monitoring", PreviewFixtures.monitoring()),
+            ("warning", PreviewFixtures.warning()),
+            ("asking", PreviewFixtures.asking()),
+            ("cleaning", PreviewFixtures.cleaning()),
+            ("cooldown", PreviewFixtures.cooldown()),
+            ("snoozed", PreviewFixtures.snoozed()),
+            ("daemon-off", PreviewFixtures.daemonNotEnabled()),
+        ]
+        for (name, state) in fixtures {
+            let actions = MockActions(state: state)
+            for scheme in [ColorScheme.light, .dark] {
+                let view = PopoverView(state: state, actions: actions)
+                    .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
+                    .environment(\.colorScheme, scheme)
+                try write(view, to: url.appendingPathComponent("popover-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+            }
+        }
+
+        let confirm = PreviewFixtures.monitoring()
+        try write(PopoverView(state: confirm, actions: MockActions(state: confirm), confirmingOrb: true)
+                    .background(Color(white: 0.96)),
+                  to: url.appendingPathComponent("popover-orb-confirm-light.png"))
+        let stopping = PreviewFixtures.cleaning()
+        stopping.stopRequested = true
+        try write(PopoverView(state: stopping, actions: MockActions(state: stopping))
+                    .background(Color(white: 0.16)).environment(\.colorScheme, .dark),
+                  to: url.appendingPathComponent("popover-stopping-dark.png"))
+
+        // Menu bar labels at each level, on a light and a dark strip.
+        let labels: [(String, AppState)] = [
+            ("normal", PreviewFixtures.monitoring()),
+            ("warning", PreviewFixtures.warning()),
+            ("critical", PreviewFixtures.asking()),
+            ("cleaning", PreviewFixtures.cleaning()),
+        ]
+        let strip = HStack(spacing: 18) {
+            ForEach(labels, id: \.0) { _, s in MenuBarLabel(state: s) }
+        }
+        try write(strip.padding(6).background(Color(white: 0.9)).environment(\.colorScheme, .light),
+                  to: url.appendingPathComponent("menubar-light.png"))
+        try write(strip.padding(6).background(Color(white: 0.15)).environment(\.colorScheme, .dark),
+                  to: url.appendingPathComponent("menubar-dark.png"))
+
+        // SettingsView (TabView + Form) is not rendered: ImageRenderer traps on it
+        // ("no current update to enqueue action to").
+    }
+
+    private func write<V: View>(_ view: V, to file: URL) throws {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        guard let cg = renderer.cgImage else { XCTFail("render failed: \(file.lastPathComponent)"); return }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let data = rep.representation(using: .png, properties: [:]) else { XCTFail("png failed"); return }
+        try data.write(to: file)
+    }
+}
