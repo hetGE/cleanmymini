@@ -335,8 +335,19 @@ public final class Coordinator: AppActions {
 
     // MARK: - Estimates, settings, daemon
 
+    private var lastEstimateRefresh: Date?
+    public static let estimateMinInterval: Double = 120
+
+    /// Called by the interface every time the popover opens, so it is throttled
+    /// and never runs during a clean (estimates shell out to du and pnpm).
     public func refreshEstimates() {
-        Task { await self.refreshEstimatesNow() }
+        guard !isBusy else { return }
+        if let last = lastEstimateRefresh, clock.now().timeIntervalSince(last) < Self.estimateMinInterval { return }
+        lastEstimateRefresh = clock.now()
+        Task {
+            await self.refreshEstimatesNow()
+            self.state.rootDaemon = await self.runner.rootDaemonStatus()
+        }
     }
 
     public func refreshEstimatesNow() async {
