@@ -1,0 +1,266 @@
+import CleanCore
+import Darwin
+import Foundation
+
+/// Runs the four embedded cleanup scripts as the logged-in user, and the
+/// root-only parts through the root daemon.
+public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
+    public struct Configuration: Sendable {
+        public var estimateTimeout: TimeInterval = 30
+        public var timeouts: [CleanerID: TimeInterval] = [.pnpm: 15 * 60, .orbstack: 15 * 60, .appleAI: 10 * 60]
+        public var killGrace: TimeInterval = 5
+        /// Home directory used for PATH, HOME and estimates. nil = the user's real home.
+        public var homeDirectory: String? = nil
+        public init() {}
+    }
+
+    public static let scriptNames: [CleanerID: String] = [
+        .pnpm: "clean_pnpm.sh",
+        .orbstack: "clean_orb.sh",
+        .appleAI: "clean-appleai.sh",
+        .powerlog: "clean-powerlog.sh",
+    ]
+
+    public let scriptsDirectory: URL
+    public let configuration: Configuration
+    private let root: RootClient
+    /// Test hook; production checks geteuid().
+    var isRunningAsRoot: @Sendable () -> Bool = { geteuid() == 0 }
+
+    public init(scriptsDirectory: URL, rootClient: RootClient? = nil, configuration: Configuration = Configuration()) {
+        self.scriptsDirectory = scriptsDirectory
+        self.root = rootClient ?? XPCRootClient()
+        self.configuration = configuration
+    }
+
+    // MARK: - Environment
+
+    var home: String {
+        if let h = configuration.homeDirectory { return h }
+        if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir { return String(cString: dir) }
+        return NSHomeDirectory()
+    }
+
+    var searchPath: String {
+        "/opt/homebrew/bin:/usr/local/bin:\(home)/.orbstack/bin:\(home)/Library/pnpm:/usr/bin:/bin:/usr/sbin:/sbin"
+    }
+
+    /// The only environment children get: PATH, HOME, USER/LOGNAME, LANG, TMPDIR.
+    var childEnvironment: [String: String] {
+        let env = ProcessInfo.processInfo.environment
+        var user = NSUserName()
+        if user.isEmpty, let pw = getpwuid(getuid()), let n = pw.pointee.pw_name { user = String(cString: n) }
+        var e: [String: String] = [
+            "PATH": searchPath,
+            "HOME": home,
+            "USER": user,
+            "LOGNAME": user,
+            "LANG": env["LANG"].flatMap { $0.isEmpty ? nil : $0 } ?? "en_US.UTF-8",
+        ]
+        if let tmp = env["TMPDIR"], !tmp.isEmpty { e["TMPDIR"] = tmp }
+        return e
+    }
+
+    func scriptURL(_ cleaner: CleanerID) -> URL {
+        scriptsDirectory.appendingPathComponent(Self.scriptNames[cleaner]!)
+    }
+
+    /// Arguments for the user-level script of a cleaner (nil for powerlog, which is daemon-only).
+    static func userScriptArguments(_ cleaner: CleanerID, settings: Settings) -> [String]? {
+        switch cleaner {
+        case .pnpm: return ["--all", "--yes"]
+        case .orbstack: return settings.orbMode == .prune ? ["--prune", "--yes"] : ["--yes"]
+        case .appleAI: return ["--force"]
+        case .powerlog: return nil
+        }
+    }
+
+    /// Reads the script's shebang so it runs even if the bundle copy lost its executable bit.
+    static func interpreter(for script: URL) -> (String, [String]) {
+        if let handle = try? FileHandle(forReadingFrom: script) {
+            defer { try? handle.close() }
+            let head = (try? handle.read(upToCount: 256)) ?? Data()
+            if let text = String(data: head, encoding: .utf8), text.hasPrefix("#!"),
+               let line = text.dropFirst(2).split(separator: "\n", maxSplits: 1).first {
+                let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+                if let exe = parts.first, exe.hasPrefix("/") {
+                    return (exe, Array(parts.dropFirst()))
+                }
+            }
+        }
+        return ("/bin/bash", [])
+    }
+
+    // MARK: - run
+
+    public func run(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerResult {
+        let start = Date()
+        let outcome = await runOutcome(cleaner, settings: settings, onOutput: onOutput)
+        return CleanerResult(cleaner: cleaner, outcome: outcome, freedBytes: 0, seconds: Date().timeIntervalSince(start))
+    }
+
+    private func runOutcome(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerOutcome {
+        if isRunningAsRoot() {
+            return .failed("refusing to run as root")
+        }
+        switch cleaner {
+        case .pnpm, .orbstack:
+            return await runUserScript(cleaner, settings: settings, onOutput: onOutput)
+        case .appleAI:
+            // The model bundles are attempted even if the user part reported a
+            // problem; the first failure is what the user sees.
+            let userPart = await runUserScript(.appleAI, settings: settings, onOutput: onOutput)
+            if userPart == .failed("script missing") { return userPart }
+            guard settings.appleAIIncludeModelBundles else { return userPart }
+            let systemPart: CleanerOutcome
+            switch await root.status() {
+            case .notRegistered, .requiresApproval:
+                onOutput("System model bundles skipped: the root daemon is not enabled.")
+                systemPart = .success
+            case .unreachable:
+                onOutput("System model bundles skipped: the root daemon is not responding.")
+                systemPart = .failed("root daemon unreachable")
+            case .enabled:
+                onOutput("==> Removing system model bundles (root daemon)")
+                systemPart = Self.outcome(of: await root.cleanAppleAIAssets(dryRun: false), what: "model bundles", onOutput: onOutput)
+            }
+            return userPart == .success ? systemPart : userPart
+        case .powerlog:
+            switch await root.status() {
+            case .notRegistered, .requiresApproval:
+                return .skipped("root daemon not enabled")
+            case .unreachable:
+                return .failed("root daemon unreachable")
+            case .enabled:
+                return Self.outcome(of: await root.cleanPowerlog(dryRun: false, force: false), what: nil, onOutput: onOutput)
+            }
+        }
+    }
+
+    private static func outcome(of reply: Result<RootReply, RootClientError>, what: String?, onOutput: @Sendable (String) -> Void) -> CleanerOutcome {
+        switch reply {
+        case .failure(let error):
+            onOutput(error.message)
+            return .failed(error == .timedOut ? "timed out" : "root daemon error")
+        case .success(let r):
+            var last: String?
+            for line in r.output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+                if line.isEmpty { continue }
+                onOutput(line)
+                last = line
+            }
+            if r.exitCode == 0 { return .success }
+            var reason = (what.map { "\($0): " } ?? "") + "exit code \(r.exitCode)"
+            if let last { reason += ": \(last)" }
+            return .failed(reason)
+        }
+    }
+
+    private func runUserScript(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerOutcome {
+        let script = scriptURL(cleaner)
+        guard FileManager.default.fileExists(atPath: script.path) else { return .failed("script missing") }
+        guard let args = Self.userScriptArguments(cleaner, settings: settings) else { return .failed("no user script") }
+        let (exe, interpArgs) = Self.interpreter(for: script)
+        let spec = ChildProcess.Spec(
+            executable: exe,
+            arguments: interpArgs + [script.path] + args,
+            environment: childEnvironment,
+            currentDirectory: home,
+            timeout: configuration.timeouts[cleaner] ?? 15 * 60,
+            killGrace: configuration.killGrace
+        )
+        let result = await ChildProcess.run(spec, onLine: onOutput)
+        switch result.exit {
+        case .exited(0): return .success
+        case .exited(let code):
+            return .failed("exit code \(code)" + (result.lastLine.map { ": \($0)" } ?? ""))
+        case .signaled(let sig): return .failed("killed by signal \(sig)")
+        case .timedOut: return .failed("timed out")
+        case .launchFailed(let why): return .failed(why)
+        }
+    }
+
+    // MARK: - estimate
+
+    public func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
+        let deadline = Date().addingTimeInterval(configuration.estimateTimeout)
+        switch cleaner {
+        case .pnpm:
+            return await estimatePnpm(deadline: deadline)
+        case .orbstack:
+            // Exactly what clean_orb.sh measures. Never walk ~/OrbStack (live NFS mount).
+            var paths = Self.orbStackDataDirs(home: home)
+            paths.append("\(home)/.orbstack/log")
+            return await duKilobytes(paths, deadline: deadline).map { $0 * 1024 }
+        case .appleAI:
+            let user = await duKilobytes(AppleAIUserPaths.collect(home: home).selected, deadline: deadline).map { $0 * 1024 }
+            var system: Int64? = nil
+            if settings.appleAIIncludeModelBundles, await root.status() == .enabled,
+               case .success(let r) = await root.cleanAppleAIAssets(dryRun: true) {
+                system = r.bytes
+            }
+            if user == nil && system == nil { return nil }
+            return (user ?? 0) + (system ?? 0)
+        case .powerlog:
+            guard await root.status() == .enabled,
+                  case .success(let r) = await root.cleanPowerlog(dryRun: true, force: false) else { return nil }
+            return r.bytes
+        }
+    }
+
+    static func orbStackDataDirs(home: String) -> [String] {
+        let group = "\(home)/Library/Group Containers"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: group)) ?? []
+        return names.filter { $0.hasSuffix(".dev.orbstack") }.sorted().map { "\(group)/\($0)/data" }
+    }
+
+    func findExecutable(_ name: String) -> String? {
+        for dir in searchPath.split(separator: ":") {
+            let p = "\(dir)/\(name)"
+            if FileManager.default.isExecutableFile(atPath: p) { return p }
+        }
+        return nil
+    }
+
+    private func remaining(_ deadline: Date) -> TimeInterval { max(0.5, deadline.timeIntervalSinceNow) }
+
+    private func estimatePnpm(deadline: Date) async -> Int64? {
+        guard let pnpm = findExecutable("pnpm") else { return nil }
+        var dirs: [String] = []
+        for sub in ["store", "cache"] {
+            let spec = ChildProcess.Spec(executable: pnpm, arguments: [sub, "path"], environment: childEnvironment,
+                                         currentDirectory: home, timeout: remaining(deadline), killGrace: 2)
+            let (exit, lines) = await ChildProcess.capture(spec)
+            guard exit == .exited(0), let path = lines.last(where: { $0.hasPrefix("/") }) else { return nil }
+            dirs.append(path.trimmingCharacters(in: .whitespaces))
+        }
+        return await duKilobytes(dirs, deadline: deadline).map { $0 * 1024 }
+    }
+
+    /// Sum of `du -sk` over the paths that exist. 0 when none exist, nil on timeout.
+    func duKilobytes(_ paths: [String], deadline: Date) async -> Int64? {
+        let existing = paths.filter { FileManager.default.fileExists(atPath: $0) }
+        if existing.isEmpty { return 0 }
+        let spec = ChildProcess.Spec(executable: "/usr/bin/du", arguments: ["-sk", "--"] + existing,
+                                     environment: childEnvironment, currentDirectory: "/",
+                                     timeout: remaining(deadline), killGrace: 2)
+        let (exit, lines) = await ChildProcess.capture(spec)
+        switch exit {
+        case .exited: break                      // du exits 1 on unreadable entries but still reports
+        default: return nil
+        }
+        var total: Int64 = 0
+        for line in lines {
+            if let kb = line.split(separator: "\t", maxSplits: 1).first.flatMap({ Int64($0.trimmingCharacters(in: .whitespaces)) }) {
+                total += kb
+            }
+        }
+        return total
+    }
+
+    // MARK: - root daemon
+
+    public func rootDaemonStatus() async -> RootDaemonStatus {
+        await root.status()
+    }
+}

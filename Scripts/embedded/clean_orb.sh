@@ -9,17 +9,23 @@
 # Uses OrbStack's own CLI (`orbctl stop`, `orbctl reset --yes`) and falls back
 # to deleting the disk image directly if the CLI is unavailable or fails.
 #
+# With --prune it keeps volumes, Kubernetes data and Linux machines and only
+# runs `docker system prune -af` and `docker builder prune -af` (unused images,
+# stopped containers, unused networks, build cache). OrbStack is started for
+# this if it was stopped, and stopped again afterwards.
+#
 # sudo is NOT required: every file OrbStack stores belongs to your user.
 # If the script is started with sudo anyway, it drops back to the invoking
 # user, because OrbStack must not be controlled as root.
 #
-# Usage: ./clean_orb.sh [-y|--yes] [-n|--dry-run] [-s|--start] [-h|--help]
+# Usage: ./clean_orb.sh [-p|--prune] [-y|--yes] [-n|--dry-run] [-s|--start] [-h|--help]
 
 set -euo pipefail
 
 ASSUME_YES=0
 DRY_RUN=0
 START_AFTER=0
+PRUNE=0
 
 usage() {
   cat <<'EOF'
@@ -29,10 +35,15 @@ Quit OrbStack, then permanently delete everything it stores (Docker images,
 build cache, containers, volumes, Kubernetes data, Linux machines, logs, caches).
 Settings are kept. Run as your normal user; sudo is not needed.
 
+With --prune, keep volumes, Kubernetes data and Linux machines; only remove
+unused images, stopped containers, unused networks and the build cache.
+
 Options:
+  -p, --prune     Prune instead of erasing everything (keeps volumes/machines)
   -y, --yes       Skip the confirmation prompt
   -n, --dry-run   Show what would be done without changing anything
-  -s, --start     Start OrbStack again when finished
+  -s, --start     Start OrbStack again when finished (with --prune: leave
+                  OrbStack running even if this script started it)
   -h, --help      Show this help
 EOF
 }
@@ -42,6 +53,7 @@ for arg in "$@"; do
     -y|--yes)     ASSUME_YES=1 ;;
     -n|--dry-run) DRY_RUN=1 ;;
     -s|--start)   START_AFTER=1 ;;
+    -p|--prune)   PRUNE=1 ;;
     -h|--help)    usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
   esac
@@ -130,6 +142,60 @@ quit_orbstack() {
     exit 1
   fi
 }
+
+# --- prune mode (--prune) -------------------------------------------------
+# Keeps volumes, Kubernetes data and Linux machines. Needs the Docker engine,
+# so OrbStack is started if it is stopped, and stopped again only if this
+# script was the one that started it.
+if (( PRUNE )); then
+  DOCKER="$(command -v docker || true)"
+  [[ -z "$DOCKER" && -x "$HOME/.orbstack/bin/docker" ]] && DOCKER="$HOME/.orbstack/bin/docker"
+  [[ -z "$DOCKER" && -x /Applications/OrbStack.app/Contents/MacOS/xbin/docker ]] &&
+    DOCKER=/Applications/OrbStack.app/Contents/MacOS/xbin/docker
+  [[ -n "$ORBCTL" ]] || { echo "orbctl not found; cannot prune." >&2; exit 1; }
+  [[ -n "$DOCKER" ]] || { echo "docker not found; cannot prune." >&2; exit 1; }
+
+  BEFORE_KB=$(usage_kb)
+  echo "OrbStack currently uses $(human "$BEFORE_KB") on disk."
+
+  if (( ! ASSUME_YES && ! DRY_RUN )); then
+    echo
+    echo "This will delete all unused Docker images, stopped containers, unused"
+    echo "networks and the build cache. Volumes and Linux machines are kept."
+    read -r -p "Continue? [y/N] " reply
+    [[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Aborted."; exit 1; }
+  fi
+
+  STARTED_BY_US=0
+  if ! orb_running; then
+    echo "==> Starting OrbStack (it is stopped)"
+    run "$ORBCTL" start
+    STARTED_BY_US=1
+  fi
+
+  PRUNE_OK=1
+  echo "==> Removing unused images, stopped containers and networks"
+  run "$DOCKER" system prune -af || { echo "    'docker system prune' failed"; PRUNE_OK=0; }
+  echo "==> Removing build cache"
+  run "$DOCKER" builder prune -af || { echo "    'docker builder prune' failed"; PRUNE_OK=0; }
+
+  if (( STARTED_BY_US && ! START_AFTER )); then
+    echo "==> Stopping OrbStack again (this script started it)"
+    run "$ORBCTL" stop || true
+  fi
+
+  AFTER_KB=$(usage_kb)
+  echo
+  if (( DRY_RUN )); then
+    echo "Dry run: nothing was deleted."
+  else
+    echo "Before: $(human "$BEFORE_KB")"
+    echo "After:  $(human "$AFTER_KB")"
+    echo "(OrbStack's disk image can take a while to give freed blocks back to macOS.)"
+  fi
+  (( PRUNE_OK )) || exit 1
+  exit 0
+fi
 
 # --- main -------------------------------------------------------------------
 BEFORE_KB=$(usage_kb)
