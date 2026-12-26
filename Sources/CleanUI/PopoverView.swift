@@ -36,7 +36,7 @@ public struct PopoverView: View {
             }
         }
         .padding(14)
-        .frame(width: 320)
+        .frame(width: 340)
     }
 
     // MARK: Header
@@ -285,7 +285,9 @@ struct CleanerRow<Accessory: View>: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(id.title).font(.callout.weight(.medium))
-                Text(id.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(id.subtitle).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
             if running {

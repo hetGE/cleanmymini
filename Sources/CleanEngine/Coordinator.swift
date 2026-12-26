@@ -30,6 +30,7 @@ public final class Coordinator: AppActions {
     /// The task executing the current (or last) run started from a synchronous action.
     public private(set) var actionTask: Task<Void, Never>?
     private var lowStreak = 0
+    private var diskReadFailed = false
     private var pending: PendingRun?
     private var runInProgress = false
     private var logGeneration = 0
@@ -119,10 +120,12 @@ public final class Coordinator: AppActions {
             reading = try disk.read()
         } catch {
             state.lastError = "Could not read free space: \(error.localizedDescription)"
+            diskReadFailed = true
             return
         }
         state.disk = reading
-        state.lastError = nil
+        // Clear only our own disk-read error; other errors (root helper, login item) belong to the app.
+        if diskReadFailed { state.lastError = nil; diskReadFailed = false }
 
         // An unanswered automatic question: if whatever was busy has finished, stop asking and clean.
         if case .asking = state.phase, let p = pending, p.trigger == .automatic, !runInProgress,
