@@ -1,0 +1,52 @@
+import Foundation
+import Observation
+
+/// What one row in the popover shows.
+public enum StepStatus: Equatable, Sendable {
+    case idle                    // not part of a run; `estimate` may be shown
+    case pending                 // queued in the current run
+    case running
+    case done(freedBytes: Int64)
+    case failed(String)
+    case skipped(String)
+    case held(String)            // busy; waiting for the user's answer. Text is the reason.
+}
+
+public enum Phase: Equatable, Sendable {
+    case monitoring
+    case asking(ActivityReport)                  // waiting for a UserAnswer
+    case cleaning(RunTrigger, current: CleanerID?)
+    case cooldown(until: Date)                   // cleaned recently; automatic cleans paused
+    case snoozed(until: Date)                    // user said "Not now"
+}
+
+/// The single source of truth the interface renders. The engine (coordinator) is the only writer.
+@MainActor @Observable
+public final class AppState {
+    public var disk: DiskReading? = nil
+    public var phase: Phase = .monitoring
+    public var steps: [CleanerID: StepStatus] = Dictionary(uniqueKeysWithValues: CleanerID.allCases.map { ($0, .idle) })
+    public var estimates: [CleanerID: Int64] = [:]
+    public var activity: ActivityReport? = nil
+    public var logTail: [String] = []            // last lines of the running script's output (cap ~200)
+    public var freedThisRun: Int64 = 0
+    public var stopRequested: Bool = false
+    public var history: [RunRecord] = []         // newest first
+    public var settings: Settings = Settings()
+    public var rootDaemon: RootDaemonStatus = .notRegistered
+    public var lastError: String? = nil
+    public init() {}
+}
+
+/// Everything the interface can ask the engine to do. Implemented by the coordinator.
+@MainActor
+public protocol AppActions: AnyObject {
+    func cleanAllNow()                           // manual run of every enabled cleaner (asks first if something is busy)
+    func runSingle(_ cleaner: CleanerID)         // manual run of one cleaner
+    func answer(_ answer: UserAnswer)            // reply to Phase.asking
+    func stopAfterCurrentStep()                  // never interrupts a running script
+    func updateSettings(_ settings: Settings)
+    func refreshEstimates()
+    func registerRootDaemon()
+    func unregisterRootDaemon()
+}
