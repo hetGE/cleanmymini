@@ -21,6 +21,9 @@ public final class UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
               let defData = try? JSONEncoder().encode(Settings()),
               var merged = (try? JSONSerialization.jsonObject(with: defData)) as? [String: Any]
         else { return Settings() }
+        // A blob saved before `knownCleaners` existed must not pick up the defaults' full list,
+        // or cleaners added since would never be turned on (Settings' decoder migrates them).
+        if stored["knownCleaners"] == nil { merged.removeValue(forKey: "knownCleaners") }
         for (k, v) in stored where merged[k] != nil || k == "stopAtTargetGB" {
             var trial = merged
             trial[k] = v

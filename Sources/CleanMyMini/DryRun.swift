@@ -36,13 +36,30 @@ struct DryRunRunner: CleanerRunning {
     var fastLines: Int? = nil
     /// `--dry-run-fail`: these cleaners end with a failure.
     var failing: Set<CleanerID> = []
+    /// `--dry-run-unavailable mole`: these cleaners report "not installed".
+    var unavailable: Set<CleanerID> = []
 
     static let fastRate: Double = 200
     /// Pause between lines of the normal output (20 to 30 lines, so 3 to 4 s per cleaner).
     static let lineDelay: Double = 0.15
 
+    /// Mole's dry-run figure in the canned output below (783.1MB, decimal).
+    static let moleCannedBytes: Int64 = 783_100_000
+    /// What the canned run says it removed: less than the preview, as a real run may (the app's
+    /// own figure is the simulated free-space gain, so the log window shows both).
+    static let moleCannedRemovedBytes: Int64 = 702_400_000
+
     func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
-        await real.estimate(cleaner, settings: settings)
+        if unavailable.contains(cleaner) { return nil }
+        // The real Mole estimate edits Mole's whitelist for a moment (Trash protection); a dry run
+        // never touches it, so it shows the canned figure.
+        if cleaner == .mole { return Self.moleCannedBytes }
+        return await real.estimate(cleaner, settings: settings)
+    }
+
+    func availability(_ cleaner: CleanerID) async -> String? {
+        if unavailable.contains(cleaner) { return cleaner == .mole ? "Mole is not installed" : "\(cleaner.title) is not available" }
+        return await real.availability(cleaner)
     }
 
     func rootDaemonStatus() async -> RootDaemonStatus {
@@ -75,16 +92,18 @@ struct DryRunRunner: CleanerRunning {
             let est = await currentEstimate(cleaner) ?? 0
             disk.add(est > 0 ? est : 1_073_741_824)
         }
-        return CleanerResult(cleaner: cleaner, outcome: .success, seconds: Date().timeIntervalSince(start))
+        return CleanerResult(cleaner: cleaner, outcome: .success, seconds: Date().timeIntervalSince(start),
+                             toolReportedBytes: cleaner == .mole ? Self.moleCannedRemovedBytes : nil)
     }
 
     static func failureReason(_ cleaner: CleanerID) -> String {
         switch cleaner {
         case .appleAI:
-            "model bundles: 2 could not be removed (operation not permitted) in /System/Library/AssetsV2/com_apple_MobileAsset_UAF_FM_GenerativeModels/purpose_auto; the root daemon ended with exit code 1 (dry run, nothing was deleted)"
+    "model bundles: 2 could not be removed (operation not permitted) in /System/Library/AssetsV2/com_apple_MobileAsset_UAF_FM_GenerativeModels/purpose_auto; the root daemon ended with exit code 1 (dry run, nothing was deleted)"
         case .powerlog: "root daemon unreachable (dry run)"
         case .pnpm: "clean_pnpm.sh exited with code 1 (dry run)"
         case .orbstack: "clean_orb.sh exited with code 2: orbctl did not stop in time (dry run)"
+        case .mole: "exit code 1: Cannot read your whitelist: /Users/me/.config/mole/whitelist (dry run)"
         }
     }
 
@@ -158,11 +177,82 @@ struct DryRunRunner: CleanerRunning {
             l += ["[dry run] would remove build cache (2.4 GB)",
                   settings.orbMode == .prune ? "[dry run] volumes and machines kept" : "[dry run] would remove volumes and machines",
                   "[dry run] would stop OrbStack again"]
+        case .mole:
+            // Lines of a real `mo clean --dry-run` without a TTY (Mole 1.78.0), home folder renamed.
+            l = ["==> /opt/homebrew/bin/mo clean (Mole 1.78.0) [dry run: canned output]",
+                 settings.moleLeaveTrash
+                    ? "Trash left alone: /Users/me/.Trash is added to /Users/me/.config/mole/whitelist for this run."
+                    : "Leave the Trash alone is off in Settings: Mole empties the Trash."]
+            l += moleCannedLines
+            l.append("Removed: 702.4MB · 151 items   [dry run: canned]")
+            l.append("Mole reports 702.4MB removed (151 items).")
         }
         l.append("[dry run] nothing was deleted")
         return l
     }
 }
+
+/// Output of a real `mo clean --dry-run` (scratch capture, rulers and blank lines dropped).
+let moleCannedLines: [String] = [
+    "Clean Your Mac",
+    "Dry Run Mode, Preview only, no deletions",
+    "◎ System caches need sudo, run sudo -v && mo clean --dry-run for full preview",
+    "⚙ Apple Silicon | Free space: 52.20GB",
+    "⚙ Whitelist: 29 core patterns active",
+    "➤ User essentials",
+    "  ○ User app cache · 11 items, 53.0MB dry",
+    "  ○ User app logs · 9 items, 119KB dry",
+    "➤ App caches",
+    "  ○ Crash reporter data · 3 items, 12KB dry",
+    "  ○ Geod temp files · 3 items, 672KB dry",
+    "  ○ macOS Help system cache · 5 items, 42.1MB dry",
+    "  ○ Maps geo tile cache · 5 items, 52.8MB dry",
+    "  ○ Apple Media Services cache · 5 items, 3.4MB dry",
+    "  ○ Handoff clipboard cache · 0B dry",
+    "➤ Browsers",
+    "  ○ GoogleUpdater CRX cache · 4KB dry",
+    "  ○ GoogleUpdater old files · 1.1MB dry",
+    "  ○ Firefox cache · 44.3MB dry",
+    "➤ Cloud & Office",
+    "  ✓ Nothing to clean",
+    "➤ Developer tools",
+    "  ○ npm cache · would clean",
+    "  ○ npm logs · 3 items, 12KB dry",
+    "  ○ pnpm cache · would clean",
+    "  ○ pip cache · would clean",
+    "  ○ uv cache · 8 items, 620.1MB dry",
+    "  ○ Docker build cache and dangling images · would prune, build cache unused for 7 days",
+    "  ⊙ OrbStack container data · 2.55GB",
+    "  ○ GitHub CLI cache · would clean",
+    "  ○ Google Cloud logs · 8KB dry",
+    "  ○ Python bytecode cache · google-cloud-sdk · 107 dirs, 18.3MB dry",
+    "  ○ Sentry crash reports · 4KB dry",
+    "➤ Apps & utilities",
+    "  ○ Zsh completion cache · 53KB dry",
+    "➤ Virtualization",
+    "  ✓ Nothing to clean",
+    "➤ Application Support",
+    "  ✓ Nothing to clean",
+    "➤ App leftovers",
+    "  ✓ Nothing to clean",
+    "➤ Apple Silicon updates",
+    "  ✓ Nothing to clean",
+    "➤ Device backups & firmware",
+    "  ✓ Nothing to clean",
+    "➤ Time Machine",
+    "  ✓ Nothing to clean",
+    "➤ Large files",
+    "  ⊙ Docker storage · Images 80.91MB, 80.91MB reclaimable · Build cache 3.521GB, 3.202GB reclaimable",
+    "  ⊙ OrbStack data · 2.55GB · ~/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data",
+    "  ⊙ Hugging Face cache · 1.62GB · ~/.cache/huggingface",
+    "  Kept for you to review · mo analyze <path>",
+    "➤ Project artifacts",
+    "  ✓ Nothing to clean",
+    "Dry run complete - no changes made",
+    "Potential space: 783.1MB · 160 items",
+    "Detailed file list: /Users/me/.config/mole/clean-list.txt",
+    "Skipped in this preview · Chrome, Clang, Claude, Codex, Xcode"
+]
 
 /// Reports the given cleaners as busy (dry run + `--probe-busy`).
 struct FakeBusyProbe: ActivityProbing {
@@ -178,6 +268,9 @@ struct FakeBusyProbe: ActivityProbing {
             r.runningContainers = 2
             r.dockerCommands = [ProcessSummary(pid: 99901, command: "docker compose up", startedBy: "Claude Code")]
             r.reasons[.orbstack] = "Dry run: 2 containers are running, started by Claude Code"
+        }
+        if busy.contains(.mole) {
+            r.reasons[.mole] = "Dry run: xcodebuild is running, started by Claude Code"
         }
         if busy.contains(.pnpm) {
             r.pnpmInstalls = [ProcessSummary(pid: 99902, command: "pnpm install", startedBy: "Claude Code")]

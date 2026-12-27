@@ -11,10 +11,14 @@ public enum AppIdentity {
 
 // MARK: - Cleaners
 
-/// The four cleaners, in the order they always run (safest first).
+/// The cleaners, in the order they always run (safest first). Mole, a third-party tool that
+/// overlaps the pnpm and OrbStack steps, runs last.
 public enum CleanerID: String, CaseIterable, Codable, Sendable, Identifiable {
-    case powerlog, appleAI, pnpm, orbstack
+    case powerlog, appleAI, pnpm, orbstack, mole
     public var id: String { rawValue }
+
+    /// The cleaners that existed before `knownCleaners` was saved (used to migrate old settings).
+    public static let original: Set<CleanerID> = [.powerlog, .appleAI, .pnpm, .orbstack]
 
     public var title: String {
         switch self {
@@ -22,6 +26,7 @@ public enum CleanerID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .appleAI: "Apple AI data"
         case .pnpm: "pnpm store"
         case .orbstack: "OrbStack"
+        case .mole: "Mole"
         }
     }
     public var subtitle: String {
@@ -30,6 +35,7 @@ public enum CleanerID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .appleAI: "Siri and model caches, model bundles"
         case .pnpm: "Package store and caches"
         case .orbstack: "Images, build cache, volumes, machines"
+        case .mole: "App, browser and developer caches"
         }
     }
     /// True when part of the cleaner runs through the root daemon.
@@ -55,7 +61,45 @@ public struct Settings: Codable, Equatable, Sendable {
     public var stopAtTargetGB: Double? = nil    // nil = always run every enabled cleaner
     public var launchAtLogin: Bool = true
     public var autoCleanEnabled: Bool = true
+    /// Mole empties the Trash unless told not to; the app protects it by default.
+    public var moleLeaveTrash: Bool = true
+    /// Cleaners this saved settings value has already seen. A cleaner added in a later version is
+    /// not in it, so decoding turns it on once (and records it); turning it off afterwards sticks.
+    public var knownCleaners: Set<CleanerID> = Set(CleanerID.allCases)
     public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case thresholdGB, warnGB, cooldownHours, snoozeMinutes, enabledCleaners, orbMode,
+             appleAIIncludeModelBundles, stopAtTargetGB, launchAtLogin, autoCleanEnabled,
+             moleLeaveTrash, knownCleaners
+    }
+
+    /// Every key is optional: a missing key keeps its default, so settings saved by an older
+    /// version still load. Unknown cleaner names in the sets are dropped.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Settings()
+        thresholdGB = try c.decodeIfPresent(Double.self, forKey: .thresholdGB) ?? d.thresholdGB
+        warnGB = try c.decodeIfPresent(Double.self, forKey: .warnGB) ?? d.warnGB
+        cooldownHours = try c.decodeIfPresent(Double.self, forKey: .cooldownHours) ?? d.cooldownHours
+        snoozeMinutes = try c.decodeIfPresent(Double.self, forKey: .snoozeMinutes) ?? d.snoozeMinutes
+        orbMode = try c.decodeIfPresent(OrbMode.self, forKey: .orbMode) ?? d.orbMode
+        appleAIIncludeModelBundles = try c.decodeIfPresent(Bool.self, forKey: .appleAIIncludeModelBundles) ?? d.appleAIIncludeModelBundles
+        stopAtTargetGB = try c.decodeIfPresent(Double.self, forKey: .stopAtTargetGB)
+        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        autoCleanEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoCleanEnabled) ?? d.autoCleanEnabled
+        moleLeaveTrash = try c.decodeIfPresent(Bool.self, forKey: .moleLeaveTrash) ?? d.moleLeaveTrash
+        let enabled = try Self.cleanerSet(c, .enabledCleaners) ?? d.enabledCleaners
+        // Saved before `knownCleaners` existed: it knew the original four.
+        let known = try Self.cleanerSet(c, .knownCleaners) ?? CleanerID.original
+        enabledCleaners = enabled.union(Set(CleanerID.allCases).subtracting(known))
+        knownCleaners = Set(CleanerID.allCases)
+    }
+
+    private static func cleanerSet(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) throws -> Set<CleanerID>? {
+        guard let names = try c.decodeIfPresent([String].self, forKey: key) else { return nil }
+        return Set(names.compactMap(CleanerID.init(rawValue:)))
+    }
 }
 
 public protocol SettingsStoring: Sendable {
@@ -122,8 +166,13 @@ public struct CleanerResult: Codable, Equatable, Sendable {
     public var outcome: CleanerOutcome
     public var freedBytes: Int64         // filled in by the coordinator from free-space readings
     public var seconds: Double
-    public init(cleaner: CleanerID, outcome: CleanerOutcome, freedBytes: Int64 = 0, seconds: Double = 0) {
+    /// What the tool itself said it removed (Mole's "Removed:" line). nil when it reports nothing.
+    /// The free-space measurement in `freedBytes` stays the primary figure.
+    public var toolReportedBytes: Int64?
+    public init(cleaner: CleanerID, outcome: CleanerOutcome, freedBytes: Int64 = 0, seconds: Double = 0,
+                toolReportedBytes: Int64? = nil) {
         self.cleaner = cleaner; self.outcome = outcome; self.freedBytes = freedBytes; self.seconds = seconds
+        self.toolReportedBytes = toolReportedBytes
     }
 }
 
@@ -135,6 +184,13 @@ public protocol CleanerRunning: Sendable {
     func run(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerResult
     /// Whether the root daemon is registered and reachable.
     func rootDaemonStatus() async -> RootDaemonStatus
+    /// nil when the cleaner can run; otherwise a short reason, e.g. "Mole is not installed".
+    /// Unavailable cleaners are never run or estimated. Must be cheap and never delete anything.
+    func availability(_ cleaner: CleanerID) async -> String?
+}
+
+extension CleanerRunning {
+    public func availability(_ cleaner: CleanerID) async -> String? { nil }
 }
 
 public enum RootDaemonStatus: String, Codable, Sendable {

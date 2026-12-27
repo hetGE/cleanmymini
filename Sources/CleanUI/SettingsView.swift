@@ -4,23 +4,36 @@ import CleanCore
 
 /// Settings and history window. Every change goes through `SettingsRules.validated` and
 /// `actions.updateSettings`; the view never writes `state.settings` itself.
+@MainActor
 public struct SettingsView: View {
     let state: AppState
     let actions: any AppActions
+    let toolInfo: ToolInfo
+    @State private var tab: Tab
+    private let showMole: Bool
 
-    public init(state: AppState, actions: any AppActions) {
+    /// `mole` is the Cleaners tab scrolled to the Mole section.
+    public enum Tab: String, Hashable, Sendable { case general, cleaners, history, mole }
+
+    public init(state: AppState, actions: any AppActions, toolInfo: ToolInfo? = nil, initialTab: Tab = .general) {
         self.state = state
         self.actions = actions
+        self.toolInfo = toolInfo ?? ToolInfo()
+        _tab = State(initialValue: initialTab == .mole ? .cleaners : initialTab)
+        self.showMole = initialTab == .mole
     }
 
     public var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             GeneralSettings(state: state, actions: actions)
                 .tabItem { Label("General", systemImage: "gearshape") }
-            CleanerSettings(state: state, actions: actions)
+                .tag(Tab.general)
+            CleanerSettings(state: state, actions: actions, toolInfo: toolInfo, showMole: showMole)
                 .tabItem { Label("Cleaners", systemImage: "sparkles") }
+                .tag(Tab.cleaners)
             HistoryList(history: state.history)
                 .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
+                .tag(Tab.history)
         }
         .frame(width: 520, height: 460)
     }
@@ -118,14 +131,37 @@ struct GBStepper: View {
     }
 }
 
+/// Facts about third-party tools the app found, for the Settings window. Filled in by the app.
+@MainActor @Observable
+public final class ToolInfo {
+    /// "Mole 1.78.0 · /opt/homebrew/bin/mo"; nil when unknown or not installed.
+    public var moleDescription: String?
+    public init(moleDescription: String? = nil) { self.moleDescription = moleDescription }
+}
+
 struct CleanerSettings: View {
     let state: AppState
     let actions: any AppActions
+    let toolInfo: ToolInfo
+    /// Scroll to the Mole section when shown (dry-run screenshots).
+    var showMole = false
 
     var body: some View {
+        ScrollViewReader { proxy in
+            form
+                .task {
+                    guard showMole else { return }
+                    try? await Task.sleep(nanoseconds: 400_000_000)      // after the form's first layout
+                    proxy.scrollTo("mole", anchor: .top)
+                }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section("Cleaners") {
                 ForEach(CleanerID.allCases) { id in
+                    let unavailable = state.unavailable[id]
                     Toggle(isOn: Binding(
                         get: { state.settings.enabledCleaners.contains(id) },
                         set: { on in
@@ -135,10 +171,12 @@ struct CleanerSettings: View {
                         })) {
                         VStack(alignment: .leading) {
                             Text(id.title)
-                            Text(id.subtitle + (id.needsRoot ? " · needs root helper" : ""))
+                            Text(id.subtitle + (id.needsRoot ? " · needs root helper" : "")
+                                 + (unavailable.map { " · \($0.lowercased().hasPrefix("mole") ? "not installed" : $0)" } ?? ""))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    .disabled(unavailable != nil)
                 }
             }
             Section("OrbStack") {
@@ -150,6 +188,26 @@ struct CleanerSettings: View {
                 Text(Texts.orbModeExplanation(state.settings.orbMode))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Mole") {
+                let unavailable = state.unavailable[.mole]
+                Toggle(isOn: settingBinding(state, actions, \.moleLeaveTrash)) {
+                    VStack(alignment: .leading) {
+                        Text(Texts.moleTrashToggle)
+                        Text(Texts.moleTrashExplanation)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .disabled(unavailable != nil)
+                if !state.settings.moleLeaveTrash {
+                    Label(Texts.moleTrashOffWarning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Text(Texts.moleCaption(description: toolInfo.moleDescription, unavailable: unavailable))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            .id("mole")
             Section("Apple AI") {
                 Toggle("Remove Apple AI model bundles", isOn: settingBinding(state, actions, \.appleAIIncludeModelBundles))
                 Text("Bundles can affect coding assistance and Siri voices until macOS downloads them again.")

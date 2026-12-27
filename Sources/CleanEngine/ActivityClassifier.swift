@@ -138,6 +138,98 @@ public struct ActivityClassifier: Sendable {
         return s.count > 60 ? String(s.prefix(57)) + "..." : s
     }
 
+    // MARK: Builds (Mole)
+
+    /// Executables that are a build, a compile job or a dev server whatever their arguments.
+    static let buildExecutables: Set<String> = [
+        "xcodebuild", "swift-build", "swift-frontend", "clang", "clang++", "cargo", "rustc",
+        "next", "next-server", "vite", "turbo", "webpack", "webpack-cli",
+    ]
+    /// Node package managers and the subcommands that install or build.
+    static let packageManagerBuildCommands: [String: Set<String>] = [
+        "pnpm": pnpmInstallCommands.union(["build"]),
+        "npm": ["install", "i", "ci", "add", "update", "up", "upgrade", "rebuild", "build", "exec", "x"],
+        "yarn": ["install", "add", "upgrade", "build", "dlx"],
+    ]
+    /// Entry-point script names a node/bun process may run for those tools.
+    static let nodeToolScripts: [String: String] = [
+        "pnpm": "pnpm", "pnpm.cjs": "pnpm", "pnpm.mjs": "pnpm", "pnpm.js": "pnpm",
+        "npm": "npm", "npm-cli.js": "npm", "yarn": "yarn", "yarn.js": "yarn", "yarn.cjs": "yarn",
+        "next": "next", "vite": "vite", "vite.js": "vite", "turbo": "turbo", "webpack": "webpack",
+        "webpack.js": "webpack", "webpack-cli": "webpack",
+    ]
+
+    /// The tool a process is (its argv0 basename, or the script a node/bun/deno process runs) and its arguments.
+    func tool(_ p: ProcessEntry) -> (name: String, rest: [String])? {
+        let args = p.args
+        guard let first = args.first else { return nil }
+        let base = (first as NSString).lastPathComponent
+        if Self.scriptHosts.contains(base),
+           let idx = args.indices.dropFirst().first(where: { !args[$0].hasPrefix("-") }) {
+            let script = (args[idx] as NSString).lastPathComponent
+            if let name = Self.nodeToolScripts[script], !name.isEmpty { return (name, Array(args[(idx + 1)...])) }
+            // .../next/dist/bin/next, .../vite/bin/vite.js, .../webpack/bin/webpack.js
+            for name in ["next", "vite", "webpack", "turbo"] where args[idx].contains("/node_modules/\(name)/") {
+                return (name, Array(args[(idx + 1)...]))
+            }
+            return nil
+        }
+        // Next.js renames its server process "next-server (v15.1.0)".
+        if base.hasPrefix("next-server") { return ("next-server", Array(args.dropFirst())) }
+        return (base, Array(args.dropFirst()))
+    }
+
+    /// Short name of the build this process is ("xcodebuild", "pnpm install", "docker build"), or nil.
+    public func buildDescription(_ p: ProcessEntry) -> String? {
+        guard let (name, rest) = tool(p) else { return nil }
+        if Self.buildExecutables.contains(name) { return name }
+        if let subs = Self.packageManagerBuildCommands[name] {
+            let sub = pnpmSubcommand(rest)
+            if name == "yarn" && sub == nil { return "yarn install" }      // bare `yarn` installs
+            guard let sub else { return nil }
+            if subs.contains(sub) { return "\(name) \(sub)" }
+            if sub == "run", let i = rest.firstIndex(of: "run"), i + 1 < rest.count,
+               ["build", "dev", "start"].contains(rest[i + 1]) {
+                return "\(name) run \(rest[i + 1])"
+            }
+            return nil
+        }
+        let words = rest.filter { !$0.hasPrefix("-") }
+        switch name {
+        case "docker", "docker-buildx":
+            if words.first == "build" || words.prefix(2) == ["buildx", "build"] || words.prefix(2) == ["compose", "build"]
+                || (name == "docker-buildx" && words.first == "build") {
+                return "docker build"
+            }
+        case "uv":
+            if words.first == "sync" || words.first == "add" || words.prefix(2) == ["pip", "install"] || words.prefix(2) == ["pip", "sync"] {
+                return "uv \(words.prefix(2).joined(separator: " "))"
+            }
+        case "pip", "pip3":
+            if words.first == "install" { return "pip install" }
+        default:
+            if name.hasPrefix("python"), let m = rest.firstIndex(of: "-m"), m + 2 < rest.count,
+               rest[m + 1] == "pip", rest[m + 2] == "install" {
+                return "pip install"
+            }
+        }
+        return nil
+    }
+
+    static func buildReason(_ builds: [ProcessSummary]) -> String {
+        let names = builds.map(\.command).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let base: String
+        if builds.count == 1 {
+            base = "\(names[0]) is running"
+        } else if names.count == 1 {
+            base = "\(builds.count) \(names[0]) processes are running"
+        } else {
+            let shown = names.prefix(2).joined(separator: ", ") + (names.count > 2 ? "…" : "")
+            base = "\(builds.count) builds are running (\(shown))"
+        }
+        return byClause(builds).map { "\(base), started by \($0)." } ?? "\(base)."
+    }
+
     // MARK: Classification
 
     public func classify(orbStackRunning: Bool, runningContainers: Int,
@@ -148,7 +240,11 @@ public struct ActivityClassifier: Sendable {
         r.runningContainers = max(0, runningContainers)
         r.secondsSinceUserInput = secondsSinceUserInput
 
+        var builds: [ProcessSummary] = []
         for p in processes {
+            if let build = buildDescription(p) {
+                builds.append(ProcessSummary(pid: p.pid, command: build, startedBy: startedBy(p, table: table)))
+            }
             if isDockerCommandInFlight(p) {
                 r.dockerCommands.append(ProcessSummary(pid: p.pid, command: Self.shortCommand(p),
                                                        startedBy: startedBy(p, table: table)))
@@ -164,6 +260,10 @@ public struct ActivityClassifier: Sendable {
         let dockerPIDs = Set(r.dockerCommands.map(\.pid))
         r.dockerCommands.removeAll { s in table[s.pid].map { dockerPIDs.contains($0.ppid) } ?? false }
 
+        // A build spawns compile jobs (xcodebuild → clang, swift-build → swift-frontend); name the outermost.
+        let buildPIDs = Set(builds.map(\.pid))
+        builds.removeAll { b in Self.hasAncestor(b.pid, in: buildPIDs, table: table) }
+
         let found = Set(processes.compactMap(agentName(for:)))
         r.agentSessions = agents.map(\.name).filter { found.contains($0) }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
 
@@ -175,7 +275,24 @@ public struct ActivityClassifier: Sendable {
             r.busy.insert(.pnpm)
             r.reasons[.pnpm] = Self.pnpmReason(r.pnpmInstalls)
         }
+        // Mole deletes developer caches (DerivedData, SwiftPM, npm, uv …): busy while a build runs.
+        // An agent session on its own is not a reason, as for pnpm and OrbStack.
+        if !builds.isEmpty {
+            r.busy.insert(.mole)
+            r.reasons[.mole] = Self.buildReason(builds)
+        }
         return r
+    }
+
+    static func hasAncestor(_ pid: Int32, in set: Set<Int32>, table: [Int32: ProcessEntry]) -> Bool {
+        var current = table[pid]?.ppid ?? 0
+        var seen: Set<Int32> = [pid]
+        while current > 1, !seen.contains(current) {
+            if set.contains(current) { return true }
+            seen.insert(current)
+            current = table[current]?.ppid ?? 0
+        }
+        return false
     }
 
     static func byClause(_ items: [ProcessSummary]) -> String? {

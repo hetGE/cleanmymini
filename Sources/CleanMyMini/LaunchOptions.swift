@@ -26,6 +26,10 @@ struct LaunchOptions {
     var dryRunLogLines: Int? = nil
     /// `--dry-run-fail appleAI,pnpm` (dry run only): these cleaners end with a failure.
     var dryRunFail: Set<CleanerID> = []
+    /// `--settings-tab cleaners` (dry run only): the Settings window opens on that tab (general, cleaners, history).
+    var settingsTab: String? = nil
+    /// `--dry-run-unavailable mole` (dry run only): these cleaners report "not installed" and are hidden.
+    var dryRunUnavailable: Set<CleanerID> = []
     /// `--run-single <cleaner>` (dry run only): run that cleaner alone 3 s after launch (`--run-single-after N` to change).
     var runSingle: CleanerID? = nil
     var runSingleAfter: Double = 3
@@ -88,6 +92,18 @@ struct LaunchOptions {
                 })
             } else {
                 ignored.append("--dry-run-fail")
+            }
+        }
+        if let raw = Self.value(after: "--settings-tab", in: arguments) {
+            if dryRun { settingsTab = raw } else { ignored.append("--settings-tab") }
+        }
+        if let raw = Self.value(after: "--dry-run-unavailable", in: arguments) {
+            if dryRun {
+                dryRunUnavailable = Set(raw.split(separator: ",").compactMap {
+                    CleanerID(rawValue: $0.trimmingCharacters(in: .whitespaces))
+                })
+            } else {
+                ignored.append("--dry-run-unavailable")
             }
         }
         if let raw = Self.value(after: "--run-single", in: arguments) {

@@ -193,6 +193,10 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     private var windows: [Kind: NSWindow] = [:]
     /// Selection state of the log window; reset every time it is opened.
     public let logModel = LogWindowModel()
+    /// Tool versions and paths shown in Settings; the app fills it in.
+    public let toolInfo = ToolInfo()
+    /// Tab the Settings window opens on (dry-run screenshots); General by default.
+    public var initialSettingsTab: SettingsView.Tab = .general
     static let logDefaultSize = NSSize(width: 760, height: 520)
     static let logMinSize = NSSize(width: 560, height: 360)
     static let logAutosaveName = "CleanMyMini.LogWindow"
@@ -280,7 +284,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         switch kind {
         case .settings:
             let open = OpenAppWindowAction { [weak self] kind in self?.show(kind) }
-            let controller = NSHostingController(rootView: SettingsView(state: state, actions: actions)
+            let controller = NSHostingController(rootView: SettingsView(state: state, actions: actions, toolInfo: toolInfo, initialTab: initialSettingsTab)
                 .environment(\.openAppWindow, open))
             controller.sizingOptions = sizing
             return controller

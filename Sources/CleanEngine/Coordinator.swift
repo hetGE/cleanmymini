@@ -99,7 +99,7 @@ public final class Coordinator: AppActions {
         Task { [weak self] in
             guard let self else { return }
             self.state.rootDaemon = await self.runner.rootDaemonStatus()
-            await self.refreshEstimatesNow()
+            await self.refreshEstimatesNow()        // also reads which cleaners are available
         }
         loopTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -177,17 +177,34 @@ public final class Coordinator: AppActions {
         if reading.freeGB < state.settings.thresholdGB { lowStreak += 1 } else { lowStreak = 0 }
         guard state.settings.autoCleanEnabled, lowStreak >= 2 else { return }
         lowStreak = 0
-        await beginRun(trigger: .automatic, candidates: enabledCandidates, scope: CleanerID.allCases)
+        await refreshAvailability()
+        await beginRun(trigger: .automatic, candidates: enabledCandidates, scope: availableCleaners)
     }
 
+    /// Enabled cleaners that can run on this Mac, in run order.
     private var enabledCandidates: [CleanerID] {
-        CleanerID.allCases.filter { state.settings.enabledCleaners.contains($0) }
+        availableCleaners.filter { state.settings.enabledCleaners.contains($0) }
+    }
+
+    /// Cleaners that are not unavailable (e.g. Mole when it is not installed), in run order.
+    private var availableCleaners: [CleanerID] {
+        CleanerID.allCases.filter { state.unavailable[$0] == nil }
+    }
+
+    /// Asks the runner which cleaners can run, and publishes the answer.
+    public func refreshAvailability() async {
+        var out: [CleanerID: String] = [:]
+        for c in CleanerID.allCases {
+            if let why = await runner.availability(c) { out[c] = why }
+        }
+        if state.unavailable != out { state.unavailable = out }
+        for c in out.keys { state.estimates[c] = nil }
     }
 
     // MARK: - Starting a run
 
-    /// - Parameter scope: the cleaners the run is about, shown in the log window: all four for a
-    ///   full clean (disabled ones get a "skipped" log), the one cleaner for a single run.
+    /// - Parameter scope: the cleaners the run is about, shown in the log window: every available
+    ///   cleaner for a full clean (disabled ones get a "skipped" log), the one cleaner for a single run.
     private func beginRun(trigger: RunTrigger, candidates: [CleanerID], scope: [CleanerID]) async {
         guard !isBusy, !candidates.isEmpty else { return }
         runInProgress = true
@@ -251,13 +268,19 @@ public final class Coordinator: AppActions {
 
     public func cleanAllNow() {
         guard !isBusy else { return }
-        let candidates = enabledCandidates
-        actionTask = Task { await self.beginRun(trigger: .manual, candidates: candidates, scope: CleanerID.allCases) }
+        actionTask = Task {
+            await self.refreshAvailability()
+            await self.beginRun(trigger: .manual, candidates: self.enabledCandidates, scope: self.availableCleaners)
+        }
     }
 
     public func runSingle(_ cleaner: CleanerID) {
-        guard !isBusy else { return }
-        actionTask = Task { await self.beginRun(trigger: .manual, candidates: [cleaner], scope: [cleaner]) }
+        guard !isBusy, state.unavailable[cleaner] == nil else { return }
+        actionTask = Task {
+            await self.refreshAvailability()
+            guard self.state.unavailable[cleaner] == nil else { return }
+            await self.beginRun(trigger: .manual, candidates: [cleaner], scope: [cleaner])
+        }
     }
 
     public func stopAfterCurrentStep() {
@@ -281,7 +304,7 @@ public final class Coordinator: AppActions {
         state.logTail = []
         state.stopRequested = false
         // Everything the log window lists: the scope plus anything run or held outside it.
-        let inRun = Set(scope).union(toRun).union(held)
+        let inRun = Set(scope).union(toRun).union(held).filter { state.unavailable[$0] == nil }
         state.runCleaners = CleanerID.allCases.filter(inRun.contains)
         state.phase = .cleaning(trigger, current: nil)
         notifier.post(.cleaningStarted(trigger))
@@ -437,6 +460,11 @@ public final class Coordinator: AppActions {
 
     private var lastEstimateRefresh: Date?
     public static let estimateMinInterval: Double = 120
+    /// Cleaners whose estimate is expensive: re-measured at most this often, except right after
+    /// a run that included them. Mole's dry run takes ~13 s and leaves an npm debug log each time.
+    public static let estimateMinIntervalPerCleaner: [CleanerID: Double] = [.mole: 30 * 60]
+    /// When each cleaner was last estimated.
+    private var lastEstimated: [CleanerID: Date] = [:]
 
     /// Called by the interface every time the popover opens, so it is throttled
     /// and never runs during a clean (estimates shell out to du and pnpm).
@@ -464,7 +492,8 @@ public final class Coordinator: AppActions {
         lastEstimateRefresh = clock.now()
         let settings = state.settings
         estimateTask = Task {
-            for c in cleaners where settings.enabledCleaners.contains(c) {
+            for c in cleaners where settings.enabledCleaners.contains(c) && self.state.unavailable[c] == nil {
+                self.lastEstimated[c] = self.clock.now()
                 let bytes = await self.runner.estimate(c, settings: settings)
                 // A newer run may have started meanwhile; its own re-measure will follow.
                 guard !self.runInProgress else { return }
@@ -475,8 +504,14 @@ public final class Coordinator: AppActions {
 
     public func refreshEstimatesNow() async {
         if !isBusy { resetSteps() }
+        await refreshAvailability()
         let settings = state.settings
-        for c in CleanerID.allCases where settings.enabledCleaners.contains(c) {
+        for c in availableCleaners where settings.enabledCleaners.contains(c) {
+            if let interval = Self.estimateMinIntervalPerCleaner[c], let last = lastEstimated[c],
+               clock.now().timeIntervalSince(last) < interval {
+                continue                     // keep the cached figure
+            }
+            lastEstimated[c] = clock.now()
             if let bytes = await runner.estimate(c, settings: settings) {
                 state.estimates[c] = bytes
             } else {

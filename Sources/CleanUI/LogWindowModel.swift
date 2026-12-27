@@ -45,6 +45,12 @@ public enum LogRuns {
         return StageStatus.of(log)
     }
 
+    /// What the tool itself reported removing in the run `log` belongs to (Mole's "Removed:" figure),
+    /// read from the run history. nil when unknown.
+    public static func toolReportedBytes(_ log: CleanerLog, history: [RunRecord]) -> Int64? {
+        history.first { $0.id == log.runID }?.results.first { $0.cleaner == log.cleaner }?.toolReportedBytes
+    }
+
     /// The stage of the current run that is running now, if any.
     public static func runningCleaner(logs: [CleanerID: CleanerLog], runCleaners: [CleanerID]) -> CleanerID? {
         guard let current = currentRunID(logs: logs, runCleaners: runCleaners) else { return nil }

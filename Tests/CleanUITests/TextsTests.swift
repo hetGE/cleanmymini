@@ -81,7 +81,11 @@ final class TextsTests: XCTestCase {
         XCTAssertEqual(Texts.skipLabel([.orbstack]), "Skip OrbStack")
         XCTAssertEqual(Texts.skipLabel([.pnpm]), "Skip pnpm")
         XCTAssertEqual(Texts.skipLabel([.orbstack, .pnpm]), "Skip pnpm and OrbStack")
-        XCTAssertEqual(Texts.skipLabel([.orbstack, .pnpm, .appleAI]), "Skip Apple AI, pnpm and OrbStack")
+        // Three names do not fit next to "Clean everything" at 340 pt.
+        XCTAssertEqual(Texts.skipLabel([.orbstack, .pnpm, .appleAI]), "Skip the 3 busy")
+        XCTAssertEqual(Texts.skipLabel([.orbstack, .pnpm, .mole]), "Skip the 3 busy")
+        XCTAssertEqual(Texts.skipLabel([.mole]), "Skip Mole")
+        XCTAssertEqual(Texts.skipLabel([.orbstack, .mole]), "Skip OrbStack and Mole")
     }
 
     func testBanner() {
@@ -94,10 +98,10 @@ final class TextsTests: XCTestCase {
         b.reasons[.pnpm] = "pnpm install is running"
         XCTAssertEqual(Texts.bannerTitle(b), "pnpm and OrbStack are in use")
         XCTAssertEqual(Texts.bannerLines(b).first,
-                       "Pnpm install is running. Cleaning deletes the package store; the running install may fail.")
+                       "pnpm install is running. Cleaning deletes the package store; the running install may fail.")
         var c = ActivityReport()
         c.busy = [.pnpm]
-        XCTAssertEqual(Texts.bannerLines(c).first?.hasPrefix("Pnpm is busy."), true)
+        XCTAssertEqual(Texts.bannerLines(c).first?.hasPrefix("pnpm is busy."), true)
     }
 
     func testAskAgainFooter() {

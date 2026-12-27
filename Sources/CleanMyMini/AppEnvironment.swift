@@ -79,7 +79,8 @@ final class AppEnvironment {
         let realRunner = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
         let runner: CleanerRunning = dryRun
             ? DryRunRunner(real: realRunner, disk: simulated, currentEstimate: { state.estimates[$0] },
-                           fastLines: options.dryRunLogLines, failing: options.dryRunFail)
+                           fastLines: options.dryRunLogLines, failing: options.dryRunFail,
+                           unavailable: options.dryRunUnavailable)
             : realRunner
 
         // Clock
@@ -161,6 +162,7 @@ final class AppEnvironment {
             if !options.openWindows.isEmpty { msg += " Opens windows: \(options.openWindows.joined(separator: ","))." }
             if let n = options.dryRunLogLines { msg += " \(n) log lines per cleaner at \(Int(DryRunRunner.fastRate)) lines/s." }
             if !options.dryRunFail.isEmpty { msg += " Failing: \(options.dryRunFail.map(\.rawValue).sorted().joined(separator: ","))." }
+            if !options.dryRunUnavailable.isEmpty { msg += " Unavailable: \(options.dryRunUnavailable.map(\.rawValue).sorted().joined(separator: ","))." }
             if let c = options.openLog { msg += " Opens the log of \(c.rawValue) after \(Int(options.openWindowAfter)) s." }
             if let c = options.runSingle { msg += " Runs \(c.rawValue) alone after \(Int(options.runSingleAfter)) s." }
             trace(msg)
@@ -183,6 +185,11 @@ final class AppEnvironment {
                                         quit: { NSApp.terminate(nil) },
                                         trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
         self.menuBar = menuBar
+        if let tab = options.settingsTab.flatMap(SettingsView.Tab.init(rawValue:)) { menuBar.windows.initialSettingsTab = tab }
+        if !options.dryRunUnavailable.contains(.mole) {
+            let runner = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
+            Task { menuBar.windows.toolInfo.moleDescription = await runner.moleDescription() }
+        }
         if options.openPopover {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menuBar.showPopover() }
         }

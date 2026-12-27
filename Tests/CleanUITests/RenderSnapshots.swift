@@ -26,6 +26,9 @@ final class RenderSnapshots: XCTestCase {
             ("permissions-missing", PreviewFixtures.monitoringPermissionsMissing()),
             ("after-run-logs", PreviewFixtures.monitoringAfterRun()),
             ("some-logs", PreviewFixtures.monitoringSomeLogs()),
+            ("cleaning-mole", PreviewFixtures.cleaningMole()),
+            ("mole-not-installed", PreviewFixtures.moleNotInstalled()),
+            ("asking-three-busy", PreviewFixtures.askingThreeBusy()),
         ]
         for (name, state) in fixtures {
             let actions = MockActions(state: state)
@@ -68,6 +71,7 @@ final class RenderSnapshots: XCTestCase {
             ("run-in-progress", PreviewFixtures.logRunInProgress(), nil),
             ("single-failed", PreviewFixtures.logSingleFailed(), .appleAI),
             ("empty", PreviewFixtures.monitoring(), .orbstack),
+            ("mole-after-run", PreviewFixtures.monitoringAfterRun(), .mole),
         ]
         for (name, state, cleaner) in logWindows {
             for scheme in [ColorScheme.light, .dark] {

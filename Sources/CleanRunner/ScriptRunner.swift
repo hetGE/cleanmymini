@@ -2,15 +2,19 @@ import CleanCore
 import Darwin
 import Foundation
 
-/// Runs the four embedded cleanup scripts as the logged-in user, and the
-/// root-only parts through the root daemon.
+/// Runs the embedded cleanup scripts as the logged-in user, the root-only parts through the
+/// root daemon, and the third-party Mole CLI (see Mole.swift and MoleRunner.swift).
 public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
     public struct Configuration: Sendable {
         public var estimateTimeout: TimeInterval = 30
-        public var timeouts: [CleanerID: TimeInterval] = [.pnpm: 15 * 60, .orbstack: 15 * 60, .appleAI: 10 * 60]
+        public var timeouts: [CleanerID: TimeInterval] = [.pnpm: 15 * 60, .orbstack: 15 * 60, .appleAI: 10 * 60, .mole: 15 * 60]
         public var killGrace: TimeInterval = 5
         /// Home directory used for PATH, HOME and estimates. nil = the user's real home.
         public var homeDirectory: String? = nil
+        /// `mo clean --dry-run` takes about 13 s.
+        public var moleEstimateTimeout: TimeInterval = 60
+        /// Where to look for Mole. nil = `MoleLocator.defaultCandidates(home:)`.
+        public var moleCandidates: [String]? = nil
         public init() {}
     }
 
@@ -26,6 +30,11 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
     private let root: RootClient
     /// Test hook; production checks geteuid().
     var isRunningAsRoot: @Sendable () -> Bool = { geteuid() == 0 }
+    /// Test hook: the check made just before a real Mole run that the Trash is protected.
+    var verifyTrashProtection: @Sendable (MoleTrashGuard) -> Bool = { $0.isProtected() }
+    /// One Mole process at a time (an estimate's whitelist entry must not be undone under a run).
+    let moleGate = AsyncGate()
+    let moleVersions = VersionCache()
 
     public init(scriptsDirectory: URL, rootClient: RootClient? = nil, configuration: Configuration = Configuration()) {
         self.scriptsDirectory = scriptsDirectory
@@ -71,7 +80,7 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         case .pnpm: return ["--all", "--yes"]
         case .orbstack: return settings.orbMode == .prune ? ["--prune", "--yes"] : ["--yes"]
         case .appleAI: return ["--force"]
-        case .powerlog: return nil
+        case .powerlog, .mole: return nil
         }
     }
 
@@ -95,6 +104,12 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
 
     public func run(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerResult {
         let start = Date()
+        if cleaner == .mole {
+            if isRunningAsRoot() { return CleanerResult(cleaner: .mole, outcome: .failed("refusing to run as root")) }
+            let (outcome, reported) = await runMole(settings: settings, onOutput: onOutput)
+            return CleanerResult(cleaner: .mole, outcome: outcome, freedBytes: 0,
+                                 seconds: Date().timeIntervalSince(start), toolReportedBytes: reported)
+        }
         let outcome = await runOutcome(cleaner, settings: settings, onOutput: onOutput)
         return CleanerResult(cleaner: cleaner, outcome: outcome, freedBytes: 0, seconds: Date().timeIntervalSince(start))
     }
@@ -104,6 +119,8 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
             return .failed("refusing to run as root")
         }
         switch cleaner {
+        case .mole:
+            return .failed("internal: Mole runs through runMole")
         case .pnpm, .orbstack:
             return await runUserScript(cleaner, settings: settings, onOutput: onOutput)
         case .appleAI:
@@ -185,6 +202,8 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
     public func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
         let deadline = Date().addingTimeInterval(configuration.estimateTimeout)
         switch cleaner {
+        case .mole:
+            return await estimateMole(settings: settings)
         case .pnpm:
             return await estimatePnpm(deadline: deadline)
         case .orbstack:

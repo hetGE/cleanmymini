@@ -12,7 +12,8 @@ public enum PreviewFixtures {
     static func base(free: Int64) -> AppState {
         let s = AppState()
         s.disk = DiskReading(freeBytes: free, totalBytes: total)
-        s.estimates = [.powerlog: 1_932 * mb, .appleAI: Int64(4.6 * Double(gb)), .pnpm: 240 * mb, .orbstack: Int64(8.1 * Double(gb))]
+        s.estimates = [.powerlog: 1_932 * mb, .appleAI: Int64(4.6 * Double(gb)), .pnpm: 240 * mb, .orbstack: Int64(8.1 * Double(gb)),
+                       .mole: 783_100_000]
         var a = ActivityReport()
         a.orbStackRunning = false
         a.agentSessions = ["Claude Code"]
@@ -83,6 +84,8 @@ public enum PreviewFixtures {
                     CleanerResult(cleaner: .appleAI, outcome: .success, freedBytes: Int64(4.4 * Double(gb)), seconds: 12),
                     CleanerResult(cleaner: .pnpm, outcome: .skipped("in use"), seconds: 0),
                     CleanerResult(cleaner: .orbstack, outcome: .success, freedBytes: Int64(7.9 * Double(gb)), seconds: 40),
+                    CleanerResult(cleaner: .mole, outcome: .success, freedBytes: Int64(1.4 * Double(gb)), seconds: 96,
+                                  toolReportedBytes: 1_310_000_000),
                   ])
     }
 
@@ -112,7 +115,7 @@ public enum PreviewFixtures {
         let s = base(free: Int64(9.4 * Double(gb)))
         s.phase = .cleaning(.automatic, current: .pnpm)
         s.steps = [.powerlog: .done(freedBytes: 1_900 * mb), .appleAI: .done(freedBytes: Int64(4.4 * Double(gb))),
-                   .pnpm: .running, .orbstack: .pending]
+                   .pnpm: .running, .orbstack: .pending, .mole: .pending]
         s.freedThisRun = Int64(6.3 * Double(gb))
         s.logTail = [
             "==> clean-appleai.sh --full",
@@ -131,7 +134,61 @@ public enum PreviewFixtures {
         let s = base(free: Int64(21.7 * Double(gb)))
         s.phase = .cooldown(until: Date().addingTimeInterval(3 * 3600))
         s.steps = [.powerlog: .done(freedBytes: 1_900 * mb), .appleAI: .done(freedBytes: Int64(4.4 * Double(gb))),
-                   .pnpm: .skipped("in use"), .orbstack: .failed("exit 1")]
+                   .pnpm: .skipped("in use"), .orbstack: .failed("exit 1"), .mole: .done(freedBytes: Int64(1.4 * Double(gb)))]
+        return s
+    }
+
+    /// Lines of Mole's own output (a real dry run's lines, as a real run prints them).
+    static let moleLines = [
+        "==> /opt/homebrew/bin/mo clean (Mole 1.78.0)",
+        "Trash left alone: /Users/me/.Trash is added to /Users/me/.config/mole/whitelist for this run.",
+        "Clean Your Mac",
+        "➤ User essentials",
+        "  ✓ User app cache · 11 items, 53.0MB",
+        "  ✓ User app logs · 9 items, 119KB",
+        "➤ App caches",
+        "  ✓ macOS Help system cache · 5 items, 42.1MB",
+        "  ✓ Maps geo tile cache · 5 items, 52.8MB",
+        "➤ Browsers",
+        "  ✓ Firefox cache · 44.3MB",
+        "➤ Developer tools",
+        "  ✓ npm cache · cleaned",
+        "  ✓ uv cache · 8 items, 620.1MB",
+    ]
+
+    /// Step 5 of 5: Mole running, its output in the log box.
+    public static func cleaningMole() -> AppState {
+        let s = base(free: Int64(19.8 * Double(gb)))
+        s.phase = .cleaning(.manual, current: .mole)
+        s.steps = [.powerlog: .done(freedBytes: 1_900 * mb), .appleAI: .done(freedBytes: Int64(4.4 * Double(gb))),
+                   .pnpm: .done(freedBytes: 240 * mb), .orbstack: .done(freedBytes: Int64(7.9 * Double(gb))), .mole: .running]
+        s.freedThisRun = Int64(14.4 * Double(gb))
+        s.logTail = moleLines
+        return s
+    }
+
+    /// Mole is not installed: four rows, as before.
+    public static func moleNotInstalled() -> AppState {
+        let s = monitoring()
+        s.unavailable = [.mole: "Mole is not installed"]
+        s.estimates[.mole] = nil
+        return s
+    }
+
+    /// Three busy cleaners: the skip button is shortened.
+    public static func askingThreeBusy() -> AppState {
+        let s = base(free: Int64(3.1 * Double(gb)))
+        var a = ActivityReport()
+        a.orbStackRunning = true
+        a.runningContainers = 2
+        a.agentSessions = ["Claude Code"]
+        a.busy = [.pnpm, .orbstack, .mole]
+        a.reasons = [.orbstack: "2 containers are running, started by Claude Code",
+                     .pnpm: "pnpm install is running, started by Claude Code",
+                     .mole: "xcodebuild is running, started by Claude Code"]
+        s.activity = a
+        s.phase = .asking(a)
+        for id in CleanerID.allCases { s.steps[id] = a.busy.contains(id) ? .held(a.reasons[id] ?? "") : .pending }
         return s
     }
 
@@ -169,7 +226,7 @@ public enum PreviewFixtures {
         return log
     }
 
-    /// Automatic four-stage run on stage 3 (pnpm), with a long live log.
+    /// Automatic five-stage run on stage 3 (pnpm), with a long live log.
     public static func logRunInProgress() -> AppState {
         let s = cleaning()
         let run = UUID()
@@ -218,8 +275,23 @@ public enum PreviewFixtures {
                                    lines: ["Skipped (manual run): you chose to skip it while it was busy."])
         s.logs[.orbstack] = finishedLog(.orbstack, run: run, trigger: .manual, start: t.addingTimeInterval(17), seconds: 38,
                                         outcome: .success, freed: Int64(12.3 * Double(gb)), lines: 30)
+        var mole = CleanerLog(cleaner: .mole, runID: run, trigger: .manual, startedAt: t.addingTimeInterval(56))
+        mole.append("Started \(Format.dayTime(mole.startedAt)) (manual run)")
+        for l in moleLines { mole.append(l) }
+        mole.append("Removed: 1.31GB · 96 items")
+        mole.append("Mole reports 1.31GB removed (96 items).")
+        mole.append("Finished in 1 min 36 s: freed 1.4 GB")
+        mole.finishedAt = mole.startedAt.addingTimeInterval(96)
+        mole.outcome = .success
+        mole.freedBytes = Int64(1.4 * Double(gb))
+        s.logs[.mole] = mole
         s.steps = [.powerlog: .done(freedBytes: 1_900 * mb), .appleAI: .failed(failureReason),
-                   .pnpm: .skipped("in use"), .orbstack: .done(freedBytes: Int64(12.3 * Double(gb)))]
+                   .pnpm: .skipped("in use"), .orbstack: .done(freedBytes: Int64(12.3 * Double(gb))),
+                   .mole: .done(freedBytes: Int64(1.4 * Double(gb)))]
+        s.history = [RunRecord(id: run, date: t, trigger: .manual, freeBytesBefore: Int64(42 * Double(gb)),
+                               freeBytesAfter: Int64(56 * Double(gb)), results: [
+                                CleanerResult(cleaner: .mole, outcome: .success, freedBytes: Int64(1.4 * Double(gb)),
+                                              seconds: 96, toolReportedBytes: 1_310_000_000)])]
         return s
     }
 

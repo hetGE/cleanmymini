@@ -55,6 +55,9 @@ final class FakeRunner: CleanerRunning, @unchecked Sendable {
     /// Extra output lines per cleaner, sent after "running <id>".
     let output = Locked<[CleanerID: [String]]>([:])
     let estimateCalls = Locked<[CleanerID]>([])
+    /// Cleaners reported unavailable. Mole is "not installed" by default, so tests written for the
+    /// original four cleaners keep their meaning; Mole tests clear it.
+    let unavailable = Locked<[CleanerID: String]>([.mole: "Mole is not installed"])
     let disk: FakeDisk
     /// Called on the main actor while the cleaner "runs".
     var duringRun: (@MainActor (CleanerID) -> Void)?
@@ -76,6 +79,7 @@ final class FakeRunner: CleanerRunning, @unchecked Sendable {
     }
 
     func rootDaemonStatus() async -> RootDaemonStatus { daemonStatus.value }
+    func availability(_ cleaner: CleanerID) async -> String? { unavailable.value[cleaner] }
 }
 
 final class FakeNotifier: Notifying, @unchecked Sendable {

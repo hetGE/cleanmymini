@@ -127,7 +127,7 @@ public struct LogWindowView: View {
                         meta(Texts.logMeta(log, now: ctx.date))
                     }
                 } else {
-                    meta(Texts.logMeta(log))
+                    meta(Texts.logMeta(log, toolReportedBytes: LogRuns.toolReportedBytes(log, history: state.history)))
                 }
             }
             if let reason = Texts.logReason(stage.status) {

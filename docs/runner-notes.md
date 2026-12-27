@@ -8,7 +8,7 @@ interpreter named in the script's shebang (so a lost executable bit does not mat
 in their own process group, with stdin = /dev/null, stdout+stderr merged and streamed
 line by line, and only PATH, HOME, USER, LOGNAME, LANG, TMPDIR in the environment.
 PATH = `/opt/homebrew/bin:/usr/local/bin:$HOME/.orbstack/bin:$HOME/Library/pnpm:/usr/bin:/bin:/usr/sbin:/sbin`.
-Timeouts: estimates 30 s, pnpm 15 min, orbstack 15 min, appleAI 10 min; on timeout the
+Timeouts: estimates 30 s (Mole 60 s), pnpm 15 min, orbstack 15 min, appleAI 10 min, mole 15 min; on timeout the
 group gets SIGTERM, then SIGKILL 5 s later, and the outcome is `.failed("timed out")`.
 
 | Cleaner | Run | Estimate |
@@ -17,6 +17,16 @@ group gets SIGTERM, then SIGKILL 5 s later, and the outcome is `.failed("timed o
 | orbstack | `.fullReset`/`.confirmFirst`: `clean_orb.sh --yes`; `.prune`: `clean_orb.sh --prune --yes` | `du -sk` of `~/Library/Group Containers/*.dev.orbstack/data` + `~/.orbstack/log` (never `~/OrbStack`) |
 | appleAI | `clean-appleai.sh --force` (user caches only), then, if `appleAIIncludeModelBundles`, daemon `cleanAppleAIAssets(dryRun:false)`. Daemon not enabled: bundles skipped, `.success`, with an output line. Daemon unreachable: `.failed("root daemon unreachable")` | user paths computed in Swift with the script's globs + daemon dry run when enabled |
 | powerlog | daemon `cleanPowerlog(dryRun:false, force:false)`; not enabled: `.skipped("root daemon not enabled")` | daemon dry run; nil when not enabled |
+| mole | `mo clean` (first of /opt/homebrew/bin, /usr/local/bin, ~/.local/bin; `mo` then `mole`), timeout 15 min, cwd $HOME, env + `NO_COLOR=1 TERM=dumb`, PATH + `~/.local/bin`. Trash protection first (below); `.failed("Could not protect the Trash; Mole was not run")` if it cannot be verified. Exit 0 = success; `Removed:` (or the operations-log "session ended" line of the child's PID) → `toolReportedBytes` | `mo clean --dry-run`, timeout 60 s, `Potential space:` (decimal units); "already clean" → 0. The coordinator re-runs it at most every 30 min, or after a run that included Mole |
+
+Mole never goes through the daemon and has no per-run option to spare the Trash. With
+`Settings.moleLeaveTrash` (default on) the runner, holding a lock so estimate and run never overlap,
+adds a marked `~/.Trash` entry to `~/.config/mole/whitelist` (creating the file with Mole's default
+entries, read from the installed `lib/core/base.sh`, when there is none), re-reads it, starts Mole,
+and afterwards writes back exactly the previous bytes (or deletes the file it created). If the file
+changed meanwhile only the app's two lines are removed. With the setting off, any leftover entry
+of the app is removed and Mole empties the Trash. Unavailable (not installed) → `availability`
+returns "Mole is not installed" and the coordinator hides, never runs and never estimates it.
 
 `clean_orb.sh --prune` (added to the embedded copy): starts OrbStack if stopped, runs
 `docker system prune -af` and `docker builder prune -af`, stops OrbStack again only if it

@@ -52,9 +52,10 @@ final class ActivityClassifierTests: XCTestCase {
         XCTAssertEqual(r.dockerCommands, [ProcessSummary(pid: 111, command: "docker compose up", startedBy: "Claude Code")])
         XCTAssertEqual(r.pnpmInstalls, [ProcessSummary(pid: 210, command: "pnpm install", startedBy: nil)])
         XCTAssertEqual(r.agentSessions, ["Claude Code", "Codex"])
-        XCTAssertEqual(r.busy, [.orbstack, .pnpm])
+        XCTAssertEqual(r.busy, [.orbstack, .pnpm, .mole])      // Mole: the pnpm install is a build
         XCTAssertEqual(r.reasons[.orbstack], "3 containers are running, started by Claude Code.")
         XCTAssertEqual(r.reasons[.pnpm], "pnpm install is running in the background.")
+        XCTAssertEqual(r.reasons[.mole], "pnpm install is running.")
         XCTAssertEqual(r.secondsSinceUserInput, 12)
         XCTAssertTrue(r.orbStackRunning)
     }
@@ -77,7 +78,8 @@ final class ActivityClassifierTests: XCTestCase {
 
         let dock = k.classify(orbStackRunning: true, runningContainers: 0,
                               processes: table("5 1 codex\n6 5 docker build ."), secondsSinceUserInput: nil)
-        XCTAssertEqual(dock.busy, [.orbstack])
+        XCTAssertEqual(dock.busy, [.orbstack, .mole])         // docker build is also a build for Mole
+        XCTAssertEqual(dock.reasons[.mole], "docker build is running, started by Codex.")
         XCTAssertEqual(dock.reasons[.orbstack], "\"docker build .\" is running, started by Codex.")
     }
 

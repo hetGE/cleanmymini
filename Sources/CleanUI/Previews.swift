@@ -67,6 +67,21 @@ import CleanCore
     return LogWindowView(state: s, model: PreviewFixtures.logModel(s, cleaner: .orbstack))
 }
 
+#Preview("Cleaning: Mole, step 5 of 5") {
+    let s = PreviewFixtures.cleaningMole()
+    return PopoverView(state: s, actions: MockActions(state: s))
+}
+
+#Preview("Mole not installed") {
+    let s = PreviewFixtures.moleNotInstalled()
+    return PopoverView(state: s, actions: MockActions(state: s))
+}
+
+#Preview("Log window: Mole after a run") {
+    let s = PreviewFixtures.monitoringAfterRun()
+    return LogWindowView(state: s, model: PreviewFixtures.logModel(s, cleaner: .mole))
+}
+
 #Preview("Settings") {
     let s = PreviewFixtures.monitoring()
     return SettingsView(state: s, actions: MockActions(state: s))

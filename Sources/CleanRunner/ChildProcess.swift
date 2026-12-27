@@ -12,6 +12,8 @@ enum ChildExit: Equatable, Sendable {
 struct ChildResult: Sendable {
     var exit: ChildExit
     var lastLine: String?
+    /// Process ID of the child (0 when it did not start).
+    var pid: Int32 = 0
 }
 
 /// Splits a byte stream into lines. Handles partial lines across reads,
@@ -211,7 +213,7 @@ enum ChildProcess {
         } else {
             exit = .signaled(status & 0x7f)
         }
-        return ChildResult(exit: exit, lastLine: lastLine.get())
+        return ChildResult(exit: exit, lastLine: lastLine.get(), pid: pid)
     }
 }
 

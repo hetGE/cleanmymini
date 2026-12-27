@@ -34,6 +34,7 @@ public enum Texts {
         case .appleAI: "Apple AI"
         case .pnpm: "pnpm"
         case .orbstack: "OrbStack"
+        case .mole: "Mole"
         }
     }
 
@@ -68,14 +69,19 @@ public enum Texts {
 
     /// The right-hand text of a cleaner row.
     /// - stepNumber/stepCount: position of a running step in the current run ("Step 3 of 4").
+    /// - estimateIsLowerBound: the cleaner can free more than its estimate ("747 MB+").
     public static func rowTrailing(status: StepStatus,
                                    estimate: Int64?,
                                    mode: PopoverMode,
                                    stepNumber: Int = 0,
-                                   stepCount: Int = 0) -> RowTrailing {
+                                   stepCount: Int = 0,
+                                   estimateIsLowerBound: Bool = false) -> RowTrailing {
         switch status {
         case .idle:
             if mode == .asking { return RowTrailing("ready", .secondary) }
+            if estimateIsLowerBound, let estimate, estimate > 0 {
+                return RowTrailing(Format.bytes(estimate) + "+", .secondary)
+            }
             return RowTrailing(Format.estimate(estimate), .secondary)
         case .pending:
             return RowTrailing(mode == .asking ? "ready" : "next", .secondary)
@@ -90,6 +96,17 @@ public enum Texts {
         case .held:
             return RowTrailing("in use", .warning)
         }
+    }
+
+    /// Mole's preview is a lower bound: it does not count what it frees through npm, pnpm, pip and Docker.
+    public static func estimateIsLowerBound(_ id: CleanerID) -> Bool { id == .mole }
+
+    public static let moleEstimateHelp =
+        "Mole's preview does not count the npm, pnpm, pip and Docker caches it also clears, so a run usually frees more."
+
+    /// Cleaners the popover and the log window show: the ones that can run on this Mac.
+    public static func visibleCleaners(_ unavailable: [CleanerID: String]) -> [CleanerID] {
+        CleanerID.allCases.filter { unavailable[$0] == nil }
     }
 
     /// Tooltip of a row's right-hand text: the full reason of a failure or skip, nil otherwise.
@@ -121,9 +138,12 @@ public enum Texts {
 
     // MARK: Asking
 
-    /// "Skip OrbStack", "Skip OrbStack and pnpm"; "Skip busy" when nothing is named.
+    /// "Skip OrbStack", "Skip pnpm and OrbStack"; "Skip the 3 busy" when three or more would not
+    /// fit next to "Clean everything"; "Skip busy" when nothing is named.
     public static func skipLabel(_ busy: Set<CleanerID>) -> String {
-        busy.isEmpty ? "Skip busy" : "Skip \(list(busy))"
+        if busy.isEmpty { return "Skip busy" }
+        if busy.count >= 3 { return "Skip the \(busy.count) busy" }
+        return "Skip \(list(busy))"
     }
 
     /// "OrbStack is in use", "pnpm and OrbStack are in use".
@@ -140,6 +160,7 @@ public enum Texts {
         case .pnpm: "Cleaning deletes the package store; the running install may fail."
         case .appleAI: "Cleaning removes Apple AI caches and model bundles while they are in use."
         case .powerlog: "Cleaning resets the energy history while it is being written."
+        case .mole: "Cleaning deletes developer caches (DerivedData, SwiftPM, npm) the build may be using."
         }
     }
 
@@ -194,6 +215,29 @@ public enum Texts {
         }
     }
 
+    // MARK: Mole
+
+    public static let moleTrashToggle = "Leave the Trash alone"
+    public static let moleTrashExplanation =
+        "Mole empties the Trash when it cleans. While this is on, CleanMyMini adds the Trash to Mole's whitelist for its own runs only."
+    public static let moleTrashOffWarning =
+        "Mole will empty the Trash (~/.Trash) every time CleanMyMini runs it."
+    public static let moleNotInstalledCaption = "Not installed — brew install mole"
+
+    /// "Mole 1.78.0 · /opt/homebrew/bin/mo", or the install hint when Mole is missing.
+    public static func moleCaption(description: String?, unavailable: String?) -> String {
+        if unavailable != nil { return moleNotInstalledCaption }
+        return description ?? "Installed"
+    }
+
+    /// "freed 1.4 GB · Mole reports 1.2 GB". The tool's figure is left out when it is unknown or
+    /// reads the same as the app's own measurement.
+    public static func freedWithToolReport(_ cleaner: CleanerID, freed: Int64, reported: Int64?) -> String {
+        let own = "freed \(Format.bytes(freed))"
+        guard let reported, Format.bytes(reported) != Format.bytes(freed) else { return own }
+        return "\(own) · \(shortName(cleaner)) reports \(Format.bytes(reported))"
+    }
+
     // MARK: History
 
     public static func triggerName(_ t: RunTrigger) -> String {
@@ -209,7 +253,7 @@ public enum Texts {
     /// "Power log: freed 1.9 GB", "OrbStack: skipped (in use)", "pnpm store: failed (exit 1)".
     public static func outcomeLine(_ r: CleanerResult) -> String {
         switch r.outcome {
-        case .success: "\(r.cleaner.title): freed \(Format.bytes(r.freedBytes))"
+        case .success: "\(r.cleaner.title): \(freedWithToolReport(r.cleaner, freed: r.freedBytes, reported: r.toolReportedBytes))"
         case .failed(let why): "\(r.cleaner.title): failed (\(why))"
         case .skipped(let why): "\(r.cleaner.title): skipped (\(why))"
         }
@@ -257,11 +301,19 @@ public enum Texts {
         return "\(v) min"
     }
 
-    /// Capitalise the first letter and make sure the text ends with a full stop.
+    /// Command names that are written in lower case even at the start of a sentence.
+    static let lowercaseNames: Set<String> = [
+        "pnpm", "npm", "yarn", "xcodebuild", "swift-build", "swift-frontend", "clang", "clang++", "cargo", "rustc",
+        "next", "next-server", "vite", "turbo", "webpack", "uv", "pip", "docker",
+    ]
+
+    /// Capitalise the first letter (unless the text starts with a command name such as "pnpm")
+    /// and make sure the text ends with a full stop.
     static func sentence(_ s: String) -> String {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = t.first else { return t }
-        t = first.uppercased() + t.dropFirst()
+        let firstWord = String(t.prefix { $0 != " " })
+        if !lowercaseNames.contains(firstWord) { t = first.uppercased() + t.dropFirst() }
         if let last = t.last, !".!?".contains(last) { t += "." }
         return t
     }
@@ -603,12 +655,16 @@ extension Texts {
         }
     }
 
-    /// "Started 27 Dec, 14:35:03 · 7.0 s · freed 2.1 GB". While running the duration counts up from `now`.
-    public static func logMeta(_ log: CleanerLog, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+    /// "Started 27 Dec, 14:35:03 · 7.0 s · freed 2.1 GB", plus "· Mole reports 1.8 GB" when the tool's
+    /// own figure differs. While running the duration counts up from `now`.
+    public static func logMeta(_ log: CleanerLog, toolReportedBytes: Int64? = nil, now: Date = Date(),
+                               timeZone: TimeZone = .current) -> String {
         let end = log.finishedAt ?? now
         var parts = ["Started \(Format.day(log.startedAt, timeZone: timeZone)), \(clock(log.startedAt, timeZone: timeZone))",
                      duration(end.timeIntervalSince(log.startedAt))]
-        if log.outcome == .success { parts.append("freed \(Format.bytes(log.freedBytes))") }
+        if log.outcome == .success {
+            parts.append(freedWithToolReport(log.cleaner, freed: log.freedBytes, reported: toolReportedBytes))
+        }
         return parts.joined(separator: " · ")
     }
 

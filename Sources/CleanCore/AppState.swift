@@ -27,6 +27,9 @@ public final class AppState {
     public var phase: Phase = .monitoring
     public var steps: [CleanerID: StepStatus] = Dictionary(uniqueKeysWithValues: CleanerID.allCases.map { ($0, .idle) })
     public var estimates: [CleanerID: Int64] = [:]
+    /// Cleaners that cannot run on this Mac, with a short reason ("Mole is not installed").
+    /// They are hidden, never run or estimated. Written by the coordinator from `CleanerRunning.availability`.
+    public var unavailable: [CleanerID: String] = [:]
     public var activity: ActivityReport? = nil
     public var logTail: [String] = []            // last lines of the running script's output (cap ~200)
     /// Last log of each cleaner: live during its run, kept afterwards. Written by the coordinator.

@@ -1,10 +1,27 @@
 # CleanMyMini
 
 A macOS menu bar app (no Dock icon) that watches free disk space. When free space stays
-under the threshold (5 GB by default) for two readings, it runs four cleaners in order:
-power log, Apple AI data, pnpm store, OrbStack. If OrbStack or pnpm look busy (running
-containers, a docker command or a pnpm install, possibly started by an agent), it asks
-first and offers Clean everything / Skip busy / Not now. The popover shows each step as it runs.
+under the threshold (5 GB by default) for two readings, it runs its cleaners in order:
+power log, Apple AI data, pnpm store, OrbStack, and last Mole (if installed). If OrbStack, pnpm or
+Mole look busy (running containers, a docker command, a pnpm install, or for Mole any build:
+xcodebuild, swift-build, cargo, a pnpm/npm/yarn install or build, a Next/Vite dev server…, possibly
+started by an agent), it asks first and offers Clean everything / Skip busy / Not now. The popover
+shows each step as it runs.
+
+### Mole
+
+[Mole](https://mole.fit) (`brew install mole`) is a third-party cleaning CLI. When `mo` (or `mole`)
+is found in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin, it runs as the fifth step:
+`mo clean`, as you, without a terminal, so it skips its sudo-only section. Its output is shown live
+and the size it reports ("Removed: …") is kept next to the app's own free-space measurement. Not
+installed: the row is hidden. The estimate is `mo clean --dry-run` (at most every 30 min, and after
+a run); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a lower bound ("747 MB+").
+
+Mole empties the Trash. With "Leave the Trash alone" on (Settings > Cleaners > Mole, the default),
+the app adds `~/.Trash` to `~/.config/mole/whitelist` just before each Mole process and removes
+exactly that entry right after (Mole has no per-run option for it). Your own lines are never
+changed. If you have no whitelist file, the app creates one for the run with Mole's default entries
+and deletes it afterwards. If the entry cannot be written and verified, Mole is not run.
 
 Power log and the Apple AI model bundles need root. They go through a signed launch daemon
 (`CleanMyMiniDaemon`) that you install from the app's settings.
@@ -41,7 +58,7 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 
 | Flag | Effect |
 |---|---|
-| `--dry-run` | Nothing is cleaned. Each step prints fake output for about 2 s. The root helper and launch at login are not changed. Settings use the `com.hetge.CleanMyMini.dryrun` defaults suite; history goes to `$TMPDIR/CleanMyMini-dryrun/`. |
+| `--dry-run` | Nothing is cleaned. Each step prints fake output for about 2 s (Mole: canned lines of a real `mo clean --dry-run`, about 11 s, and a canned 783.1MB estimate; Mole is never started). The root helper and launch at login are not changed. Settings use the `com.hetge.CleanMyMini.dryrun` defaults suite; history goes to `$TMPDIR/CleanMyMini-dryrun/`. |
 | `--simulate-free-gb N` | Pretend N GB are free. With `--dry-run`, the figure rises by each cleaner's estimate (or 1 GB) after every step. **Without `--dry-run` this triggers REAL cleaning.** |
 | `--probe-busy orbstack,pnpm` | Dry run only: report these cleaners busy so the app asks. |
 | `--tick-seconds N` | Dry run only: check every N seconds instead of 60/15. |
@@ -53,6 +70,8 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--run-single <cleaner>` | Dry run only: run that cleaner alone 3 s after launch (`--run-single-after N` to change). |
 | `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
 | `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
+| `--dry-run-unavailable mole` | Dry run only: these cleaners report "not installed" and are hidden. |
+| `--settings-tab cleaners` | Dry run only: the Settings window opens on that tab (`general`, `cleaners`, `history`, or `mole`: Cleaners scrolled to Mole). |
 
 In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), and
 every 5 s the worst main-thread delay (`main thread: worst stall …`). Dry-run cleaner logs are kept in memory only.

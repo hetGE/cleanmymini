@@ -48,6 +48,8 @@ public struct PopoverView: View {
     }
 
     private var mode: PopoverMode { PopoverMode.of(state.phase) }
+    /// Rows to show: cleaners that cannot run here (Mole not installed) are hidden.
+    private var visible: [CleanerID] { Texts.visibleCleaners(state.unavailable) }
     private var level: DiskLevel { DiskLevel.of(state.disk, settings: state.settings) }
 
     public var body: some View {
@@ -138,13 +140,13 @@ public struct PopoverView: View {
         }
 
         VStack(spacing: 0) {
-            ForEach(CleanerID.allCases) { id in
+            ForEach(visible) { id in
                 if id == .orbstack && ui.confirmingOrb {
                     orbConfirmRow
                 } else {
                     monitoringRow(id)
                 }
-                if id != CleanerID.allCases.last { Divider().padding(.leading, 30) }
+                if id != visible.last { Divider().padding(.leading, 30) }
             }
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
@@ -169,10 +171,13 @@ public struct PopoverView: View {
         let status = state.steps[id] ?? .idle
         let showResults = Texts.hasResults(state.steps)
         let shown = showResults ? status : .idle
-        let trailing = Texts.rowTrailing(status: shown, estimate: state.estimates[id], mode: .monitoring)
+        let lowerBound = Texts.estimateIsLowerBound(id)
+        let trailing = Texts.rowTrailing(status: shown, estimate: state.estimates[id], mode: .monitoring,
+                                         estimateIsLowerBound: lowerBound)
         let hasLog = state.logs[id] != nil
+        let help = Texts.rowHelp(shown) ?? (lowerBound && shown == .idle && state.estimates[id] != nil ? Texts.moleEstimateHelp : nil)
         return CleanerRow(id: id, trailing: enabled ? trailing : RowTrailing("off", .secondary),
-                          help: enabled ? Texts.rowHelp(shown) : nil) {
+                          help: enabled ? help : nil) {
             HStack(spacing: 2) {
                 // The space is kept when there is no log, so rows line up.
                 Button {
@@ -244,12 +249,12 @@ public struct PopoverView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.35)))
 
         VStack(spacing: 0) {
-            ForEach(CleanerID.allCases) { id in
+            ForEach(visible) { id in
                 let status = report.busy.contains(id) ? .held(report.reasons[id] ?? "") : (state.steps[id] ?? .idle)
                 CleanerRow(id: id, trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking)) {
                     EmptyView()
                 }
-                if id != CleanerID.allCases.last { Divider().padding(.leading, 30) }
+                if id != visible.last { Divider().padding(.leading, 30) }
             }
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
@@ -280,7 +285,7 @@ public struct PopoverView: View {
 
     @ViewBuilder private var cleaningBody: some View {
         VStack(spacing: 0) {
-            ForEach(CleanerID.allCases) { id in
+            ForEach(visible) { id in
                 let status = state.steps[id] ?? .idle
                 let pos = Texts.stepPosition(of: id, steps: state.steps)
                 CleanerRow(id: id,
@@ -288,7 +293,7 @@ public struct PopoverView: View {
                                                        stepNumber: pos.number, stepCount: pos.count),
                            running: status == .running) { EmptyView() }
                     .opacity(status == .idle ? 0.45 : 1)
-                if id != CleanerID.allCases.last { Divider().padding(.leading, 30) }
+                if id != visible.last { Divider().padding(.leading, 30) }
             }
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
@@ -373,6 +378,7 @@ struct CleanerRow<Accessory: View>: View {
         case .appleAI: "sparkles"
         case .pnpm: "shippingbox"
         case .orbstack: "cube.transparent"
+        case .mole: "wand.and.sparkles"
         }
     }
 

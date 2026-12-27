@@ -203,7 +203,7 @@ final class LogWindowModelTests: XCTestCase {
         m.observeRunning(.appleAI)
         c = m.content(logs: logs, runCleaners: all, runInProgress: true)
         XCTAssertEqual(c.selected, .appleAI)
-        XCTAssertEqual(c.stages.map(\.status), [.done(freedBytes: 0), .running, .waiting, .waiting])
+        XCTAssertEqual(c.stages.map(\.status), [.done(freedBytes: 0), .running, .waiting, .waiting, .waiting])
 
         // The user picks step 1: following stops, even when step 3 starts.
         m.pick(.powerlog, in: c, runInProgress: true)
