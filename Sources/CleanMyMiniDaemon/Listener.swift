@@ -56,7 +56,7 @@ final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
     }
 }
 
-/// Vends the two fixed verbs. One operation at a time.
+/// Vends the two fixed cleaning verbs (one operation at a time) plus read-only checks.
 final class RootService: NSObject, CleanRootXPC {
     static let shared = RootService()
     private let queue = DispatchQueue(label: "com.hetge.CleanMyMini.daemon.work")
@@ -77,6 +77,13 @@ final class RootService: NSObject, CleanRootXPC {
             log.info("cleanAppleAIAssets exit=\(r.exitCode) bytes=\(r.bytes)")
             reply(r.exitCode, r.output, r.bytes)
         }
+    }
+
+    func checkAccess(reply: @escaping (Bool, Bool, String) -> Void) {
+        // Read-only and quick; not queued behind a running clean.
+        let r = AccessCheck.run()
+        log.info("checkAccess powerlog=\(r.powerlogReadable) assets=\(r.assetsReadable)")
+        reply(r.powerlogReadable, r.assetsReadable, r.detail)
     }
 
     func version(reply: @escaping (String) -> Void) {

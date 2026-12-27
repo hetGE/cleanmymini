@@ -11,6 +11,9 @@ struct LaunchOptions {
     var probeBusy: Set<CleanerID> = []
     /// `--tick-seconds N` (dry run only).
     var tickSeconds: Double? = nil
+    /// `--fake-permissions rootHelper,appFullDisk` (dry run only): listed items report needsAction,
+    /// the rest granted. nil = real (read-only) checks.
+    var fakePermissions: Set<PermissionID>? = nil
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -32,6 +35,15 @@ struct LaunchOptions {
                 if let s = Double(raw), s > 0 { tickSeconds = s }
             } else {
                 ignored.append("--tick-seconds")
+            }
+        }
+        if let raw = Self.value(after: "--fake-permissions", in: arguments) {
+            if dryRun {
+                fakePermissions = Set(raw.split(separator: ",").compactMap {
+                    PermissionID(rawValue: $0.trimmingCharacters(in: .whitespaces))
+                })
+            } else {
+                ignored.append("--fake-permissions")
             }
         }
     }

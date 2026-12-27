@@ -167,44 +167,6 @@ public enum Texts {
         }
     }
 
-    // MARK: Root helper
-
-    public enum RootNoticeAction: Equatable, Sendable { case register, openLoginItems }
-
-    public struct RootNotice: Equatable, Sendable {
-        public var text: String
-        public var button: String
-        public var action: RootNoticeAction
-    }
-
-    public static let loginItemsURL = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!
-
-    /// nil when the helper is enabled.
-    public static func rootNotice(_ status: RootDaemonStatus) -> RootNotice? {
-        switch status {
-        case .enabled:
-            return nil
-        case .requiresApproval:
-            return RootNotice(text: "Root helper needs approval — Power log and AI model bundles are skipped. Approve in System Settings › Login Items",
-                              button: "Open Login Items", action: .openLoginItems)
-        case .notRegistered:
-            return RootNotice(text: "Root helper not enabled — Power log and AI model bundles are skipped",
-                              button: "Enable", action: .register)
-        case .unreachable:
-            return RootNotice(text: "Root helper not responding — Power log and AI model bundles are skipped",
-                              button: "Enable", action: .register)
-        }
-    }
-
-    public static func rootStatusName(_ status: RootDaemonStatus) -> String {
-        switch status {
-        case .enabled: "Enabled"
-        case .requiresApproval: "Waiting for approval in System Settings › Login Items"
-        case .notRegistered: "Not enabled"
-        case .unreachable: "Registered but not responding"
-        }
-    }
-
     // MARK: Settings
 
     public static func orbModeTitle(_ mode: OrbMode) -> String {
@@ -339,5 +301,238 @@ public enum SettingsRules {
 
     static func clamp(_ v: Double, _ r: ClosedRange<Double>) -> Double {
         v.isFinite ? min(r.upperBound, max(r.lowerBound, v)) : r.lowerBound
+    }
+}
+
+// MARK: - Permissions
+
+/// Status glyph of a permission row.
+public struct PermissionGlyph: Equatable, Sendable {
+    public enum Tint: Equatable, Sendable { case green, orange, blue, secondary }
+    public var symbol: String
+    public var tint: Tint
+    public init(_ symbol: String, _ tint: Tint) { self.symbol = symbol; self.tint = tint }
+}
+
+/// The one button a permission row offers, and what it does.
+public enum PermissionButton: Equatable, Sendable {
+    case fix(String)                 // calls PermissionActions.fix with this label
+
+    public var label: String {
+        switch self { case .fix(let l): l }
+    }
+}
+
+extension Texts {
+    // Pane names as this macOS version spells them (checked against the System Settings
+    // localisation tables on macOS 27).
+    static let loginItemsPane = "System Settings › General › Login Items & Extensions"
+    static let backgroundSection = "Background App Activity"
+    static let fullDiskPane = "System Settings › Privacy & Security › Full Disk Access"
+    static let notificationsPane = "System Settings › Notifications › CleanMyMini"
+
+    public static func permissionTitle(_ id: PermissionID) -> String {
+        switch id {
+        case .rootHelper: "Root helper"
+        case .helperFullDisk: "Helper disk access"
+        case .appFullDisk: "App disk access"
+        case .notifications: "Notifications"
+        case .launchAtLogin: "Launch at login"
+        }
+    }
+
+    /// One sentence on why the app needs it.
+    public static func permissionWhy(_ id: PermissionID) -> String {
+        switch id {
+        case .rootHelper:
+            "Runs the two cleaners that need administrator rights. Nothing else can use it."
+        case .helperFullDisk:
+            "Lets the root helper read the power log and the AI model bundles, which macOS keeps private."
+        case .appFullDisk:
+            "Lets CleanMyMini clear the Siri and Apple Intelligence data in ~/Library/Biome, which macOS keeps private."
+        case .notifications:
+            "Used to ask before cleaning while pnpm or OrbStack is busy."
+        case .launchAtLogin:
+            "Starts CleanMyMini when you log in, so free space is watched without opening it."
+        }
+    }
+
+    public static func permissionGlyph(_ state: PermissionState) -> PermissionGlyph {
+        switch state {
+        case .granted, .notNeeded: PermissionGlyph("checkmark.circle.fill", .green)
+        case .needsAction: PermissionGlyph("exclamationmark.circle.fill", .orange)
+        case .waitingApproval: PermissionGlyph("clock", .blue)
+        case .unknown: PermissionGlyph("questionmark.circle", .secondary)
+        }
+    }
+
+    /// Short state word shown at the right of the row title.
+    public static func permissionStateName(_ state: PermissionState) -> String {
+        switch state {
+        case .granted: "Allowed"
+        case .needsAction: "Not set up"
+        case .waitingApproval: "Waiting for approval"
+        case .notNeeded: "Not needed"
+        case .unknown: "Not checked"
+        }
+    }
+
+    /// True when the row shows steps and a button.
+    public static func permissionNeedsSteps(_ item: PermissionItem) -> Bool {
+        item.state == .needsAction || item.state == .waitingApproval
+    }
+
+    /// The main button of a row; nil when there is nothing to do.
+    public static func permissionButton(_ item: PermissionItem) -> PermissionButton? {
+        switch (item.id, item.state) {
+        case (.rootHelper, .needsAction): .fix("Enable")
+        case (.rootHelper, .waitingApproval): .fix("Open Login Items")
+        case (.helperFullDisk, .needsAction), (.appFullDisk, .needsAction): .fix("Open Full Disk Access")
+        case (.notifications, .needsAction): .fix(item.detail == nil ? "Allow notifications" : "Open Notification Settings")
+        case (.launchAtLogin, .needsAction): .fix("Turn on")
+        case (.launchAtLogin, .waitingApproval): .fix("Open Login Items")
+        default: nil
+        }
+    }
+
+    /// Whether the row also offers "Show in Finder" (to drag the app into the Full Disk Access list).
+    public static func permissionShowsRevealButton(_ item: PermissionItem) -> Bool {
+        (item.id == .helperFullDisk || item.id == .appFullDisk) && item.state == .needsAction
+    }
+
+    /// Numbered steps (without the numbers) for a row that is not granted.
+    public static func permissionSteps(_ item: PermissionItem) -> [String] {
+        guard permissionNeedsSteps(item) else { return [] }
+        let fullDisk = [
+            "Click Open Full Disk Access.",
+            "In \(fullDiskPane), turn on CleanMyMini. If it is not listed, click + and choose it, or drag it in from Finder (Show in Finder).",
+            "Quit and reopen CleanMyMini if macOS asks.",
+        ]
+        switch (item.id, item.state) {
+        case (.rootHelper, .needsAction):
+            return ["Click Enable.",
+                    "In \(loginItemsPane), turn on CleanMyMini under \(backgroundSection).",
+                    "Enter your password if asked."]
+        case (.rootHelper, _):
+            return ["Click Open Login Items.",
+                    "Turn on CleanMyMini under \(backgroundSection).",
+                    "Enter your password if asked."]
+        case (.helperFullDisk, _), (.appFullDisk, _):
+            return fullDisk
+        case (.notifications, _):
+            if item.detail == nil {
+                return ["Click Allow notifications.", "Choose Allow when macOS asks."]
+            }
+            return ["Click Open Notification Settings.", "In \(notificationsPane), turn on Allow notifications."]
+        case (.launchAtLogin, .needsAction):
+            return ["Click Turn on. If macOS asks, turn on CleanMyMini in \(loginItemsPane)."]
+        case (.launchAtLogin, _):
+            return ["Click Open Login Items and turn on CleanMyMini in \(loginItemsPane)."]
+        }
+    }
+
+    /// Text for rows that are not outstanding: what was found, or what the check is waiting for.
+    public static func permissionStatusNote(_ item: PermissionItem) -> String? {
+        switch (item.id, item.state) {
+        case (.helperFullDisk, .unknown): "Checked once the root helper is enabled."
+        case (.notifications, .unknown): "Checked when CleanMyMini runs as an app."
+        case (_, .unknown): "Not checked yet."
+        case (.appFullDisk, .notNeeded): "Not needed while the Apple AI data cleaner is off."
+        case (.launchAtLogin, .notNeeded): "Launch at login is off in Settings."
+        case (_, .notNeeded): "Not needed."
+        default: nil
+        }
+    }
+
+    // MARK: Popover notice
+
+    /// What an outstanding permission stops, in plain words. Order follows PermissionID.
+    static func permissionEffects(_ outstanding: Set<PermissionID>) -> (skipped: [String], other: [String]) {
+        var skipped: [String] = []
+        let rootMissing = outstanding.contains(.rootHelper) || outstanding.contains(.helperFullDisk)
+        if rootMissing && outstanding.contains(.appFullDisk) {
+            skipped = ["Power log", "Apple AI data"]      // model bundles are part of Apple AI data
+        } else if rootMissing {
+            skipped = ["Power log", "AI model bundles"]
+        } else if outstanding.contains(.appFullDisk) {
+            skipped = ["Apple AI data"]
+        }
+        var other: [String] = []
+        if outstanding.contains(.notifications) { other.append("can't ask before cleaning") }
+        if outstanding.contains(.launchAtLogin) { other.append("won't start at login") }
+        return (skipped, other)
+    }
+
+    /// "2 permissions missing. Power log and AI model bundles are skipped." nil when nothing is outstanding.
+    /// Kept short enough for two lines in the popover; the window has the full story.
+    public static func permissionNotice(_ report: PermissionReport?) -> String? {
+        guard let report, !report.outstanding.isEmpty else { return nil }
+        let ids = Set(report.outstanding.map(\.id))
+        let n = report.outstanding.count
+        let head = "\(n) permission\(n == 1 ? "" : "s") missing."
+        let effects = permissionEffects(ids)
+        let tail: String
+        if !effects.skipped.isEmpty {
+            let names = effects.skipped
+            let joined = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names.last!
+            tail = "\(joined) \(names.count == 1 ? "is" : "are") skipped."
+        } else if effects.other.count == 2 {
+            tail = "Can't ask before cleaning or start at login."
+        } else {
+            tail = sentence(effects.other.first ?? "")
+        }
+        return "\(head) \(tail)"
+    }
+
+    public static let permissionNoticeButton = "Set up…"
+
+    // MARK: Window and settings
+
+    public static func permissionsHeadline(_ report: PermissionReport?) -> String {
+        guard let report else { return "Checking permissions…" }
+        if report.isComplete { return "Everything is set up." }
+        let n = report.outstanding.count
+        return "\(n) permission\(n == 1 ? "" : "s") missing. Follow the steps below; this window updates as you go."
+    }
+
+    /// One line for the Settings window.
+    public static func permissionSummary(_ report: PermissionReport?) -> String {
+        guard let report else { return "Not checked yet" }
+        if report.isComplete { return "All permissions granted" }
+        let n = report.outstanding.count
+        return "\(n) permission\(n == 1 ? "" : "s") missing"
+    }
+
+    /// "Checked just now", "Checked 3 min ago", "Checked at 14:05".
+    public static func checkedFooter(_ checkedAt: Date?, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        guard let checkedAt else { return "Not checked yet" }
+        let s = max(0, now.timeIntervalSince(checkedAt))
+        if s < 10 { return "Checked just now" }
+        if s < 60 { return "Checked \(Int(s)) s ago" }
+        if s < 3600 { return "Checked \(Int(s / 60)) min ago" }
+        return "Checked at \(Format.time(checkedAt, timeZone: timeZone))"
+    }
+
+    // MARK: Popover footer
+
+    public struct QuitControl: Equatable, Sendable {
+        public var enabled: Bool
+        public var help: String
+    }
+
+    /// Quit is disabled while a clean runs; no confirmation otherwise.
+    public static func quitControl(_ phase: Phase) -> QuitControl {
+        if case .cleaning = phase {
+            return QuitControl(enabled: false, help: "Cleaning in progress. Quit is available when it finishes.")
+        }
+        return QuitControl(enabled: true, help: "Quit CleanMyMini")
+    }
+
+    public static let settingsHelp = "Settings"
+    public static let quitLabel = "Quit CleanMyMini"
+
+    /// The monitoring captions on one line, for the footer between the two icons.
+    public static func footerCaption(_ settings: Settings, history: [RunRecord], timeZone: TimeZone = .current) -> String {
+        "\(autoCleanFooter(settings)) · \(lastCleanFooter(history, timeZone: timeZone))"
     }
 }

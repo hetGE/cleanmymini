@@ -14,11 +14,15 @@ struct CleanMyMiniApp: App {
     }
 
     var body: some Scene {
-        CleanMyMiniScene(state: env.state, actions: env.coordinator)
+        CleanMyMiniScene(state: env.state, actions: env.coordinator, permissions: env.permissions,
+                         quit: { NSApp.terminate(nil) })
     }
 
     /// Single instance: another process with our bundle ID means we quit quietly.
+    /// A `--dry-run` instance is exempt: it cleans and changes nothing, so it can be looked at
+    /// next to a real copy that is already running.
     private static func exitIfAlreadyRunning() {
+        if CommandLine.arguments.contains("--dry-run") { return }
         let me = ProcessInfo.processInfo.processIdentifier
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: AppIdentity.bundleID)
             .filter { $0.processIdentifier != me && !$0.isTerminated }
@@ -33,6 +37,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             AppEnvironment.shared.launch()
+        }
+    }
+
+    /// Quit is refused while a clean is running, whichever way it was asked for (popover button,
+    /// ⌘Q in the Settings or Permissions window, the app menu). Logout, restart and shutdown are
+    /// let through: they carry a quit reason, a plain Quit does not.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard case .cleaning = AppEnvironment.shared.state.phase else { return .terminateNow }
+            let reason = NSAppleEventManager.shared().currentAppleEvent?
+                .attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+            return reason != nil ? .terminateNow : .terminateCancel
         }
     }
 }

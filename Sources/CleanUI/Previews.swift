@@ -27,6 +27,26 @@ import CleanCore
     return PopoverView(state: s, actions: MockActions(state: s))
 }
 
+#Preview("Permissions missing") {
+    let s = PreviewFixtures.monitoringPermissionsMissing()
+    return PopoverView(state: s, actions: MockActions(state: s))
+}
+
+#Preview("Permissions window: nothing granted") {
+    let s = PreviewFixtures.permissionsState(PreviewFixtures.permissionsNothingGranted())
+    return PermissionsView(state: s, actions: MockPermissionActions(state: s), pollSeconds: nil)
+}
+
+#Preview("Permissions window: waiting") {
+    let s = PreviewFixtures.permissionsState(PreviewFixtures.permissionsWaiting())
+    return PermissionsView(state: s, actions: MockPermissionActions(state: s), pollSeconds: nil)
+}
+
+#Preview("Permissions window: all granted") {
+    let s = PreviewFixtures.permissionsState(PreviewFixtures.permissionsAllGranted())
+    return PermissionsView(state: s, actions: MockPermissionActions(state: s), pollSeconds: nil)
+}
+
 #Preview("Settings") {
     let s = PreviewFixtures.monitoring()
     return SettingsView(state: s, actions: MockActions(state: s))

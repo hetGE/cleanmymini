@@ -35,6 +35,8 @@ public final class AppState {
     public var settings: Settings = Settings()
     public var rootDaemon: RootDaemonStatus = .notRegistered
     public var lastError: String? = nil
+    /// Written by the app's permission centre (not the coordinator). nil until the first check.
+    public var permissions: PermissionReport? = nil
     public init() {}
 }
 

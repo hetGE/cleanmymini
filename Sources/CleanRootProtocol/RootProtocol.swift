@@ -7,11 +7,14 @@ import Foundation
     func cleanPowerlog(dryRun: Bool, force: Bool, reply: @escaping (_ exitCode: Int32, _ output: String, _ bytes: Int64) -> Void)
     /// Apple AI system model bundles under /System/Library/AssetsV2. dryRun reports size only.
     func cleanAppleAIAssets(dryRun: Bool, reply: @escaping (_ exitCode: Int32, _ output: String, _ bytes: Int64) -> Void)
+    /// Read-only. Whether the daemon can list the directories its two cleaners work in.
+    /// `detail` is one human-readable line per directory that could not be read (empty when all can).
+    func checkAccess(reply: @escaping (_ powerlogReadable: Bool, _ assetsReadable: Bool, _ detail: String) -> Void)
     func version(reply: @escaping (String) -> Void)
 }
 
 public enum CleanRootConstants {
     public static let machServiceName = "com.hetge.CleanMyMini.daemon"
     public static let appBundleID = "com.hetge.CleanMyMini"
-    public static let protocolVersion = "1"
+    public static let protocolVersion = "2"
 }

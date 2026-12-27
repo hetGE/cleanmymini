@@ -361,6 +361,27 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(s.settings.stored.value.thresholdGB, 8)
     }
 
+    func testForcedEstimateRefreshSkipsThrottle() async {
+        let s = makeSUT()
+        s.runner.estimates.value = [.pnpm: 1]
+        s.c.refreshEstimates()
+        for _ in 0..<100 where s.state.estimates[.pnpm] != 1 { await Task.yield() }
+        XCTAssertEqual(s.state.estimates[.pnpm], 1)
+
+        for _ in 0..<50 { await Task.yield() }       // let the first refresh finish
+
+        s.runner.estimates.value = [.pnpm: 2]
+        s.c.refreshEstimates()                       // throttled
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(s.state.estimates[.pnpm], 1)
+
+        s.runner.daemonStatus.value = .enabled
+        s.c.refreshEstimates(force: true)
+        for _ in 0..<200 where s.state.rootDaemon != .enabled { await Task.yield() }
+        XCTAssertEqual(s.state.estimates[.pnpm], 2)
+        XCTAssertEqual(s.state.rootDaemon, .enabled)
+    }
+
     func testInitLoadsSettingsAndHistory() {
         var st = Settings(); st.cooldownHours = 2
         let store = MemorySettingsStore(); store.stored.value = st

@@ -44,6 +44,9 @@ enum SelfTest {
             print("POWERLOG_WOULD_REMOVE \(PathRules.powerlogWouldRemove(dbSize: size, walSize: wal, shmSize: shm, force: false))")
             print("POWERLOG_WOULD_REMOVE_FORCE \(PathRules.powerlogWouldRemove(dbSize: size, walSize: wal, shmSize: shm, force: true))")
         }
+        let access = AccessCheck.run(powerlogDir: fixture + "/powerlog", assetsRoot: root)
+        print("ACCESS powerlog=\(access.powerlogReadable) assets=\(access.assetsReadable)")
+        for line in access.detail.split(separator: "\n") { print("ACCESS_DETAIL \(line)") }
         print("TEAM \(ownTeamIdentifier() ?? "none")")
         return 0
     }

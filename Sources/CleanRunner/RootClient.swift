@@ -25,11 +25,26 @@ public enum RootClientError: Error, Equatable, Sendable {
     }
 }
 
-/// What ScriptRunner needs from the root daemon. Injectable so tests can fake it.
+/// Reply of the read-only `checkAccess` verb.
+public struct RootAccess: Equatable, Sendable {
+    public var powerlogReadable: Bool
+    public var assetsReadable: Bool
+    /// One line per directory that could not be listed; empty when both can.
+    public var detail: String
+    public init(powerlogReadable: Bool, assetsReadable: Bool, detail: String) {
+        self.powerlogReadable = powerlogReadable; self.assetsReadable = assetsReadable; self.detail = detail
+    }
+}
+
+/// What ScriptRunner and the permission checker need from the root daemon. Injectable so tests can fake it.
 public protocol RootClient: Sendable {
     func status() async -> RootDaemonStatus
     func cleanPowerlog(dryRun: Bool, force: Bool) async -> Result<RootReply, RootClientError>
     func cleanAppleAIAssets(dryRun: Bool) async -> Result<RootReply, RootClientError>
+    /// Read-only: whether the daemon can list the directories its two cleaners work in.
+    func checkAccess() async -> Result<RootAccess, RootClientError>
+    /// The protocol version the running daemon reports.
+    func daemonVersion() async -> Result<String, RootClientError>
 }
 
 /// Registers / unregisters the root daemon with launchd through SMAppService.
@@ -52,6 +67,7 @@ public struct XPCRootClient: RootClient {
     public var dryRunTimeout: TimeInterval = 30
     public var realRunTimeout: TimeInterval = 300
     public var versionTimeout: TimeInterval = 3
+    public var accessTimeout: TimeInterval = 5
 
     public init() {}
 
@@ -65,9 +81,7 @@ public struct XPCRootClient: RootClient {
         }
         guard registration == .enabled else { return registration }
 
-        let v: Result<String, RootClientError> = await call(timeout: versionTimeout) { proxy, done in
-            proxy.version { done(.success($0)) }
-        }
+        let v = await daemonVersion()
         if case .success(let version) = v, version == CleanRootConstants.protocolVersion { return .enabled }
         // No reply, or a daemon from another build speaking a different protocol.
         return .unreachable
@@ -86,6 +100,20 @@ public struct XPCRootClient: RootClient {
             proxy.cleanAppleAIAssets(dryRun: dryRun) { code, output, bytes in
                 done(.success(RootReply(exitCode: code, output: output, bytes: bytes)))
             }
+        }
+    }
+
+    public func checkAccess() async -> Result<RootAccess, RootClientError> {
+        await call(timeout: accessTimeout) { proxy, done in
+            proxy.checkAccess { powerlog, assets, detail in
+                done(.success(RootAccess(powerlogReadable: powerlog, assetsReadable: assets, detail: detail)))
+            }
+        }
+    }
+
+    public func daemonVersion() async -> Result<String, RootClientError> {
+        await call(timeout: versionTimeout) { proxy, done in
+            proxy.version { done(.success($0)) }
         }
     }
 

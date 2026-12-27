@@ -19,6 +19,59 @@ public enum PreviewFixtures {
         s.activity = a
         s.rootDaemon = .enabled
         s.history = [sampleRecord()]
+        s.permissions = permissionsAllGranted()
+        return s
+    }
+
+    // MARK: Permissions
+
+    static func report(_ items: [PermissionItem]) -> PermissionReport {
+        PermissionReport(items: items, checkedAt: Date())
+    }
+
+    public static func permissionsAllGranted() -> PermissionReport {
+        report(PermissionID.allCases.map { PermissionItem(id: $0, state: .granted) })
+    }
+
+    /// Fresh install: nothing set up yet.
+    public static func permissionsNothingGranted() -> PermissionReport {
+        report([
+            PermissionItem(id: .rootHelper, state: .needsAction),
+            PermissionItem(id: .helperFullDisk, state: .unknown),
+            PermissionItem(id: .appFullDisk, state: .needsAction, detail: "Cannot list ~/Library/Biome"),
+            PermissionItem(id: .notifications, state: .needsAction),
+            PermissionItem(id: .launchAtLogin, state: .needsAction),
+        ])
+    }
+
+    /// Helper registered and waiting for the switch in Login Items; app disk access missing.
+    public static func permissionsWaiting() -> PermissionReport {
+        report([
+            PermissionItem(id: .rootHelper, state: .waitingApproval),
+            PermissionItem(id: .helperFullDisk, state: .unknown),
+            PermissionItem(id: .appFullDisk, state: .needsAction, detail: "Cannot list ~/Library/Biome/streams"),
+            PermissionItem(id: .notifications, state: .granted),
+            PermissionItem(id: .launchAtLogin, state: .granted),
+        ])
+    }
+
+    public static func permissionsState(_ report: PermissionReport) -> AppState {
+        let s = monitoring()
+        s.permissions = report
+        return s
+    }
+
+    /// Monitoring with the helper not enabled: the popover shows the permissions notice.
+    public static func monitoringPermissionsMissing() -> AppState {
+        let s = base(free: Int64(40.0 * Double(gb)))
+        s.rootDaemon = .notRegistered
+        s.permissions = report([
+            PermissionItem(id: .rootHelper, state: .needsAction),
+            PermissionItem(id: .helperFullDisk, state: .unknown),
+            PermissionItem(id: .appFullDisk, state: .granted),
+            PermissionItem(id: .notifications, state: .granted),
+            PermissionItem(id: .launchAtLogin, state: .needsAction),
+        ])
         return s
     }
 
@@ -91,6 +144,7 @@ public enum PreviewFixtures {
     public static func daemonNotEnabled() -> AppState {
         let s = base(free: Int64(12.5 * Double(gb)))
         s.rootDaemon = .notRegistered
+        s.permissions = permissionsNothingGranted()
         s.settings.enabledCleaners.remove(.pnpm)
         s.lastError = "Couldn't read OrbStack status: orbctl not found"
         return s
@@ -184,4 +238,28 @@ public final class MockActions: AppActions {
             self.state.phase = .cooldown(until: Date().addingTimeInterval(self.state.settings.cooldownHours * 3600))
         }
     }
+}
+
+/// Fake permission centre for previews and snapshots: fixes flip the item one step forward.
+@MainActor
+public final class MockPermissionActions: PermissionActions {
+    public let state: AppState
+    public private(set) var log: [String] = []
+
+    public init(state: AppState) { self.state = state }
+
+    public func refreshPermissions() {
+        log.append("refresh")
+        if var r = state.permissions { r.checkedAt = Date(); state.permissions = r }
+    }
+
+    public func fix(_ id: PermissionID) {
+        log.append("fix \(id.rawValue)")
+        guard var r = state.permissions, let i = r.items.firstIndex(where: { $0.id == id }) else { return }
+        r.items[i].state = (id == .rootHelper && r.items[i].state == .needsAction) ? .waitingApproval : .granted
+        r.items[i].detail = nil
+        state.permissions = r
+    }
+
+    public func revealAppInFinder() { log.append("reveal") }
 }

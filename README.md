@@ -21,6 +21,11 @@ SIGN_IDENTITY="Apple Development: …" tools/build-app.sh   # choose an identity
 
 Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
 
+App icon: `Resources/AppIcon.icns` is generated and checked in. Regenerate it with
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview.png]`.
+The Mac mini artwork is Apple's system icon, read from CoreTypes.bundle at run time. That is
+fine for personal use; do not redistribute the app or the icon.
+
 ## Install
 
 ```

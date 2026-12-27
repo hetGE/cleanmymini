@@ -42,6 +42,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/scripts" "$APP/Contents/
 cp "$BIN/CleanMyMini" "$APP/Contents/MacOS/CleanMyMini"
 cp "$BIN/CleanMyMiniDaemon" "$APP/Contents/MacOS/CleanMyMiniDaemon"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
+if [[ ! -f "$ROOT/Resources/AppIcon.icns" ]]; then
+    echo "error: Resources/AppIcon.icns is missing; run: swift tools/make-icon.swift" >&2
+    exit 1
+fi
+cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$ROOT/Resources/$DAEMON_ID.plist" "$APP/Contents/Library/LaunchDaemons/$DAEMON_ID.plist"
 for s in "$ROOT"/Scripts/embedded/*.sh; do
     install -m 755 "$s" "$APP/Contents/Resources/scripts/"

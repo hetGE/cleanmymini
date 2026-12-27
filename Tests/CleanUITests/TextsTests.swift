@@ -131,14 +131,146 @@ final class TextsTests: XCTestCase {
         XCTAssertEqual(PopoverMode.of(.cleaning(.manual, current: .pnpm)), .cleaning)
     }
 
-    func testRootNotice() {
-        XCTAssertNil(Texts.rootNotice(.enabled))
-        XCTAssertEqual(Texts.rootNotice(.notRegistered)?.text, "Root helper not enabled — Power log and AI model bundles are skipped")
-        XCTAssertEqual(Texts.rootNotice(.notRegistered)?.action, .register)
-        XCTAssertEqual(Texts.rootNotice(.unreachable)?.action, .register)
-        XCTAssertEqual(Texts.rootNotice(.requiresApproval)?.action, .openLoginItems)
-        XCTAssertTrue(Texts.rootNotice(.requiresApproval)!.text.contains("Approve in System Settings › Login Items"))
-        XCTAssertEqual(Texts.loginItemsURL.absoluteString, "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+    // MARK: Permissions
+
+    func report(_ outstanding: [PermissionID: PermissionState], detail: [PermissionID: String] = [:]) -> PermissionReport {
+        PermissionReport(items: PermissionID.allCases.map {
+            PermissionItem(id: $0, state: outstanding[$0] ?? .granted, detail: detail[$0])
+        }, checkedAt: Date())
+    }
+
+    func testPermissionNoticeCombinations() {
+        XCTAssertNil(Texts.permissionNotice(nil))
+        XCTAssertNil(Texts.permissionNotice(report([:])))
+        XCTAssertNil(Texts.permissionNotice(report([.helperFullDisk: .unknown, .appFullDisk: .notNeeded])),
+                     "unknown and notNeeded are not outstanding")
+
+        XCTAssertEqual(Texts.permissionNotice(report([.rootHelper: .needsAction])),
+                       "1 permission missing. Power log and AI model bundles are skipped.")
+        XCTAssertEqual(Texts.permissionNotice(report([.rootHelper: .waitingApproval])),
+                       "1 permission missing. Power log and AI model bundles are skipped.")
+        XCTAssertEqual(Texts.permissionNotice(report([.rootHelper: .needsAction, .helperFullDisk: .needsAction])),
+                       "2 permissions missing. Power log and AI model bundles are skipped.")
+        XCTAssertEqual(Texts.permissionNotice(report([.appFullDisk: .needsAction])),
+                       "1 permission missing. Apple AI data is skipped.")
+        XCTAssertEqual(Texts.permissionNotice(report([.rootHelper: .needsAction, .appFullDisk: .needsAction])),
+                       "2 permissions missing. Power log and Apple AI data are skipped.")
+        XCTAssertEqual(Texts.permissionNotice(report([.notifications: .needsAction])),
+                       "1 permission missing. Can't ask before cleaning.")
+        XCTAssertEqual(Texts.permissionNotice(report([.launchAtLogin: .waitingApproval])),
+                       "1 permission missing. Won't start at login.")
+        XCTAssertEqual(Texts.permissionNotice(report([.notifications: .needsAction, .launchAtLogin: .needsAction])),
+                       "2 permissions missing. Can't ask before cleaning or start at login.")
+        // Skipped cleaners take priority over the minor effects, keeping the notice to two lines.
+        let all = Dictionary(uniqueKeysWithValues: PermissionID.allCases.map { ($0, PermissionState.needsAction) })
+        XCTAssertEqual(Texts.permissionNotice(report(all)),
+                       "5 permissions missing. Power log and Apple AI data are skipped.")
+        XCTAssertEqual(Texts.permissionNoticeButton, "Set up…")
+    }
+
+    func testPermissionGlyphForEveryState() {
+        XCTAssertEqual(Texts.permissionGlyph(.granted), PermissionGlyph("checkmark.circle.fill", .green))
+        XCTAssertEqual(Texts.permissionGlyph(.notNeeded), PermissionGlyph("checkmark.circle.fill", .green))
+        XCTAssertEqual(Texts.permissionGlyph(.needsAction), PermissionGlyph("exclamationmark.circle.fill", .orange))
+        XCTAssertEqual(Texts.permissionGlyph(.waitingApproval).symbol, "clock")
+        XCTAssertEqual(Texts.permissionGlyph(.unknown), PermissionGlyph("questionmark.circle", .secondary))
+    }
+
+    func testPermissionButtonPerState() {
+        func label(_ id: PermissionID, _ st: PermissionState, _ detail: String? = nil) -> String? {
+            Texts.permissionButton(PermissionItem(id: id, state: st, detail: detail))?.label
+        }
+        XCTAssertEqual(label(.rootHelper, .needsAction), "Enable")
+        XCTAssertEqual(label(.rootHelper, .needsAction, "Helper is an older version; turn it off and on again"), "Enable")
+        XCTAssertEqual(label(.rootHelper, .waitingApproval), "Open Login Items")
+        XCTAssertEqual(label(.helperFullDisk, .needsAction), "Open Full Disk Access")
+        XCTAssertEqual(label(.appFullDisk, .needsAction), "Open Full Disk Access")
+        XCTAssertEqual(label(.notifications, .needsAction), "Allow notifications")
+        XCTAssertEqual(label(.notifications, .needsAction, "Turned off in System Settings"), "Open Notification Settings")
+        XCTAssertEqual(label(.launchAtLogin, .needsAction), "Turn on")
+        XCTAssertEqual(label(.launchAtLogin, .waitingApproval), "Open Login Items")
+        for id in PermissionID.allCases {
+            for st in [PermissionState.granted, .notNeeded, .unknown] {
+                XCTAssertNil(label(id, st), "\(id) \(st)")
+                XCTAssertEqual(Texts.permissionSteps(PermissionItem(id: id, state: st)), [])
+            }
+        }
+        XCTAssertTrue(Texts.permissionShowsRevealButton(PermissionItem(id: .appFullDisk, state: .needsAction)))
+        XCTAssertTrue(Texts.permissionShowsRevealButton(PermissionItem(id: .helperFullDisk, state: .needsAction)))
+        XCTAssertFalse(Texts.permissionShowsRevealButton(PermissionItem(id: .appFullDisk, state: .granted)))
+        XCTAssertFalse(Texts.permissionShowsRevealButton(PermissionItem(id: .rootHelper, state: .needsAction)))
+    }
+
+    func testPermissionStepsNameThePanes() {
+        let root = Texts.permissionSteps(PermissionItem(id: .rootHelper, state: .needsAction))
+        XCTAssertEqual(root, ["Click Enable.",
+                              "In System Settings › General › Login Items & Extensions, turn on CleanMyMini under Background App Activity.",
+                              "Enter your password if asked."])
+        XCTAssertEqual(Texts.permissionSteps(PermissionItem(id: .rootHelper, state: .waitingApproval)).first, "Click Open Login Items.")
+        let disk = Texts.permissionSteps(PermissionItem(id: .appFullDisk, state: .needsAction))
+        XCTAssertEqual(disk.count, 3)
+        XCTAssertTrue(disk[1].contains("System Settings › Privacy & Security › Full Disk Access"))
+        XCTAssertEqual(Texts.permissionSteps(PermissionItem(id: .notifications, state: .needsAction)).first,
+                       "Click Allow notifications.")
+        XCTAssertEqual(Texts.permissionSteps(PermissionItem(id: .notifications, state: .needsAction, detail: "Turned off in System Settings")).first,
+                       "Click Open Notification Settings.")
+        // House style: no exclamation marks, no "please".
+        for id in PermissionID.allCases {
+            for st in [PermissionState.needsAction, .waitingApproval] {
+                for line in Texts.permissionSteps(PermissionItem(id: id, state: st)) + [Texts.permissionWhy(id)] {
+                    XCTAssertFalse(line.contains("!"), line)
+                    XCTAssertFalse(line.lowercased().contains("please"), line)
+                }
+            }
+        }
+    }
+
+    func testPermissionStatusNotes() {
+        XCTAssertEqual(Texts.permissionStatusNote(PermissionItem(id: .helperFullDisk, state: .unknown)),
+                       "Checked once the root helper is enabled.")
+        XCTAssertEqual(Texts.permissionStatusNote(PermissionItem(id: .appFullDisk, state: .notNeeded)),
+                       "Not needed while the Apple AI data cleaner is off.")
+        XCTAssertNil(Texts.permissionStatusNote(PermissionItem(id: .rootHelper, state: .granted)))
+        XCTAssertNil(Texts.permissionStatusNote(PermissionItem(id: .rootHelper, state: .needsAction)))
+    }
+
+    func testPermissionSummaryAndHeadline() {
+        XCTAssertEqual(Texts.permissionSummary(nil), "Not checked yet")
+        XCTAssertEqual(Texts.permissionSummary(report([:])), "All permissions granted")
+        XCTAssertEqual(Texts.permissionSummary(report([.rootHelper: .needsAction, .appFullDisk: .needsAction])), "2 permissions missing")
+        XCTAssertEqual(Texts.permissionSummary(report([.rootHelper: .waitingApproval])), "1 permission missing")
+        XCTAssertEqual(Texts.permissionsHeadline(report([:])), "Everything is set up.")
+        XCTAssertTrue(Texts.permissionsHeadline(report([.rootHelper: .needsAction])).hasPrefix("1 permission missing."))
+    }
+
+    func testCheckedFooter() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertEqual(Texts.checkedFooter(nil, now: now), "Not checked yet")
+        XCTAssertEqual(Texts.checkedFooter(now.addingTimeInterval(-3), now: now), "Checked just now")
+        XCTAssertEqual(Texts.checkedFooter(now.addingTimeInterval(-42), now: now), "Checked 42 s ago")
+        XCTAssertEqual(Texts.checkedFooter(now.addingTimeInterval(-180), now: now), "Checked 3 min ago")
+        XCTAssertEqual(Texts.checkedFooter(now.addingTimeInterval(-7200), now: now, timeZone: utc), "Checked at 11:46")
+    }
+
+    // MARK: Popover footer
+
+    func testQuitControlForEveryPhase() {
+        let enabled = Texts.QuitControl(enabled: true, help: "Quit CleanMyMini")
+        XCTAssertEqual(Texts.quitControl(.monitoring), enabled)
+        XCTAssertEqual(Texts.quitControl(.asking(ActivityReport())), enabled)
+        XCTAssertEqual(Texts.quitControl(.cooldown(until: Date())), enabled)
+        XCTAssertEqual(Texts.quitControl(.snoozed(until: Date())), enabled)
+        let cleaning = Texts.QuitControl(enabled: false, help: "Cleaning in progress. Quit is available when it finishes.")
+        XCTAssertEqual(Texts.quitControl(.cleaning(.manual, current: .pnpm)), cleaning)
+        XCTAssertEqual(Texts.quitControl(.cleaning(.automatic, current: nil)), cleaning)
+    }
+
+    func testFooterCaption() {
+        var s = Settings()
+        XCTAssertEqual(Texts.footerCaption(s, history: []), "Auto-clean under 5 GB · Never cleaned")
+        s.autoCleanEnabled = false
+        let rec = RunRecord(date: Date(timeIntervalSince1970: 1_766_750_400), trigger: .manual, freeBytesBefore: 0, freeBytesAfter: 0, results: [])
+        XCTAssertEqual(Texts.footerCaption(s, history: [rec], timeZone: utc), "Auto-clean off · Last clean 26 Dec")
     }
 
     // MARK: History

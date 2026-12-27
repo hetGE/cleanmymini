@@ -10,6 +10,8 @@
 	<string>CleanMyMini</string>
 	<key>CFBundleDisplayName</key>
 	<string>CleanMyMini</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>CleanMyMini</string>
 	<key>CFBundlePackageType</key>

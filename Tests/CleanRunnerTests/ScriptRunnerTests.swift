@@ -10,6 +10,8 @@ final class FakeRootClient: RootClient, @unchecked Sendable {
     var statusValue: RootDaemonStatus
     var powerlogReply: Result<RootReply, RootClientError> = .success(RootReply(exitCode: 0, output: "powerlog ok", bytes: 123))
     var assetsReply: Result<RootReply, RootClientError> = .success(RootReply(exitCode: 0, output: "assets line 1\nassets line 2", bytes: 456))
+    var accessReply: Result<RootAccess, RootClientError> = .success(RootAccess(powerlogReadable: true, assetsReadable: true, detail: ""))
+    var versionReply: Result<String, RootClientError> = .success("2")
     private(set) var calls: [String] = []
 
     init(status: RootDaemonStatus) { statusValue = status }
@@ -23,6 +25,8 @@ final class FakeRootClient: RootClient, @unchecked Sendable {
     func cleanAppleAIAssets(dryRun: Bool) async -> Result<RootReply, RootClientError> {
         record("assets dryRun=\(dryRun)"); return assetsReply
     }
+    func checkAccess() async -> Result<RootAccess, RootClientError> { record("checkAccess"); return accessReply }
+    func daemonVersion() async -> Result<String, RootClientError> { record("version"); return versionReply }
 }
 
 final class Collector: @unchecked Sendable {

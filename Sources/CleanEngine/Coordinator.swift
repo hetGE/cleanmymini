@@ -344,8 +344,14 @@ public final class Coordinator: AppActions {
     /// Called by the interface every time the popover opens, so it is throttled
     /// and never runs during a clean (estimates shell out to du and pnpm).
     public func refreshEstimates() {
+        refreshEstimates(force: false)
+    }
+
+    /// `force` skips the throttle (used after a permission was granted, so rows that were
+    /// skipped get estimates at once). Still never runs during a clean.
+    public func refreshEstimates(force: Bool) {
         guard !isBusy else { return }
-        if let last = lastEstimateRefresh, clock.now().timeIntervalSince(last) < Self.estimateMinInterval { return }
+        if !force, let last = lastEstimateRefresh, clock.now().timeIntervalSince(last) < Self.estimateMinInterval { return }
         lastEstimateRefresh = clock.now()
         Task {
             await self.refreshEstimatesNow()

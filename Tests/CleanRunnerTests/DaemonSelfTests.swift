@@ -133,6 +133,23 @@ final class DaemonSelfTests: XCTestCase {
         XCTAssertTrue(lines.contains("POWERLOG symlink"), "\(lines)")
     }
 
+    func testAccessCheckMissingDirectoriesCountAsReadable() async throws {
+        let (_, lines) = try await selfTest(fixture.path)
+        XCTAssertTrue(lines.contains("ACCESS powerlog=true assets=true"), "\(lines)")
+        XCTAssertFalse(lines.contains { $0.hasPrefix("ACCESS_DETAIL") })
+    }
+
+    func testAccessCheckReportsUnlistableDirectory() async throws {
+        try dir("powerlog")
+        try dir("AssetsV2/com_apple_MobileAsset_UAF_Siri_TTS")
+        let locked = fixture.appendingPathComponent("AssetsV2").path
+        XCTAssertEqual(chmod(locked, 0), 0)
+        defer { chmod(locked, 0o755) }
+        let (_, lines) = try await selfTest(fixture.path)
+        XCTAssertTrue(lines.contains("ACCESS powerlog=true assets=false"), "\(lines)")
+        XCTAssertTrue(lines.contains { $0.hasPrefix("ACCESS_DETAIL Cannot list \(locked):") }, "\(lines)")
+    }
+
     func testSelfTestRefusesSystemPathsAndMissingDirs() async throws {
         let (e1, l1) = try await selfTest("/System/Library")
         XCTAssertEqual(e1, .exited(2), "\(l1)")

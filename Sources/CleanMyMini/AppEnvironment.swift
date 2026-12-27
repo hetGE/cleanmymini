@@ -27,6 +27,7 @@ final class AppEnvironment {
     let options: LaunchOptions
     let state = AppState()
     let coordinator: Coordinator
+    let permissions: PermissionCenter
     private let log = Logger(subsystem: AppIdentity.bundleID, category: "app")
     private let threshold: ThresholdBox
     private var started = false
@@ -121,6 +122,18 @@ final class AppEnvironment {
                                       registerDaemon: register, unregisterDaemon: unregister)
         weakCoordinator = coordinator
         self.coordinator = coordinator
+
+        // Permissions: always read-only checks; a fake report only in dry run with --fake-permissions.
+        let checker: PermissionChecking = (dryRun && options.fakePermissions != nil)
+            ? FakePermissionChecker(outstanding: options.fakePermissions!)
+            : SystemPermissionChecker(root: XPCRootClient())
+        let logger = Logger(subsystem: AppIdentity.bundleID, category: "permissions")
+        let permissions = PermissionCenter(state: state, checker: checker, dryRun: dryRun) { message in
+            logger.notice("\(message, privacy: .public)")
+            FileHandle.standardError.write(Data((message + "\n").utf8))
+        }
+        permissions.coordinator = coordinator
+        self.permissions = permissions
     }
 
     // MARK: Launch
@@ -134,6 +147,7 @@ final class AppEnvironment {
             if let b = options.simulatedFreeBytes { msg += " Simulated free space: \(Self.gb(b)) GB." }
             if !options.probeBusy.isEmpty { msg += " Busy: \(options.probeBusy.map(\.rawValue).sorted().joined(separator: ","))." }
             if let t = options.tickSeconds { msg += " Tick: \(t) s." }
+            if let f = options.fakePermissions { msg += " Fake permissions missing: \(f.map(\.rawValue).sorted().joined(separator: ","))." }
             trace(msg)
         } else {
             if let b = options.simulatedFreeBytes {
@@ -151,6 +165,7 @@ final class AppEnvironment {
         observePhase()
         observeSettings()
         coordinator.start()
+        permissions.start()
     }
 
     // MARK: Observation

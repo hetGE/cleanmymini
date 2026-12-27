@@ -6,20 +6,34 @@ import CleanCore
 public struct PopoverView: View {
     let state: AppState
     let actions: any AppActions
-    /// Called by the Settings button. The scene injects one that opens the settings window.
+    /// Called by the gear button. The scene injects one that opens the settings window.
     var openSettings: () -> Void
+    /// Called by the permissions notice. The scene injects one that opens the permissions window.
+    var openPermissions: () -> Void
+    /// Called by the power button. The app passes `NSApp.terminate(nil)`.
+    var quit: () -> Void
 
     @State private var confirmingOrb = false
 
-    public init(state: AppState, actions: any AppActions, openSettings: @escaping () -> Void = {}) {
-        self.init(state: state, actions: actions, openSettings: openSettings, confirmingOrb: false)
+    public init(state: AppState, actions: any AppActions,
+                openSettings: @escaping () -> Void = {},
+                openPermissions: @escaping () -> Void = {},
+                quit: @escaping () -> Void = {}) {
+        self.init(state: state, actions: actions, openSettings: openSettings, openPermissions: openPermissions,
+                  quit: quit, confirmingOrb: false)
     }
 
     /// `confirmingOrb` starts with the OrbStack confirmation shown (snapshots).
-    init(state: AppState, actions: any AppActions, openSettings: @escaping () -> Void = {}, confirmingOrb: Bool) {
+    init(state: AppState, actions: any AppActions,
+         openSettings: @escaping () -> Void = {},
+         openPermissions: @escaping () -> Void = {},
+         quit: @escaping () -> Void = {},
+         confirmingOrb: Bool) {
         self.state = state
         self.actions = actions
         self.openSettings = openSettings
+        self.openPermissions = openPermissions
+        self.quit = quit
         self._confirmingOrb = State(initialValue: confirmingOrb)
     }
 
@@ -34,9 +48,36 @@ public struct PopoverView: View {
             case .cleaning: cleaningBody
             default: monitoringBody
             }
+            Divider()
+            footer
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
         .frame(width: 340)
+    }
+
+    // MARK: Footer
+
+    /// Gear (settings) at the left, power (quit) at the right; captions between them when monitoring.
+    private var footer: some View {
+        let quitControl = Texts.quitControl(state.phase)
+        return HStack(spacing: 6) {
+            FooterIconButton(systemImage: "gearshape", label: Texts.settingsHelp, help: Texts.settingsHelp, action: openSettings)
+            Spacer(minLength: 0)
+            if mode == .monitoring {
+                Text(Texts.footerCaption(state.settings, history: state.history))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            FooterIconButton(systemImage: "power", label: Texts.quitLabel, help: quitControl.help, action: quit)
+                .keyboardShortcut("q", modifiers: .command)
+                .disabled(!quitControl.enabled)
+        }
     }
 
     // MARK: Header
@@ -75,15 +116,11 @@ public struct PopoverView: View {
     // MARK: Monitoring
 
     @ViewBuilder private var monitoringBody: some View {
-        if let notice = Texts.rootNotice(state.rootDaemon) {
-            Notice(systemImage: "lock.shield", tint: .orange, text: notice.text) {
-                Button(notice.button) {
-                    switch notice.action {
-                    case .register: actions.registerRootDaemon()
-                    case .openLoginItems: NSWorkspace.shared.open(Texts.loginItemsURL)
-                    }
-                }
-                .controlSize(.small)
+        if let notice = Texts.permissionNotice(state.permissions) {
+            Notice(systemImage: "lock.shield", tint: .orange, text: notice) {
+                Button(Texts.permissionNoticeButton) { openPermissions() }
+                    .controlSize(.small)
+                    .fixedSize()
             }
         }
         if let error = state.lastError {
@@ -107,22 +144,14 @@ public struct PopoverView: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             Spacer()
-            Button("Settings…") { openSettings() }
         }
 
-        VStack(alignment: .leading, spacing: 2) {
-            if let line = Texts.phaseFooter(state.phase) {
-                Text(line).foregroundStyle(.orange)
-            }
-            HStack {
-                Text(Texts.autoCleanFooter(state.settings))
-                Spacer()
-                Text(Texts.lastCleanFooter(state.history))
-            }
-            .foregroundStyle(.secondary)
+        if let line = Texts.phaseFooter(state.phase) {
+            Text(line)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.orange)
         }
-        .font(.caption)
-        .monospacedDigit()
     }
 
     private func monitoringRow(_ id: CleanerID) -> some View {
@@ -323,6 +352,27 @@ struct CleanerRow<Accessory: View>: View {
         case .warning: .orange
         case .failure: .red
         }
+    }
+}
+
+/// Borderless icon button used in the popover footer: 14 pt symbol, 24×24 hit area.
+struct FooterIconButton: View {
+    let systemImage: String
+    let label: String
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help(help)
+        .accessibilityLabel(label)
     }
 }
 

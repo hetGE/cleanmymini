@@ -190,3 +190,48 @@ enum AppleAIAssetsTask {
         return r
     }
 }
+
+// MARK: - Access check (read-only)
+
+/// Whether the daemon can list the directories its two cleaners work in.
+/// Never changes anything. A directory that does not exist counts as readable (nothing to clean).
+enum AccessCheck {
+    enum Listing: Equatable {
+        case readable
+        case missing
+        case denied(String)     // strerror text
+    }
+
+    static func list(_ path: String) -> Listing {
+        guard let dir = opendir(path) else {
+            let e = errno
+            if e == ENOENT || e == ENOTDIR { return .missing }
+            return .denied(String(cString: strerror(e)))
+        }
+        defer { closedir(dir) }
+        errno = 0
+        if readdir(dir) == nil, errno != 0 { return .denied(String(cString: strerror(errno))) }
+        return .readable
+    }
+
+    struct Result: Equatable {
+        var powerlogReadable: Bool
+        var assetsReadable: Bool
+        var detail: String
+    }
+
+    /// Production paths are the compile-time constants; only the self-test passes others.
+    static func run(powerlogDir: String = PathRules.powerlogDir, assetsRoot: String = PathRules.assetsRoot) -> Result {
+        var lines: [String] = []
+        func readable(_ path: String) -> Bool {
+            if case .denied(let why) = list(path) {
+                lines.append("Cannot list \(path): \(why)")
+                return false
+            }
+            return true
+        }
+        let p = readable(powerlogDir)
+        let a = readable(assetsRoot)
+        return Result(powerlogReadable: p, assetsReadable: a, detail: lines.joined(separator: "\n"))
+    }
+}

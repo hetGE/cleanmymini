@@ -23,6 +23,7 @@ final class RenderSnapshots: XCTestCase {
             ("cooldown", PreviewFixtures.cooldown()),
             ("snoozed", PreviewFixtures.snoozed()),
             ("daemon-off", PreviewFixtures.daemonNotEnabled()),
+            ("permissions-missing", PreviewFixtures.monitoringPermissionsMissing()),
         ]
         for (name, state) in fixtures {
             let actions = MockActions(state: state)
@@ -43,6 +44,22 @@ final class RenderSnapshots: XCTestCase {
         try write(PopoverView(state: stopping, actions: MockActions(state: stopping))
                     .background(Color(white: 0.16)).environment(\.colorScheme, .dark),
                   to: url.appendingPathComponent("popover-stopping-dark.png"))
+
+        // Permissions window in three states (no polling while rendering).
+        let windows: [(String, PermissionReport)] = [
+            ("nothing-granted", PreviewFixtures.permissionsNothingGranted()),
+            ("waiting", PreviewFixtures.permissionsWaiting()),
+            ("all-granted", PreviewFixtures.permissionsAllGranted()),
+        ]
+        for (name, report) in windows {
+            let state = PreviewFixtures.permissionsState(report)
+            for scheme in [ColorScheme.light, .dark] {
+                let view = PermissionsView(state: state, actions: MockPermissionActions(state: state), pollSeconds: nil)
+                    .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
+                    .environment(\.colorScheme, scheme)
+                try write(view, to: url.appendingPathComponent("permissions-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+            }
+        }
 
         // Menu bar labels at each level, on a light and a dark strip.
         let labels: [(String, AppState)] = [

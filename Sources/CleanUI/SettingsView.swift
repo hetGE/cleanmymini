@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import CleanCore
 
 /// Settings and history window. Every change goes through `SettingsRules.validated` and
@@ -41,6 +42,7 @@ func settingBinding<T>(_ state: AppState, _ actions: any AppActions,
 struct GeneralSettings: View {
     let state: AppState
     let actions: any AppActions
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Form {
@@ -82,18 +84,23 @@ struct GeneralSettings: View {
             Section("App") {
                 Toggle("Launch at login", isOn: settingBinding(state, actions, \.launchAtLogin))
             }
-            Section("Root helper") {
-                LabeledContent("Status", value: Texts.rootStatusName(state.rootDaemon))
-                Text("Power log and Apple AI model bundles need root. Without the helper those parts are skipped.")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    if state.rootDaemon == .requiresApproval {
-                        Button("Open Login Items") { NSWorkspace.shared.open(Texts.loginItemsURL) }
-                    } else if state.rootDaemon != .enabled {
-                        Button("Enable") { actions.registerRootDaemon() }
+            Section("Permissions") {
+                LabeledContent("Status") {
+                    HStack(spacing: 8) {
+                        Text(Texts.permissionSummary(state.permissions))
+                            .foregroundStyle((state.permissions?.isComplete ?? true) ? Color.secondary : Color.orange)
+                        Button("Permissions…") {
+                            NSApp.activate(ignoringOtherApps: true)
+                            openWindow(id: CleanMyMiniScene.permissionsWindowID)
+                        }
                     }
-                    if state.rootDaemon != .notRegistered {
-                        Button("Remove", role: .destructive) { actions.unregisterRootDaemon() }
+                }
+                if state.rootDaemon != .notRegistered {
+                    HStack {
+                        Text("Power log and AI model bundles are skipped while the root helper is off.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Turn off root helper", role: .destructive) { actions.unregisterRootDaemon() }
                     }
                 }
             }
