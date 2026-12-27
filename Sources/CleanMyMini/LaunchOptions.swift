@@ -38,6 +38,8 @@ struct LaunchOptions {
     /// `--open-log <cleaner>` (dry run only): open the log window on that cleaner, as its row's log button does,
     /// at the `--open-window-after` time.
     var openLog: CleanerID? = nil
+    /// `--icon-tour` (dry run only): the menu bar icon plays every state in a loop (the mockup's tour).
+    var iconTour = false
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -60,6 +62,9 @@ struct LaunchOptions {
             } else {
                 ignored.append("--tick-seconds")
             }
+        }
+        if arguments.contains("--icon-tour") {
+            if dryRun { iconTour = true } else { ignored.append("--icon-tour") }
         }
         if arguments.contains("--open-popover") {
             if dryRun { openPopover = true } else { ignored.append("--open-popover") }

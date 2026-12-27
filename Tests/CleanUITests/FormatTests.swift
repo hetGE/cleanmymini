@@ -66,19 +66,4 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(DiskLevel.of(freeGB: 4.99, settings: s), .critical)
         XCTAssertEqual(DiskLevel.of(DiskReading(freeBytes: 3 * gb, totalBytes: 228 * gb), settings: s), .critical)
     }
-
-    func testMenuBarGlyph() {
-        XCTAssertEqual(MenuBarGlyph.symbolName(phase: .monitoring, level: .normal), "internaldrive")
-        XCTAssertEqual(MenuBarGlyph.symbolName(phase: .monitoring, level: .warning), "internaldrive.fill")
-        XCTAssertEqual(MenuBarGlyph.symbolName(phase: .monitoring, level: .critical), "exclamationmark.triangle.fill")
-        XCTAssertEqual(MenuBarGlyph.symbolName(phase: .cleaning(.manual, current: nil), level: .critical), "arrow.triangle.2.circlepath")
-    }
-
-    func testMenuBarImagesExistAndTint() {
-        for name in ["internaldrive", "internaldrive.fill", "exclamationmark.triangle.fill", "arrow.triangle.2.circlepath"] {
-            XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
-        }
-        XCTAssertTrue(MenuBarLabel.glyph("internaldrive", tint: nil).isTemplate)
-        XCTAssertFalse(MenuBarLabel.glyph("internaldrive.fill", tint: .systemOrange).isTemplate)
-    }
 }

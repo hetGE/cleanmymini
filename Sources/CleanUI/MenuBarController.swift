@@ -31,6 +31,17 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     /// click's action does not reopen it at once.
     private var closedByItemClick = false
 
+    /// The animated Mac mini icon and the timers that drive it (only while something moves).
+    private let icon: MiniIconAnimator
+    private var frameTimer: Timer?
+    private var wakeTimer: Timer?
+    private var appearanceObservation: NSKeyValueObservation?
+    private var reduceMotionObserver: NSObjectProtocol?
+    private var lastIconFrame: MiniIconFrame?
+    private var lastIconAppearance: NSAppearance.Name?
+    /// `--icon-tour`: the icon and title follow a scripted tour instead of the app's state.
+    private var tour: MiniIconTour?
+
     /// - Parameter trace: if given, every popover size change is reported (dry run diagnostics).
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
                 quit: @escaping () -> Void, trace: ((String) -> Void)? = nil) {
@@ -40,6 +51,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         self.trace = trace
         self.windows = AppWindows(state: state, actions: actions, permissions: permissions)
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        self.icon = MiniIconAnimator(now: { ProcessInfo.processInfo.systemUptime },
+                                     reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
 
         // Placeholder root; the real one needs `self` for its closures.
         self.hosting = NSHostingController(rootView: PopoverView(state: state, actions: actions))
@@ -79,24 +92,100 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             button.action = #selector(statusItemClicked(_:))
             button.imagePosition = .imageLeading
             button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            button.imageScaling = .scaleNone
+            // The menu bar can be dark while the app is light: colour icons follow the button.
+            appearanceObservation = button.observe(\.effectiveAppearance) { [weak self] _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.renderIcon() } }
+            }
         }
         statusItem.behavior = []
+        icon.trace = trace
+        icon.onChange = { [weak self] in self?.iconChanged() }
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.icon.setReduceMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            }
+        }
         updateStatusItem()
     }
 
     // MARK: Status item
 
-    /// Mirrors what `MenuBarLabel` shows: glyph (template, or orange/red when low) and the free-space text.
+    /// Mirrors what `MenuBarLabel` shows: the Mac mini icon (animated) and the free-space text.
     private func updateStatusItem() {
         let content = withObservationTracking {
             MenuBarLabel.Content(state: state)
         } onChange: { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.updateStatusItem() } }
         }
+        guard tour == nil else { return }
+        show(content)
+    }
+
+    private func show(_ content: MenuBarLabel.Content) {
         guard let button = statusItem.button else { return }
-        button.image = MenuBarLabel.glyph(content.symbolName, tint: content.tint)
         if button.title != content.title { button.title = content.title }
         button.setAccessibilityLabel(content.accessibilityLabel)
+        icon.update(content.icon)
+        renderIcon()
+    }
+
+    /// Dry run (`--icon-tour`): plays the mockup's tour of every state, in a loop.
+    public func startIconTour() {
+        guard tour == nil else { return }
+        let tour = MiniIconTour { [weak self] content in self?.show(content) }
+        tour.trace = trace
+        self.tour = tour
+        tour.start()
+    }
+
+    private func iconChanged() {
+        renderIcon()
+        scheduleIconTimers()
+    }
+
+    private func renderIcon() {
+        guard let button = statusItem.button else { return }
+        let appearance = button.effectiveAppearance
+        let frame = icon.frame
+        guard frame != lastIconFrame || appearance.name != lastIconAppearance || button.image == nil else { return }
+        lastIconFrame = frame
+        lastIconAppearance = appearance.name
+        button.image = MiniIconRenderer.image(frame, appearance: appearance)
+    }
+
+    /// A ~30 fps timer only while something moves; otherwise at most one wake-up for the next change.
+    private func scheduleIconTimers() {
+        switch icon.schedule {
+        case .frames:
+            wakeTimer?.invalidate(); wakeTimer = nil
+            guard frameTimer == nil else { return }
+            let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.icon.tick() }
+            }
+            timer.tolerance = 0.005
+            RunLoop.main.add(timer, forMode: .common)
+            frameTimer = timer
+        case .wake(let at):
+            frameTimer?.invalidate(); frameTimer = nil
+            wakeTimer?.invalidate()
+            let delay = max(0.01, at - ProcessInfo.processInfo.systemUptime)
+            let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.wakeTimer = nil
+                    self.icon.tick()
+                    self.scheduleIconTimers()      // woke a little early: the schedule may not have changed
+                }
+            }
+            timer.tolerance = 0.02
+            RunLoop.main.add(timer, forMode: .common)
+            wakeTimer = timer
+        case .none:
+            frameTimer?.invalidate(); frameTimer = nil
+            wakeTimer?.invalidate(); wakeTimer = nil
+        }
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {

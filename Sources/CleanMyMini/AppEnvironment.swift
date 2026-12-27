@@ -158,6 +158,7 @@ final class AppEnvironment {
             if let t = options.tickSeconds { msg += " Tick: \(t) s." }
             if let f = options.fakePermissions { msg += " Fake permissions missing: \(f.map(\.rawValue).sorted().joined(separator: ","))." }
             if options.openPopover { msg += " Popover opens after 1 s." }
+            if options.iconTour { msg += " Menu bar icon tour." }
             if let r = options.reopenPopoverAfter { msg += " Popover reopens after \(r) s." }
             if !options.openWindows.isEmpty { msg += " Opens windows: \(options.openWindows.joined(separator: ","))." }
             if let n = options.dryRunLogLines { msg += " \(n) log lines per cleaner at \(Int(DryRunRunner.fastRate)) lines/s." }
@@ -190,6 +191,7 @@ final class AppEnvironment {
             let runner = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
             Task { menuBar.windows.toolInfo.moleDescription = await runner.moleDescription() }
         }
+        if options.iconTour { menuBar.startIconTour() }
         if options.openPopover {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menuBar.showPopover() }
         }

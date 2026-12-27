@@ -12,74 +12,46 @@ extension DiskLevel {
         case .critical: .red
         }
     }
-
-    /// Colour for the menu bar glyph; nil means "leave it a template image".
-    var menuBarTint: NSColor? {
-        switch self {
-        case .unknown, .normal: nil
-        case .warning: .systemOrange
-        case .critical: .systemRed
-        }
-    }
 }
 
-/// Which SF Symbol the menu bar shows.
-public enum MenuBarGlyph {
-    public static func symbolName(phase: Phase, level: DiskLevel) -> String {
-        if case .cleaning = phase { return "arrow.triangle.2.circlepath" }
-        switch level {
-        case .critical: return "exclamationmark.triangle.fill"
-        case .warning: return "internaldrive.fill"
-        default: return "internaldrive"
-        }
-    }
-}
-
-/// The menu bar item: glyph + free space. Used for snapshots; the live item is drawn by `MenuBarController`.
-///
-/// Menu bar labels are drawn as template images, which throws away SwiftUI colours. To make
-/// the warning and critical states visible, the glyph is built as an `NSImage` with a palette
-/// symbol configuration and `isTemplate = false`, so AppKit draws it in orange / red.
-/// The critical state also switches to a different symbol, so it is distinguishable even
-/// if the tint were ever dropped. The text stays template-coloured (AppKit ignores text colour).
+/// The menu bar item: the Mac mini icon + free space. Used for snapshots; the live item is drawn by
+/// `MenuBarController`, which animates the icon with `MiniIconAnimator`. This view shows the still
+/// picture for the state (`MiniIconAnimator.still`).
 struct MenuBarLabel: View {
     let state: AppState
 
     /// What the item shows; `MenuBarController` draws the same thing in the real status item.
     struct Content: Equatable {
-        let symbolName: String
-        let tint: NSColor?
+        let icon: MiniIconAnimator.Inputs
         let title: String
-        var accessibilityLabel: String { "\(title) free" }
+
+        /// "4.2 GB free", "4.2 GB free, cleaning", "4.2 GB free, last clean failed".
+        var accessibilityLabel: String {
+            if icon.cleaning { return "\(title) free, cleaning" }
+            if icon.lastRun?.failed == true { return "\(title) free, last clean failed" }
+            return "\(title) free"
+        }
 
         @MainActor init(state: AppState) {
-            let level = DiskLevel.of(state.disk, settings: state.settings)
-            symbolName = MenuBarGlyph.symbolName(phase: state.phase, level: level)
-            tint = level.menuBarTint
+            icon = MiniIconAnimator.Inputs(state: state)
             title = Format.menuBar(state.disk)
         }
+
+        init(icon: MiniIconAnimator.Inputs, title: String) {
+            self.icon = icon
+            self.title = title
+        }
     }
+
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let content = Content(state: state)
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
         HStack(spacing: 4) {
-            Image(nsImage: Self.glyph(content.symbolName, tint: content.tint))
+            Image(nsImage: MiniIconRenderer.image(MiniIconAnimator.still(content.icon), appearance: appearance))
             Text(content.title).monospacedDigit().fixedSize()
         }
         .accessibilityLabel(content.accessibilityLabel)
-    }
-
-    static func glyph(_ name: String, tint: NSColor?) -> NSImage {
-        let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: "internaldrive", accessibilityDescription: nil)
-            ?? NSImage()
-        guard let tint else {
-            base.isTemplate = true
-            return base
-        }
-        let config = NSImage.SymbolConfiguration(paletteColors: [tint])
-        let image = base.withSymbolConfiguration(config) ?? base
-        image.isTemplate = false
-        return image
     }
 }
