@@ -166,6 +166,9 @@ final class AppEnvironment {
             if !options.dryRunUnavailable.isEmpty { msg += " Unavailable: \(options.dryRunUnavailable.map(\.rawValue).sorted().joined(separator: ","))." }
             if let c = options.openLog { msg += " Opens the log of \(c.rawValue) after \(Int(options.openWindowAfter)) s." }
             if let c = options.runSingle { msg += " Runs \(c.rawValue) alone after \(Int(options.runSingleAfter)) s." }
+            if let q = options.settingsSearch { msg += " Settings search: \(q)." }
+            if let r = options.settingsReveal { msg += " Settings reveals \(r)." }
+            if options.settingsCheck { msg += " Settings self-check." }
             trace(msg)
         } else {
             if let b = options.simulatedFreeBytes {
@@ -182,11 +185,19 @@ final class AppEnvironment {
 
         // The binary run outside its bundle has no LSUIElement key: stay out of the Dock anyway.
         NSApp.setActivationPolicy(.accessory)
+        switch options.appearance {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: break
+        }
         let menuBar = MenuBarController(state: state, actions: coordinator, permissions: permissions,
                                         quit: { NSApp.terminate(nil) },
                                         trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
         self.menuBar = menuBar
-        if let tab = options.settingsTab.flatMap(SettingsView.Tab.init(rawValue:)) { menuBar.windows.initialSettingsTab = tab }
+        if let tab = options.settingsTab {
+            if let pane = SettingsPane(argument: tab) { menuBar.windows.settingsNavigation.open(pane) } else { trace("--settings-tab: unknown pane \(tab)") }
+        }
+        if let query = options.settingsSearch { menuBar.windows.settingsNavigation.query = query }
         if !options.dryRunUnavailable.contains(.mole) {
             let runner = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
             Task { menuBar.windows.toolInfo.moleDescription = await runner.moleDescription() }
@@ -196,8 +207,30 @@ final class AppEnvironment {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menuBar.showPopover() }
         }
         for (i, name) in options.openWindows.enumerated() {
-            guard let kind = AppWindows.Kind(rawValue: name) else { trace("--open-window: unknown window \(name)"); continue }
-            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter + 2 * Double(i)) { menuBar.windows.show(kind) }
+            let at = DispatchTime.now() + options.openWindowAfter + 2 * Double(i)
+            if let kind = AppWindows.Kind(rawValue: name) {
+                DispatchQueue.main.asyncAfter(deadline: at) { menuBar.windows.show(kind) }
+            } else if let pane = SettingsPane(argument: name) {
+                DispatchQueue.main.asyncAfter(deadline: at) { menuBar.windows.showSettings(pane) }
+            } else {
+                trace("--open-window: unknown window \(name)")
+            }
+        }
+        if let raw = options.settingsReveal {
+            if let id = SettingID(rawValue: raw) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter + 0.8) {
+                    menuBar.windows.settingsNavigation.highlightSeconds = 30      // long enough for a screenshot
+                    menuBar.windows.revealSetting(id)
+                }
+            } else {
+                trace("--settings-reveal: unknown setting \(raw)")
+            }
+        }
+        if options.settingsCheck {
+            let checkTrace: (String) -> Void = { [weak self] in self?.trace($0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter + 1.5) {
+                SettingsCheck(windows: menuBar.windows, trace: checkTrace).run()
+            }
         }
         if let cleaner = options.openLog {
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) {
@@ -222,6 +255,12 @@ final class AppEnvironment {
         coordinator.start()
         permissions.start()
     }
+
+    /// The app menu's "About CleanMyMini": Settings › About.
+    func showAbout() { menuBar?.windows.showSettings(.about) }
+
+    /// The app menu's "Settings…" (⌘,).
+    func showSettings() { menuBar?.windows.showSettings() }
 
     // MARK: Dry run diagnostics
 

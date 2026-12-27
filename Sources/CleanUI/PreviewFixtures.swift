@@ -56,6 +56,31 @@ public enum PreviewFixtures {
         ])
     }
 
+    /// Every item outstanding with the longest buttons (layout worst case, not a real combination).
+    public static func permissionsAllMissing() -> PermissionReport {
+        report([
+            PermissionItem(id: .rootHelper, state: .needsAction),
+            PermissionItem(id: .helperFullDisk, state: .needsAction, detail: "Cannot read /private/var/db/powerlog"),
+            PermissionItem(id: .appFullDisk, state: .needsAction, detail: "Cannot list ~/Library/Biome"),
+            PermissionItem(id: .notifications, state: .needsAction, detail: "Turned off in System Settings"),
+            PermissionItem(id: .launchAtLogin, state: .waitingApproval),
+        ])
+    }
+
+    /// Settings with every conditional row shown: all cleaners available, a stop target, the
+    /// Trash warning, the root helper registered (its Turn Off row), every permission missing and an error.
+    public static func settingsWorstCase() -> AppState {
+        let s = base(free: Int64(7.4 * Double(gb)))
+        s.settings.stopAtTargetGB = 20
+        s.settings.moleLeaveTrash = false
+        s.settings.enabledCleaners.remove(.orbstack)
+        s.rootDaemon = .requiresApproval
+        s.permissions = permissionsAllMissing()
+        s.lastError = "Could not enable the root helper: Operation not permitted"
+        s.history = (0..<12).map { sampleRecord(daysAgo: Double($0) + 0.5) }
+        return s
+    }
+
     public static func permissionsState(_ report: PermissionReport) -> AppState {
         let s = monitoring()
         s.permissions = report

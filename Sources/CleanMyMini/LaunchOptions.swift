@@ -26,8 +26,19 @@ struct LaunchOptions {
     var dryRunLogLines: Int? = nil
     /// `--dry-run-fail appleAI,pnpm` (dry run only): these cleaners end with a failure.
     var dryRunFail: Set<CleanerID> = []
-    /// `--settings-tab cleaners` (dry run only): the Settings window opens on that tab (general, cleaners, history).
+    /// `--settings-tab cleaners` (dry run only): the Settings window opens on that pane
+    /// (`SettingsPane(argument:)`: general, disk, automatic, cleaners, appleAI, orbstack, mole, permissions, history, about).
     var settingsTab: String? = nil
+    /// `--settings-search trash` (dry run only): the Settings sidebar search starts with this text.
+    var settingsSearch: String? = nil
+    /// `--settings-reveal moleLeaveTrash` (dry run only): open that setting's pane and highlight its row
+    /// (as choosing a search result does, but held for 30 s for screenshots), after the first `--open-window`.
+    var settingsReveal: String? = nil
+    /// `--settings-check` (dry run only): after the Settings window opens, measure every pane for
+    /// scrolling and drive the search field with synthesized keys (⌘F, typing, arrows, Return); results on stderr.
+    var settingsCheck = false
+    /// `--appearance light|dark` (dry run only): the app's windows use that appearance (screenshots).
+    var appearance: String? = nil
     /// `--dry-run-unavailable mole` (dry run only): these cleaners report "not installed" and are hidden.
     var dryRunUnavailable: Set<CleanerID> = []
     /// `--run-single <cleaner>` (dry run only): run that cleaner alone 3 s after launch (`--run-single-after N` to change).
@@ -101,6 +112,18 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--settings-tab", in: arguments) {
             if dryRun { settingsTab = raw } else { ignored.append("--settings-tab") }
+        }
+        if let raw = Self.value(after: "--settings-search", in: arguments) {
+            if dryRun { settingsSearch = raw } else { ignored.append("--settings-search") }
+        }
+        if let raw = Self.value(after: "--settings-reveal", in: arguments) {
+            if dryRun { settingsReveal = raw } else { ignored.append("--settings-reveal") }
+        }
+        if let raw = Self.value(after: "--appearance", in: arguments) {
+            if dryRun { appearance = raw } else { ignored.append("--appearance") }
+        }
+        if arguments.contains("--settings-check") {
+            if dryRun { settingsCheck = true } else { ignored.append("--settings-check") }
         }
         if let raw = Self.value(after: "--dry-run-unavailable", in: arguments) {
             if dryRun {

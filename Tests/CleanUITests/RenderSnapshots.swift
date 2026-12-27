@@ -50,21 +50,7 @@ final class RenderSnapshots: XCTestCase {
                     .background(Color(white: 0.16)).environment(\.colorScheme, .dark),
                   to: url.appendingPathComponent("popover-stopping-dark.png"))
 
-        // Permissions window in three states (no polling while rendering).
-        let windows: [(String, PermissionReport)] = [
-            ("nothing-granted", PreviewFixtures.permissionsNothingGranted()),
-            ("waiting", PreviewFixtures.permissionsWaiting()),
-            ("all-granted", PreviewFixtures.permissionsAllGranted()),
-        ]
-        for (name, report) in windows {
-            let state = PreviewFixtures.permissionsState(report)
-            for scheme in [ColorScheme.light, .dark] {
-                let view = PermissionsView(state: state, actions: MockPermissionActions(state: state), pollSeconds: nil)
-                    .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
-                    .environment(\.colorScheme, scheme)
-                try write(view, to: url.appendingPathComponent("permissions-\(name)-\(scheme == .dark ? "dark" : "light").png"))
-            }
-        }
+        // The Settings window (Permissions included) is rendered by SettingsLayoutTests.testRenderSettingsPanes.
 
         // Log window in three states (the log body drawn with SwiftUI Text: ImageRenderer cannot draw NSTextView).
         let logWindows: [(String, AppState, CleanerID?)] = [
@@ -98,8 +84,6 @@ final class RenderSnapshots: XCTestCase {
         try write(strip.padding(6).background(Color(white: 0.15)).environment(\.colorScheme, .dark),
                   to: url.appendingPathComponent("menubar-dark.png"))
 
-        // SettingsView (TabView + Form) is not rendered: ImageRenderer traps on it
-        // ("no current update to enqueue action to").
     }
 
     private func write<V: View>(_ view: V, to file: URL) throws {

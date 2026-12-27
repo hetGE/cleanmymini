@@ -546,6 +546,14 @@ extension Texts {
         return "\(n) permission\(n == 1 ? "" : "s") missing. Follow the steps below; this window updates as you go."
     }
 
+    /// Header of the Settings › Permissions list (steps sit behind each row's info button; the list re-checks every 2 s).
+    public static func permissionsPaneHeadline(_ report: PermissionReport?) -> String {
+        guard let report else { return "Checking permissions…" }
+        if report.isComplete { return "Everything is set up." }
+        let n = report.outstanding.count
+        return "\(n) permission\(n == 1 ? "" : "s") missing"
+    }
+
     /// One line for the Settings window.
     public static func permissionSummary(_ report: PermissionReport?) -> String {
         guard let report else { return "Not checked yet" }
@@ -706,5 +714,28 @@ extension Texts {
         f.timeZone = timeZone
         f.dateFormat = "HH:mm:ss"
         return f.string(from: date)
+    }
+}
+
+// MARK: - About
+
+extension Texts {
+    public static let appName = "CleanMyMini"
+    public static let companyName = "hetGE"
+    public static let byline = "by hetGE"
+    public static let copyright = "© 2026 hetGE. All rights reserved."
+    public static let aboutDescription = "Keeps free space on your Mac in check by clearing caches and leftovers that build up over time."
+    public static let acknowledgementsText =
+        "The optional Mole step runs your own installed copy of Mole, an open-source tool licensed under GPL-3.0. Mole is not bundled with CleanMyMini."
+
+    /// "Version 0.1.0 (1)" from the bundle's Info.plist; "Version unknown" without one (tests).
+    public static func versionLine(_ info: [String: Any]?) -> String {
+        let version = info?["CFBundleShortVersionString"] as? String
+        let build = info?["CFBundleVersion"] as? String
+        switch (version, build) {
+        case let (v?, b?): return "Version \(v) (\(b))"
+        case let (v?, nil): return "Version \(v)"
+        default: return "Version unknown"
+        }
     }
 }

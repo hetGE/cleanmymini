@@ -62,7 +62,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         hosting.rootView = PopoverView(
             state: state, actions: actions,
             openSettings: { windows.show(.settings) },        // closes the popover first (beforeShow)
-            openPermissions: { windows.show(.permissions) },
+            openPermissions: { windows.showSettings(.permissions) },
             openLog: { windows.showLog($0) },
             quit: quit,
             ui: popoverUI)
@@ -256,12 +256,12 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
 // MARK: - Windows
 
-/// The Settings, Permissions and Cleaning log windows: one NSWindow each, created on first use and reused.
+/// The Settings and Cleaning log windows: one NSWindow each, created on first use and reused.
 ///
 /// The SwiftUI view inside is created when the window is shown and dropped when it closes, the
-/// way a SwiftUI `Window` scene behaves, so the permissions window's 2 s re-check stops on close.
-/// Settings and Permissions are exactly as big as their content; the log window is resizable and
-/// remembers its frame.
+/// way a SwiftUI `Window` scene behaves, so the permissions pane's 2 s re-check stops on close.
+/// Settings has a fixed size (`SettingsView.windowSize`); the log window is resizable and
+/// remembers its frame. Permissions is a pane of Settings: `.permissions` opens Settings there.
 @MainActor
 public final class AppWindows: NSObject, NSWindowDelegate {
     public enum Kind: String, CaseIterable {
@@ -269,8 +269,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
 
         var title: String {
             switch self {
-            case .settings: "CleanMyMini Settings"
-            case .permissions: "Permissions"
+            case .settings, .permissions: "CleanMyMini Settings"
             case .log: Texts.logWindowTitle
             }
         }
@@ -284,8 +283,8 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     public let logModel = LogWindowModel()
     /// Tool versions and paths shown in Settings; the app fills it in.
     public let toolInfo = ToolInfo()
-    /// Tab the Settings window opens on (dry-run screenshots); General by default.
-    public var initialSettingsTab: SettingsView.Tab = .general
+    /// Pane, search and highlight of the Settings window; kept while the window is closed.
+    public let settingsNavigation = SettingsNavigation()
     static let logDefaultSize = NSSize(width: 760, height: 520)
     static let logMinSize = NSSize(width: 560, height: 360)
     static let logAutosaveName = "CleanMyMini.LogWindow"
@@ -308,10 +307,31 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window to the front and makes it key, creating it the first time.
-    /// `.log` opens the log window following the current run.
+    /// `.log` opens the log window following the current run; `.permissions` opens Settings on that pane.
     public func show(_ kind: Kind) {
-        if kind == .log { showLog(LogWindowRequest()) } else { present(kind) }
+        switch kind {
+        case .log: showLog(LogWindowRequest())
+        case .permissions: showSettings(.permissions)
+        case .settings: present(.settings)
+        }
     }
+
+    /// Opens Settings on `pane` (the current pane when nil), with the search cleared.
+    public func showSettings(_ pane: SettingsPane? = nil) {
+        if let pane { settingsNavigation.open(pane) }
+        if !isVisible(.settings) { settingsNavigation.clearSearch() }
+        present(.settings)
+        trace?("window: settings on \(settingsNavigation.pane.rawValue)")
+    }
+
+    /// Opens Settings on the pane of `id` and highlights that row, as choosing a search result does.
+    public func revealSetting(_ id: SettingID) {
+        present(.settings)
+        settingsNavigation.reveal(id) { [state] in SettingsVisibility.isVisible($0, state: state) }
+    }
+
+    /// The Settings window, when it exists (dry-run diagnostics).
+    public var settingsWindow: NSWindow? { windows[.settings] }
 
     private func present(_ kind: Kind) {
         beforeShow?()
@@ -336,6 +356,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
 
     private func makeWindow(_ kind: Kind) -> NSWindow {
         if kind == .log { return makeLogWindow() }
+        if kind == .settings { return makeSettingsWindow() }
         let window = NSWindow(contentViewController: makeContent(kind))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = kind.title
@@ -348,6 +369,43 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         }
         window.center()
         return window
+    }
+
+    /// System Settings style: the sidebar runs under the title bar, the pane title sits level with
+    /// the traffic lights over the detail column. Fixed size; every pane fits without scrolling.
+    private func makeSettingsWindow() -> NSWindow {
+        let window = Self.makeSettingsWindow(content: makeContent(.settings))
+        window.delegate = self
+        return window
+    }
+
+    /// The Settings window around `content` (also used by the layout tests and snapshots).
+    public static func makeSettingsWindow(content: NSViewController) -> NSWindow {
+        let size = SettingsView.windowSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        window.title = Kind.settings.title
+        window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier(Kind.settings.rawValue)
+        // An empty unified toolbar only makes the title bar as tall as System Settings'; it is
+        // transparent, so the sidebar runs under the traffic lights and the view draws the pane title.
+        window.toolbar = NSToolbar(identifier: "CleanMyMini.Settings")
+        window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.contentViewController = content
+        window.setContentSize(size)
+        window.center()
+        return window
+    }
+
+    /// Hosting controller for the Settings view (fixed size, set by the window).
+    public static func settingsHostingController<V: View>(_ view: V) -> NSHostingController<V> {
+        let controller = NSHostingController(rootView: view)
+        controller.sizingOptions = []
+        return controller
     }
 
     private func makeLogWindow() -> NSWindow {
@@ -368,19 +426,13 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     }
 
     private func makeContent(_ kind: Kind) -> NSViewController {
-        // The window is exactly the size of its content, like `.windowResizability(.contentSize)`.
-        let sizing: NSHostingSizingOptions = [.intrinsicContentSize, .preferredContentSize]
         switch kind {
-        case .settings:
+        case .settings, .permissions:
             let open = OpenAppWindowAction { [weak self] kind in self?.show(kind) }
-            let controller = NSHostingController(rootView: SettingsView(state: state, actions: actions, toolInfo: toolInfo, initialTab: initialSettingsTab)
-                .environment(\.openAppWindow, open))
-            controller.sizingOptions = sizing
-            return controller
-        case .permissions:
-            let controller = NSHostingController(rootView: PermissionsView(state: state, actions: permissions))
-            controller.sizingOptions = sizing
-            return controller
+            return Self.settingsHostingController(
+                SettingsView(state: state, actions: actions, permissions: permissions,
+                             toolInfo: toolInfo, navigation: settingsNavigation)
+                    .environment(\.openAppWindow, open))
         case .log:
             let controller = NSHostingController(rootView: LogWindowView(state: state, model: logModel))
             controller.sizingOptions = []        // the user sizes this window
@@ -390,6 +442,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
 
     public func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if window === windows[.settings] { settingsNavigation.clearSearch() }
         // Drop the SwiftUI content (stops its tasks); the window itself is kept for reuse.
         DispatchQueue.main.async { window.contentViewController = nil }
     }

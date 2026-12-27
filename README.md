@@ -17,7 +17,7 @@ and the size it reports ("Removed: …") is kept next to the app's own free-spac
 installed: the row is hidden. The estimate is `mo clean --dry-run` (at most every 30 min, and after
 a run); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a lower bound ("747 MB+").
 
-Mole empties the Trash. With "Leave the Trash alone" on (Settings > Cleaners > Mole, the default),
+Mole empties the Trash. With "Leave the Trash alone" on (Settings > Mole, the default),
 the app adds `~/.Trash` to `~/.config/mole/whitelist` just before each Mole process and removes
 exactly that entry right after (Mole has no per-run option for it). Your own lines are never
 changed. If you have no whitelist file, the app creates one for the run with Mole's default entries
@@ -65,14 +65,18 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--icon-tour` | Dry run only: the menu bar icon plays every state in a loop (clean, happy ending, worried, sad, failed clean with dust, stopped clean); the free-space text follows the tour. |
 | `--open-popover` | Dry run only: show the popover about 1 s after launch (screenshots). |
 | `--reopen-popover-after N` | Dry run only: N s after launch, close the popover and open it again 1 s later. |
-| `--open-window settings,permissions,log` | Dry run only: open these windows 3 s after launch, 2 s apart, as the popover's buttons do. `log` opens the cleaning log following the current run. |
+| `--open-window settings,permissions,log` | Dry run only: open these windows 3 s after launch, 2 s apart, as the popover's buttons do. `permissions` (or any pane name) opens Settings on that pane; `log` opens the cleaning log following the current run. |
 | `--open-window-after N` | Dry run only: open the first `--open-window` window after N s instead of 3. |
 | `--open-log <cleaner>` | Dry run only: at the `--open-window-after` time, open the log window on that cleaner, as its row's log button does. |
 | `--run-single <cleaner>` | Dry run only: run that cleaner alone 3 s after launch (`--run-single-after N` to change). |
 | `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
 | `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
 | `--dry-run-unavailable mole` | Dry run only: these cleaners report "not installed" and are hidden. |
-| `--settings-tab cleaners` | Dry run only: the Settings window opens on that tab (`general`, `cleaners`, `history`, or `mole`: Cleaners scrolled to Mole). |
+| `--settings-tab cleaners` | Dry run only: the Settings window opens on that pane: `general`, `disk`, `automatic`, `cleaners`, `appleAI`, `orbstack`, `mole`, `permissions`, `history`, `about` (case-insensitive). |
+| `--settings-search trash` | Dry run only: the Settings sidebar search starts with this text. |
+| `--settings-reveal moleLeaveTrash` | Dry run only: shortly after the first `--open-window`, open that setting's pane and highlight its row (held 30 s for screenshots). Names are the `SettingID` cases in `Sources/CleanUI/SettingsCatalog.swift`. |
+| `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. |
+| `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |
 
 In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), and
 every 5 s the worst main-thread delay (`main thread: worst stall …`). Dry-run cleaner logs are kept in memory only.

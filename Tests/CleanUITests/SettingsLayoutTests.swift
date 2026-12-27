@@ -1,0 +1,150 @@
+import XCTest
+import SwiftUI
+import AppKit
+import CleanCore
+@testable import CleanUI
+
+/// Hosts the real Settings window (same factory as the app) offscreen and checks every pane in
+/// the worst case: no scroll view has more content than room, and every row a pane draws has a
+/// search entry and vice versa. With CLEANUI_RENDER_DIR set it also writes a PNG of every pane,
+/// light and dark, plus search states.
+@MainActor
+final class SettingsLayoutTests: XCTestCase {
+    struct Hosted {
+        let window: NSWindow
+        let navigation: SettingsNavigation
+        let rows: RowCollector
+    }
+
+    @MainActor final class RowCollector { var ids: [SettingID] = [] }
+
+    /// The app's own Info.plist and icon from the repository (the test bundle has neither).
+    static let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    static let repoInfo = NSDictionary(contentsOf: repoRoot.appendingPathComponent("Resources/Info.plist")) as? [String: Any]
+    static let repoIcon = NSImage(contentsOf: repoRoot.appendingPathComponent("Resources/AppIcon.icns"))
+
+    func host(_ state: AppState, pane: SettingsPane, appearance: NSAppearance.Name = .aqua) -> Hosted {
+        let nav = SettingsNavigation(pane: pane)
+        let rows = RowCollector()
+        let view = SettingsView(state: state, actions: MockActions(state: state),
+                                permissions: MockPermissionActions(state: state), toolInfo: ToolInfo(moleDescription: "Mole 1.78.0 · /opt/homebrew/bin/mo"),
+                                navigation: nav, appInfo: Self.repoInfo, appIcon: Self.repoIcon)
+            .onPreferenceChange(SettingRowsKey.self) { ids in MainActor.assumeIsolated { rows.ids = ids } }
+        let window = AppWindows.makeSettingsWindow(content: AppWindows.settingsHostingController(view))
+        window.appearance = NSAppearance(named: appearance)
+        window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
+        window.orderFrontRegardless()
+        spin()
+        return Hosted(window: window, navigation: nav, rows: rows)
+    }
+
+    func spin(_ seconds: Double = 0.4) {
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+
+    func testWindowHasTheFixedSize() {
+        let h = host(PreviewFixtures.settingsWorstCase(), pane: .general)
+        defer { h.window.close() }
+        XCTAssertEqual(h.window.frame.size.width, SettingsView.windowSize.width, accuracy: 1)
+        XCTAssertEqual(h.window.frame.size.height, SettingsView.windowSize.height, accuracy: 1)
+        XCTAssertFalse(h.window.styleMask.contains(.resizable))
+    }
+
+    func testNoPaneScrollsInTheWorstCase() {
+        let state = PreviewFixtures.settingsWorstCase()
+        let h = host(state, pane: .general)
+        defer { h.window.close() }
+        var report: [String] = []
+        for pane in SettingsPane.allCases where pane != .history {      // History is a list of past runs
+            h.navigation.open(pane)
+            spin()
+            let m = SettingsLayoutProbe.measure(h.window.contentView!)
+            XCTAssertFalse(m.isEmpty, "\(pane): no scroll view found to measure")
+            report.append("\(pane.rawValue): " + m.map(\.description).joined(separator: "; "))
+            for one in m {
+                XCTAssertTrue(one.fits, "\(pane) scrolls: \(one)")
+            }
+        }
+        print("settings layout:\n" + report.joined(separator: "\n"))
+    }
+
+    func testEveryRowHasASearchEntryAndEveryEntryARow() {
+        let state = PreviewFixtures.settingsWorstCase()
+        let h = host(state, pane: .general)
+        defer { h.window.close() }
+        for pane in SettingsPane.allCases {
+            h.navigation.open(pane)
+            spin(0.3)
+            let drawn = Set(h.rows.ids)
+            let indexed = Set(SettingsCatalog.entries(in: pane).map(\.id))
+            XCTAssertEqual(drawn, indexed, "\(pane): rows drawn vs search entries")
+            XCTAssertEqual(h.rows.ids.count, drawn.count, "\(pane): a row id is drawn twice")
+        }
+    }
+
+    func testHiddenRowsAreNotDrawnAndFallBack() {
+        let state = PreviewFixtures.settingsWorstCase()
+        state.settings.stopAtTargetGB = nil
+        state.rootDaemon = .notRegistered
+        let h = host(state, pane: .disk)
+        defer { h.window.close() }
+        XCTAssertFalse(h.rows.ids.contains(.targetGB))
+        h.navigation.open(.permissions)
+        spin(0.3)
+        XCTAssertFalse(h.rows.ids.contains(.turnOffRootHelper))
+    }
+
+    // MARK: Snapshots
+
+    func testRenderSettingsPanes() throws {
+        guard let dir = ProcessInfo.processInfo.environment["CLEANUI_RENDER_DIR"] else {
+            throw XCTSkip("set CLEANUI_RENDER_DIR to render snapshots")
+        }
+        let url = URL(fileURLWithPath: dir, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        for (scheme, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            let state = PreviewFixtures.settingsWorstCase()
+            let h = host(state, pane: .general, appearance: scheme)
+            for pane in SettingsPane.allCases {
+                h.navigation.open(pane)
+                spin()
+                try write(h.window, to: url.appendingPathComponent("settings-\(pane.rawValue)-\(name).png"))
+            }
+            // Calm states: permissions all granted, Mole not installed.
+            state.permissions = PreviewFixtures.permissionsAllGranted()
+            state.lastError = nil
+            h.navigation.open(.permissions)
+            spin()
+            try write(h.window, to: url.appendingPathComponent("settings-permissions-granted-\(name).png"))
+            state.unavailable[.mole] = "Mole is not installed"
+            h.navigation.open(.mole)
+            spin()
+            try write(h.window, to: url.appendingPathComponent("settings-mole-not-installed-\(name).png"))
+            // Search with results, then a chosen result highlighted.
+            h.navigation.highlightSeconds = 30
+            h.navigation.query = "trash"
+            spin()
+            try write(h.window, to: url.appendingPathComponent("settings-search-results-\(name).png"))
+            h.navigation.query = "gb"
+            spin()
+            h.navigation.moveSelection(by: 1)
+            h.navigation.moveSelection(by: 1)
+            spin(0.6)
+            try write(h.window, to: url.appendingPathComponent("settings-search-highlight-\(name).png"))
+            h.navigation.query = "zzzz"
+            spin()
+            try write(h.window, to: url.appendingPathComponent("settings-search-none-\(name).png"))
+            h.window.close()
+        }
+    }
+
+    private func write(_ window: NSWindow, to file: URL) throws {
+        guard let frameView = window.contentView?.superview else { return XCTFail("no frame view") }
+        frameView.layoutSubtreeIfNeeded()
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { return XCTFail("no rep") }
+        frameView.cacheDisplay(in: frameView.bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return XCTFail("png failed") }
+        try data.write(to: file)
+    }
+}

@@ -16,7 +16,8 @@ struct CleanMyMiniApp: App {
     var body: some Scene {
         // The status item, popover and windows are AppKit-owned (MenuBarController, created in
         // AppEnvironment.launch); this scene only keeps the SwiftUI lifecycle and main menu.
-        CleanMyMiniScene()
+        CleanMyMiniScene(showAbout: { AppEnvironment.shared.showAbout() },
+                         showSettings: { AppEnvironment.shared.showSettings() })
     }
 
     /// Single instance: another process with our bundle ID means we quit quietly.

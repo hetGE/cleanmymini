@@ -32,19 +32,22 @@ import CleanCore
     return PopoverView(state: s, actions: MockActions(state: s))
 }
 
-#Preview("Permissions window: nothing granted") {
+#Preview("Settings: permissions, nothing granted") {
     let s = PreviewFixtures.permissionsState(PreviewFixtures.permissionsNothingGranted())
-    return PermissionsView(state: s, actions: MockPermissionActions(state: s), pollSeconds: nil)
+    return SettingsView(state: s, actions: MockActions(state: s), permissions: MockPermissionActions(state: s),
+                        navigation: SettingsNavigation(pane: .permissions))
 }
 
-#Preview("Permissions window: waiting") {
+#Preview("Settings: permissions, waiting") {
     let s = PreviewFixtures.permissionsState(PreviewFixtures.permissionsWaiting())
-    return PermissionsView(state: s, actions: MockPermissionActions(state: s), pollSeconds: nil)
+    return SettingsView(state: s, actions: MockActions(state: s), permissions: MockPermissionActions(state: s),
+                        navigation: SettingsNavigation(pane: .permissions))
 }
 
-#Preview("Permissions window: all granted") {
+#Preview("Settings: permissions, all granted") {
     let s = PreviewFixtures.permissionsState(PreviewFixtures.permissionsAllGranted())
-    return PermissionsView(state: s, actions: MockPermissionActions(state: s), pollSeconds: nil)
+    return SettingsView(state: s, actions: MockActions(state: s), permissions: MockPermissionActions(state: s),
+                        navigation: SettingsNavigation(pane: .permissions))
 }
 
 #Preview("After a run, with log buttons") {
@@ -84,6 +87,6 @@ import CleanCore
 
 #Preview("Settings") {
     let s = PreviewFixtures.monitoring()
-    return SettingsView(state: s, actions: MockActions(state: s))
+    return SettingsView(state: s, actions: MockActions(state: s), permissions: MockPermissionActions(state: s))
 }
 #endif

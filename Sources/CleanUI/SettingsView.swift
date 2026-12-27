@@ -2,251 +2,238 @@ import SwiftUI
 import AppKit
 import CleanCore
 
-/// Settings and history window. Every change goes through `SettingsRules.validated` and
+/// The Settings window, laid out like System Settings: a sidebar (search field, then the panes)
+/// and the open pane on the right. Every change goes through `SettingsRules.validated` and
 /// `actions.updateSettings`; the view never writes `state.settings` itself.
 @MainActor
 public struct SettingsView: View {
     let state: AppState
     let actions: any AppActions
+    let permissions: any PermissionActions
     let toolInfo: ToolInfo
-    @State private var tab: Tab
-    private let showMole: Bool
+    @Bindable var navigation: SettingsNavigation
+    let appInfo: [String: Any]?
+    let appIcon: NSImage?
 
-    /// `mole` is the Cleaners tab scrolled to the Mole section.
-    public enum Tab: String, Hashable, Sendable { case general, cleaners, history, mole }
+    /// The window's size. Every pane fits it without scrolling (checked by `SettingsLayoutTests`).
+    public static let windowSize = CGSize(width: 760, height: 500)
+    public static let sidebarWidth: CGFloat = 220
 
-    public init(state: AppState, actions: any AppActions, toolInfo: ToolInfo? = nil, initialTab: Tab = .general) {
+    public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
+                toolInfo: ToolInfo? = nil, navigation: SettingsNavigation? = nil,
+                appInfo: [String: Any]? = Bundle.main.infoDictionary, appIcon: NSImage? = nil) {
+        self.appInfo = appInfo
+        self.appIcon = appIcon
         self.state = state
         self.actions = actions
+        self.permissions = permissions
         self.toolInfo = toolInfo ?? ToolInfo()
-        _tab = State(initialValue: initialTab == .mole ? .cleaners : initialTab)
-        self.showMole = initialTab == .mole
+        self.navigation = navigation ?? SettingsNavigation()
     }
+
+    /// Height of the title bar strip: the traffic lights and the pane title sit in it.
+    static let titleBarHeight: CGFloat = 52
 
     public var body: some View {
-        TabView(selection: $tab) {
-            GeneralSettings(state: state, actions: actions)
-                .tabItem { Label("General", systemImage: "gearshape") }
-                .tag(Tab.general)
-            CleanerSettings(state: state, actions: actions, toolInfo: toolInfo, showMole: showMole)
-                .tabItem { Label("Cleaners", systemImage: "sparkles") }
-                .tag(Tab.cleaners)
-            HistoryList(history: state.history)
-                .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
-                .tag(Tab.history)
+        HStack(spacing: 0) {
+            SettingsSidebar(state: state, navigation: navigation)
+                .padding(.top, Self.titleBarHeight)
+                .frame(width: Self.sidebarWidth)
+                .frame(maxHeight: .infinity)
+                .background(SidebarBackground())
+            Divider()
+            VStack(spacing: 0) {
+                Text(navigation.pane.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .frame(height: Self.titleBarHeight)
+                    .accessibilityAddTraits(.isHeader)
+                SettingsDetail(state: state, actions: actions, permissions: permissions,
+                               toolInfo: toolInfo, navigation: navigation, appInfo: appInfo, appIcon: appIcon)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(width: 520, height: 460)
+        .ignoresSafeArea()
+        .environment(\.settingsHighlight, navigation.highlighted)
+        .frame(width: Self.windowSize.width, height: Self.windowSize.height)
+        .background {
+            // ⌘F focuses the sidebar search (invisible button that only carries the shortcut).
+            Button("Search Settings") { navigation.focusSearch() }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
     }
 }
 
-/// Binding into one settings field that validates and sends every change.
-@MainActor
-func settingBinding<T>(_ state: AppState, _ actions: any AppActions,
-                       _ keyPath: WritableKeyPath<CleanCore.Settings, T>) -> Binding<T> {
-    Binding(
-        get: { state.settings[keyPath: keyPath] },
-        set: { value in
-            var s = state.settings
-            s[keyPath: keyPath] = value
-            actions.updateSettings(SettingsRules.validated(s))
-        })
+/// The translucent sidebar material of System Settings, running under the title bar.
+struct SidebarBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-struct GeneralSettings: View {
+/// The open pane.
+struct SettingsDetail: View {
     let state: AppState
     let actions: any AppActions
-    @Environment(\.openAppWindow) private var openAppWindow
-
-    var body: some View {
-        Form {
-            Section("Automatic cleaning") {
-                Toggle("Clean automatically when space runs low", isOn: settingBinding(state, actions, \.autoCleanEnabled))
-                GBStepper(title: "Clean when free space is under",
-                          value: settingBinding(state, actions, \.thresholdGB),
-                          range: SettingsRules.thresholdRange.lowerBound...max(SettingsRules.thresholdRange.lowerBound, state.settings.warnGB - 1))
-                GBStepper(title: "Warn (amber menu bar) under",
-                          value: settingBinding(state, actions, \.warnGB),
-                          range: min(SettingsRules.warnRange.upperBound, state.settings.thresholdGB + 1)...SettingsRules.warnRange.upperBound)
-                Stepper(value: settingBinding(state, actions, \.cooldownHours), in: SettingsRules.cooldownRange, step: 1) {
-                    LabeledContent("Wait between automatic cleans", value: "\(Int(state.settings.cooldownHours)) h")
-                }
-                Stepper(value: settingBinding(state, actions, \.snoozeMinutes), in: SettingsRules.snoozeRange, step: 5) {
-                    LabeledContent("Ask again after “Not now”", value: "\(Int(state.settings.snoozeMinutes)) min")
-                }
-                Toggle("Stop once free space is above a target", isOn: Binding(
-                    get: { state.settings.stopAtTargetGB != nil },
-                    set: { on in
-                        var s = state.settings
-                        s.stopAtTargetGB = on ? max(s.warnGB, s.thresholdGB + 1) : nil
-                        actions.updateSettings(SettingsRules.validated(s))
-                    }))
-                if state.settings.stopAtTargetGB != nil {
-                    GBStepper(title: "Target free space",
-                              value: Binding(
-                                get: { state.settings.stopAtTargetGB ?? state.settings.warnGB },
-                                set: { v in
-                                    var s = state.settings
-                                    s.stopAtTargetGB = v
-                                    actions.updateSettings(SettingsRules.validated(s))
-                                }),
-                              range: min(SettingsRules.targetRange.upperBound, state.settings.thresholdGB + 1)...SettingsRules.targetRange.upperBound)
-                    Text("Remaining cleaners are skipped once free space reaches the target.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("App") {
-                Toggle("Launch at login", isOn: settingBinding(state, actions, \.launchAtLogin))
-            }
-            Section("Permissions") {
-                LabeledContent("Status") {
-                    HStack(spacing: 8) {
-                        Text(Texts.permissionSummary(state.permissions))
-                            .foregroundStyle((state.permissions?.isComplete ?? true) ? Color.secondary : Color.orange)
-                        Button("Permissions…") { openAppWindow(.permissions) }
-                    }
-                }
-                if state.rootDaemon != .notRegistered {
-                    HStack {
-                        Text("Power log and AI model bundles are skipped while the root helper is off.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Turn off root helper", role: .destructive) { actions.unregisterRootDaemon() }
-                    }
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-struct GBStepper: View {
-    let title: String
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    var body: some View {
-        Stepper(value: $value, in: range, step: 1) {
-            LabeledContent(title, value: Format.gbSetting(value))
-        }
-        .monospacedDigit()
-    }
-}
-
-/// Facts about third-party tools the app found, for the Settings window. Filled in by the app.
-@MainActor @Observable
-public final class ToolInfo {
-    /// "Mole 1.78.0 · /opt/homebrew/bin/mo"; nil when unknown or not installed.
-    public var moleDescription: String?
-    public init(moleDescription: String? = nil) { self.moleDescription = moleDescription }
-}
-
-struct CleanerSettings: View {
-    let state: AppState
-    let actions: any AppActions
+    let permissions: any PermissionActions
     let toolInfo: ToolInfo
-    /// Scroll to the Mole section when shown (dry-run screenshots).
-    var showMole = false
+    let navigation: SettingsNavigation
+    var appInfo: [String: Any]? = nil
+    var appIcon: NSImage? = nil
+    var pollPermissions: Double? = 2
 
     var body: some View {
-        ScrollViewReader { proxy in
-            form
-                .task {
-                    guard showMole else { return }
-                    try? await Task.sleep(nanoseconds: 400_000_000)      // after the form's first layout
-                    proxy.scrollTo("mole", anchor: .top)
-                }
+        switch navigation.pane {
+        case .general: GeneralPane(state: state, actions: actions, navigation: navigation)
+        case .disk: DiskPane(state: state, actions: actions)
+        case .automatic: AutomaticPane(state: state, actions: actions)
+        case .cleaners: CleanersPane(state: state, actions: actions)
+        case .appleAI: AppleAIPane(state: state, actions: actions, navigation: navigation)
+        case .orbstack: OrbStackPane(state: state, actions: actions, navigation: navigation)
+        case .mole: MolePane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
+        case .permissions: PermissionsPane(state: state, actions: actions, permissions: permissions, pollSeconds: pollPermissions)
+        case .history: HistoryPane(history: state.history)
+        case .about: AboutPane(info: appInfo, icon: appIcon)
         }
-    }
-
-    private var form: some View {
-        Form {
-            Section("Cleaners") {
-                ForEach(CleanerID.allCases) { id in
-                    let unavailable = state.unavailable[id]
-                    Toggle(isOn: Binding(
-                        get: { state.settings.enabledCleaners.contains(id) },
-                        set: { on in
-                            var s = state.settings
-                            if on { s.enabledCleaners.insert(id) } else { s.enabledCleaners.remove(id) }
-                            actions.updateSettings(SettingsRules.validated(s))
-                        })) {
-                        VStack(alignment: .leading) {
-                            Text(id.title)
-                            Text(id.subtitle + (id.needsRoot ? " · needs root helper" : "")
-                                 + (unavailable.map { " · \($0.lowercased().hasPrefix("mole") ? "not installed" : $0)" } ?? ""))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .disabled(unavailable != nil)
-                }
-            }
-            Section("OrbStack") {
-                Picker("Mode", selection: settingBinding(state, actions, \.orbMode)) {
-                    ForEach(OrbMode.allCases, id: \.self) { mode in
-                        Text(Texts.orbModeTitle(mode)).tag(mode)
-                    }
-                }
-                Text(Texts.orbModeExplanation(state.settings.orbMode))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Mole") {
-                let unavailable = state.unavailable[.mole]
-                Toggle(isOn: settingBinding(state, actions, \.moleLeaveTrash)) {
-                    VStack(alignment: .leading) {
-                        Text(Texts.moleTrashToggle)
-                        Text(Texts.moleTrashExplanation)
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .disabled(unavailable != nil)
-                if !state.settings.moleLeaveTrash {
-                    Label(Texts.moleTrashOffWarning, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-                Text(Texts.moleCaption(description: toolInfo.moleDescription, unavailable: unavailable))
-                    .font(.caption).foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-            .id("mole")
-            Section("Apple AI") {
-                Toggle("Remove Apple AI model bundles", isOn: settingBinding(state, actions, \.appleAIIncludeModelBundles))
-                Text("Bundles can affect coding assistance and Siri voices until macOS downloads them again.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
     }
 }
 
-struct HistoryList: View {
-    let history: [RunRecord]
+// MARK: - Sidebar
+
+struct SettingsSidebar: View {
+    let state: AppState
+    @Bindable var navigation: SettingsNavigation
+
+    private var visible: (SettingID) -> Bool {
+        { [state] id in SettingsVisibility.isVisible(id, state: state) }
+    }
 
     var body: some View {
-        if history.isEmpty {
-            ContentUnavailableView("No cleans yet", systemImage: "clock",
-                                   description: Text("Finished cleans appear here."))
-        } else {
-            List(history) { record in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(Format.dayTime(record.date)).font(.headline)
-                        Text(Texts.triggerName(record.trigger))
-                            .font(.caption)
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(Capsule().fill(.quaternary))
-                        Spacer()
-                        Text("freed \(Format.bytes(Texts.freedBytes(record)))")
-                            .foregroundStyle(.green)
-                    }
-                    Text("\(Format.bytes(record.freeBytesBefore)) → \(Format.bytes(record.freeBytesAfter)) free")
-                        .font(.callout).foregroundStyle(.secondary)
-                    ForEach(record.results, id: \.cleaner) { r in
-                        Text(Texts.outcomeLine(r)).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .monospacedDigit()
-                .padding(.vertical, 3)
+        VStack(spacing: 0) {
+            SidebarSearchField(text: $navigation.query,
+                               prompt: "Search",
+                               focusRequest: navigation.searchFocusRequest,
+                               onMove: { navigation.moveSelection(by: $0, visible: visible) },
+                               onReturn: { navigation.activateSelection(visible: visible) },
+                               onCancel: { navigation.clearSearch() })
+                .frame(height: 28)
+                .padding(.horizontal, 10)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
+            if navigation.isSearching {
+                results
+            } else {
+                paneList
             }
         }
+    }
+
+    private var paneList: some View {
+        List(selection: Binding<SettingsPane?>(
+            get: { navigation.pane },
+            set: { if let pane = $0 { navigation.open(pane) } })) {
+            ForEach(Array(SettingsPane.groups.enumerated()), id: \.offset) { _, group in
+                Section {
+                    ForEach(group) { pane in
+                        PaneLabel(pane: pane).tag(pane)
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .accessibilityLabel("Settings sections")
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        let results = navigation.results
+        if results.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.title2)
+                    .foregroundStyle(.tertiary)
+                Text("No Results for “\(navigation.query.trimmingCharacters(in: .whitespaces))”")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List(selection: Binding<SettingID?>(
+                get: { navigation.selectedResult },
+                set: { if let id = $0 { navigation.choose(id, visible: visible) } })) {
+                Section {
+                    ForEach(results) { entry in
+                        SearchResultLabel(entry: entry).tag(entry.id)
+                    }
+                } header: {
+                    Text("\(results.count) result\(results.count == 1 ? "" : "s")")
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .accessibilityLabel("Search results")
+        }
+    }
+}
+
+/// Coloured rounded tile with a white symbol, like the icons in System Settings.
+struct PaneIcon: View {
+    let pane: SettingsPane
+    var size: CGFloat = 22
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+            .fill(pane.tint.gradient)
+            .frame(width: size, height: size)
+            .overlay {
+                Image(systemName: pane.symbol)
+                    .font(.system(size: size * 0.52, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct PaneLabel: View {
+    let pane: SettingsPane
+    var body: some View {
+        HStack(spacing: 8) {
+            PaneIcon(pane: pane)
+            Text(pane.title)
+        }
+        .padding(.vertical, 1)
+    }
+}
+
+struct SearchResultLabel: View {
+    let entry: SettingEntry
+    var body: some View {
+        HStack(spacing: 8) {
+            PaneIcon(pane: entry.pane)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title).lineLimit(1)
+                Text(entry.pane.title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .help(entry.title)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(entry.title), in \(entry.pane.title)")
     }
 }

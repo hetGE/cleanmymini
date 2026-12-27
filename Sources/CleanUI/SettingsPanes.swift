@@ -1,0 +1,556 @@
+import SwiftUI
+import AppKit
+import CleanCore
+
+// MARK: - Row building blocks
+
+/// Rows that are shown only in some states. Everything else is always visible.
+public enum SettingsVisibility {
+    @MainActor
+    public static func isVisible(_ id: SettingID, state: AppState) -> Bool {
+        switch id {
+        case .targetGB: state.settings.stopAtTargetGB != nil
+        case .turnOffRootHelper: state.rootDaemon != .notRegistered
+        default: true
+        }
+    }
+}
+
+/// The ids of the rows a pane drew (collected in tests to check them against the catalog).
+struct SettingRowsKey: PreferenceKey {
+    static let defaultValue: [SettingID] = []
+    static func reduce(value: inout [SettingID], nextValue: () -> [SettingID]) { value += nextValue() }
+}
+
+private struct SettingsHighlightKey: EnvironmentKey {
+    static let defaultValue: SettingID? = nil
+}
+
+extension EnvironmentValues {
+    /// The row the Settings window highlights right now (after a search result was chosen).
+    var settingsHighlight: SettingID? {
+        get { self[SettingsHighlightKey.self] }
+        set { self[SettingsHighlightKey.self] = newValue }
+    }
+}
+
+/// Wraps one row of a pane: reports its id and draws the search highlight behind it.
+struct SettingRow<Content: View>: View {
+    let id: SettingID
+    @ViewBuilder var content: Content
+    @Environment(\.settingsHighlight) private var highlighted
+
+    init(_ id: SettingID, @ViewBuilder content: () -> Content) {
+        self.id = id
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.accentColor.opacity(highlighted == id ? 0.22 : 0))
+                    .padding(.horizontal, -8)
+                    .padding(.vertical, -5)
+                    .allowsHitTesting(false)
+            }
+            .preference(key: SettingRowsKey.self, value: [id])
+            .accessibilityIdentifier(id.rawValue)
+    }
+}
+
+/// Title (from the catalog) and its short helper line.
+struct SettingLabel: View {
+    let id: SettingID
+    var showsDetail = true
+    var extraDetail: String? = nil
+
+    init(_ id: SettingID, showsDetail: Bool = true, extraDetail: String? = nil) {
+        self.id = id
+        self.showsDetail = showsDetail
+        self.extraDetail = extraDetail
+    }
+
+    var body: some View {
+        let entry = SettingsCatalog[id]
+        VStack(alignment: .leading, spacing: 2) {
+            Text(entry.title)
+            let detail = Self.join(showsDetail ? entry.detail : "", extraDetail ?? "")
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+extension SettingLabel {
+    /// "Helper line. Extra." after a sentence, "helper line · extra" after a phrase.
+    static func join(_ a: String, _ b: String) -> String {
+        if a.isEmpty { return b }
+        if b.isEmpty { return a }
+        return a + (a.hasSuffix(".") ? " " : " · ") + b
+    }
+}
+
+/// Caption under a section, aligned with the rows' text.
+struct FormFooter: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A toggle row bound to one Settings field.
+struct SettingToggle: View {
+    let id: SettingID
+    let isOn: Binding<Bool>
+    var extraDetail: String? = nil
+
+    var body: some View {
+        SettingRow(id) {
+            Toggle(isOn: isOn) { SettingLabel(id, extraDetail: extraDetail) }
+                .toggleStyle(.switch)
+                .accessibilityLabel(SettingsCatalog[id].title)
+        }
+    }
+}
+
+/// A number with a stepper at the trailing edge, the value right next to it.
+struct SettingStepper: View {
+    let id: SettingID
+    let value: Binding<Double>
+    let range: ClosedRange<Double>
+    var step: Double = 1
+    let format: (Double) -> String
+
+    var body: some View {
+        SettingRow(id) {
+            LabeledContent {
+                HStack(spacing: 6) {
+                    Text(format(value.wrappedValue))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Stepper(SettingsCatalog[id].title, value: value, in: range, step: step)
+                        .labelsHidden()
+                        .accessibilityValue(format(value.wrappedValue))
+                }
+            } label: {
+                SettingLabel(id)
+            }
+        }
+    }
+}
+
+/// Binding into one settings field that validates and sends every change.
+@MainActor
+func settingBinding<T>(_ state: AppState, _ actions: any AppActions,
+                       _ keyPath: WritableKeyPath<CleanCore.Settings, T>) -> Binding<T> {
+    Binding(
+        get: { state.settings[keyPath: keyPath] },
+        set: { value in
+            var s = state.settings
+            s[keyPath: keyPath] = value
+            actions.updateSettings(SettingsRules.validated(s))
+        })
+}
+
+extension View {
+    /// The grouped form every pane uses; it scrolls only if its content cannot fit (very large text).
+    func settingsFormStyle() -> some View {
+        self.formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+/// Facts about third-party tools the app found, for the Settings window. Filled in by the app.
+@MainActor @Observable
+public final class ToolInfo {
+    /// "Mole 1.78.0 · /opt/homebrew/bin/mo"; nil when unknown or not installed.
+    public var moleDescription: String?
+    public init(moleDescription: String? = nil) { self.moleDescription = moleDescription }
+}
+
+// MARK: - General
+
+struct GeneralPane: View {
+    let state: AppState
+    let actions: any AppActions
+    let navigation: SettingsNavigation
+
+    var body: some View {
+        Form {
+            Section("Startup") {
+                SettingToggle(id: .launchAtLogin, isOn: settingBinding(state, actions, \.launchAtLogin))
+            }
+            Section("Status") {
+                SettingRow(.permissionStatus) {
+                    LabeledContent {
+                        HStack(spacing: 10) {
+                            Text(Texts.permissionSummary(state.permissions))
+                                .foregroundStyle((state.permissions?.isComplete ?? true) ? Color.secondary : Color.orange)
+                            Button("Review…") { navigation.open(.permissions) }
+                        }
+                    } label: {
+                        SettingLabel(.permissionStatus)
+                    }
+                }
+            }
+        }
+        .settingsFormStyle()
+    }
+}
+
+// MARK: - Disk space
+
+struct DiskPane: View {
+    let state: AppState
+    let actions: any AppActions
+
+    var body: some View {
+        let s = state.settings
+        Form {
+            Section {
+                SettingStepper(id: .warnGB, value: settingBinding(state, actions, \.warnGB),
+                               range: min(SettingsRules.warnRange.upperBound, s.thresholdGB + 1)...SettingsRules.warnRange.upperBound,
+                               format: Format.gbSetting)
+                SettingStepper(id: .thresholdGB, value: settingBinding(state, actions, \.thresholdGB),
+                               range: SettingsRules.thresholdRange.lowerBound...max(SettingsRules.thresholdRange.lowerBound, s.warnGB - 1),
+                               format: Format.gbSetting)
+            } header: {
+                Text("Levels")
+            } footer: {
+                if let disk = state.disk {
+                    FormFooter("\(Format.bytes(disk.freeBytes)) free right now.")
+                }
+            }
+            Section("During a clean") {
+                SettingToggle(id: .stopAtTarget, isOn: Binding(
+                    get: { state.settings.stopAtTargetGB != nil },
+                    set: { on in
+                        var s = state.settings
+                        s.stopAtTargetGB = on ? max(s.warnGB, s.thresholdGB + 1) : nil
+                        actions.updateSettings(SettingsRules.validated(s))
+                    }))
+                if SettingsVisibility.isVisible(.targetGB, state: state) {
+                    SettingStepper(id: .targetGB,
+                                   value: Binding(
+                                    get: { state.settings.stopAtTargetGB ?? state.settings.warnGB },
+                                    set: { v in
+                                        var s = state.settings
+                                        s.stopAtTargetGB = v
+                                        actions.updateSettings(SettingsRules.validated(s))
+                                    }),
+                                   range: min(SettingsRules.targetRange.upperBound, s.thresholdGB + 1)...SettingsRules.targetRange.upperBound,
+                                   format: Format.gbSetting)
+                }
+            }
+        }
+        .settingsFormStyle()
+    }
+}
+
+// MARK: - Automatic cleaning
+
+struct AutomaticPane: View {
+    let state: AppState
+    let actions: any AppActions
+
+    var body: some View {
+        Form {
+            Section {
+                SettingToggle(id: .autoCleanEnabled, isOn: settingBinding(state, actions, \.autoCleanEnabled),
+                              extraDetail: "Clean level: \(Format.gbSetting(state.settings.thresholdGB)).")
+            }
+            Section("Timing") {
+                SettingStepper(id: .cooldownHours, value: settingBinding(state, actions, \.cooldownHours),
+                               range: SettingsRules.cooldownRange, format: { "\(Int($0)) h" })
+                SettingStepper(id: .snoozeMinutes, value: settingBinding(state, actions, \.snoozeMinutes),
+                               range: SettingsRules.snoozeRange, step: 5, format: { "\(Int($0)) min" })
+            }
+        }
+        .settingsFormStyle()
+    }
+}
+
+// MARK: - Cleaners
+
+struct CleanersPane: View {
+    let state: AppState
+    let actions: any AppActions
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(CleanerID.allCases) { id in
+                    let unavailable = state.unavailable[id]
+                    let notes = [id.needsRoot ? "needs root helper" : nil,
+                                 unavailable.map { $0.lowercased().hasPrefix("mole") ? "not installed" : $0 }]
+                        .compactMap { $0 }.joined(separator: " · ")
+                    SettingToggle(id: .cleaner(id), isOn: Binding(
+                        get: { state.settings.enabledCleaners.contains(id) },
+                        set: { on in
+                            var s = state.settings
+                            if on { s.enabledCleaners.insert(id) } else { s.enabledCleaners.remove(id) }
+                            actions.updateSettings(SettingsRules.validated(s))
+                        }),
+                        extraDetail: notes.isEmpty ? nil : notes)
+                    .disabled(unavailable != nil)
+                }
+            } header: {
+                Text("Included in every clean")
+            } footer: {
+                FormFooter("Cleaners run in this order, safest first.")
+            }
+        }
+        .settingsFormStyle()
+    }
+}
+
+/// Footer under a cleaner's own pane when that cleaner is switched off.
+private struct CleanerOffFooter: View {
+    let state: AppState
+    let cleaner: CleanerID
+    let navigation: SettingsNavigation
+
+    var body: some View {
+        if !state.settings.enabledCleaners.contains(cleaner) {
+            HStack(spacing: 4) {
+                Text("\(cleaner.title) is turned off.")
+                Button("Cleaners…") { navigation.open(.cleaners) }
+                    .buttonStyle(.link)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - Apple AI
+
+struct AppleAIPane: View {
+    let state: AppState
+    let actions: any AppActions
+    let navigation: SettingsNavigation
+
+    var body: some View {
+        Form {
+            Section {
+                SettingToggle(id: .appleAIModelBundles, isOn: settingBinding(state, actions, \.appleAIIncludeModelBundles))
+            } header: {
+                Text("Model bundles")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    FormFooter("Bundles are removed by the root helper. User caches in ~/Library are always cleared.")
+                    CleanerOffFooter(state: state, cleaner: .appleAI, navigation: navigation)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .settingsFormStyle()
+    }
+}
+
+// MARK: - OrbStack
+
+struct OrbStackPane: View {
+    let state: AppState
+    let actions: any AppActions
+    let navigation: SettingsNavigation
+
+    var body: some View {
+        Form {
+            Section {
+                SettingRow(.orbMode) {
+                    Picker(selection: settingBinding(state, actions, \.orbMode)) {
+                        ForEach(OrbMode.allCases, id: \.self) { mode in
+                            Text(Texts.orbModeTitle(mode)).tag(mode)
+                        }
+                    } label: {
+                        SettingLabel(.orbMode, extraDetail: Texts.orbModeExplanation(state.settings.orbMode))
+                    }
+                    .accessibilityLabel(SettingsCatalog[.orbMode].title)
+                }
+            } footer: {
+                CleanerOffFooter(state: state, cleaner: .orbstack, navigation: navigation)
+            }
+        }
+        .settingsFormStyle()
+    }
+}
+
+// MARK: - Mole
+
+struct MolePane: View {
+    let state: AppState
+    let actions: any AppActions
+    let toolInfo: ToolInfo
+    let navigation: SettingsNavigation
+
+    var body: some View {
+        let unavailable = state.unavailable[.mole]
+        Form {
+            Section {
+                SettingToggle(id: .moleLeaveTrash, isOn: settingBinding(state, actions, \.moleLeaveTrash))
+                    .disabled(unavailable != nil)
+                if !state.settings.moleLeaveTrash {
+                    Label(Texts.moleTrashOffWarning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            } header: {
+                Text("Trash")
+            }
+            Section {
+                SettingRow(.moleInstalled) {
+                    LabeledContent {
+                        Text(Texts.moleCaption(description: toolInfo.moleDescription, unavailable: unavailable))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .multilineTextAlignment(.trailing)
+                    } label: {
+                        SettingLabel(.moleInstalled)
+                    }
+                }
+            } header: {
+                Text("Tool")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    FormFooter("Mole is a separate open-source tool (GPL-3.0). CleanMyMini runs your installed copy and does not include it.")
+                    CleanerOffFooter(state: state, cleaner: .mole, navigation: navigation)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .settingsFormStyle()
+    }
+}
+
+// MARK: - History
+
+struct HistoryPane: View {
+    let history: [RunRecord]
+
+    var body: some View {
+        Group {
+            if history.isEmpty {
+                ContentUnavailableView("No cleans yet", systemImage: "clock",
+                                       description: Text("Finished cleans appear here."))
+            } else {
+                Form {
+                    Section {
+                        ForEach(history) { record in
+                            HistoryRow(record: record)
+                        }
+                    }
+                }
+                .settingsFormStyle()
+            }
+        }
+        .preference(key: SettingRowsKey.self, value: [.history])
+        .environment(\.settingsHighlight, nil)
+    }
+}
+
+private struct HistoryRow: View {
+    let record: RunRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(Format.dayTime(record.date)).fontWeight(.semibold)
+                Text(Texts.triggerName(record.trigger))
+                    .font(.caption)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Capsule().fill(.quaternary))
+                Spacer()
+                Text("freed \(Format.bytes(Texts.freedBytes(record)))")
+                    .foregroundStyle(.green)
+            }
+            Text("\(Format.bytes(record.freeBytesBefore)) → \(Format.bytes(record.freeBytesAfter)) free")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(record.results, id: \.cleaner) { r in
+                Text(Texts.outcomeLine(r)).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - About
+
+struct AboutPane: View {
+    /// Info.plist of the running app; nil shows "Version unknown".
+    var info: [String: Any]?
+    var icon: NSImage?
+
+    var body: some View {
+        ScrollView {
+            content
+                .frame(maxWidth: .infinity)
+                .containerRelativeFrame(.vertical, alignment: .center)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var content: some View {
+        VStack(spacing: 0) {
+            Image(nsImage: icon ?? NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage())
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 96, height: 96)
+                .accessibilityHidden(true)
+            Text(Texts.appName)
+                .font(.title.weight(.semibold))
+                .padding(.top, 8)
+            SettingRow(.version) {
+                Text(Texts.versionLine(info))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            .padding(.top, 4)
+            Text(Texts.byline)
+                .font(.callout.weight(.medium))
+                .padding(.top, 2)
+            Text(Texts.aboutDescription)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 380)
+                .padding(.top, 14)
+            SettingRow(.acknowledgements) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(SettingsCatalog[.acknowledgements].title).font(.caption.weight(.semibold))
+                    Text(Texts.acknowledgementsText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.6)))
+            }
+            .frame(maxWidth: 420)
+            .padding(.top, 18)
+            Text(Texts.copyright)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 18)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+    }
+}
