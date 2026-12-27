@@ -50,8 +50,38 @@ enum PathRules {
     // MARK: Apple AI asset selection
 
     struct AssetSelection: Equatable {
+        /// Bundles a run would remove.
         var selected: [String] = []
+        /// Redirected paths (symlinks / realpath mismatch): refused, and the run reports failure.
         var skipped: [String] = []
+        /// Safe paths that macOS will not let anyone remove (see `protectionReason`).
+        /// Left alone, not counted, and not a failure.
+        var protected: [String] = []
+    }
+
+    /// Entries that mark a "secure" MobileAsset bundle. Such a bundle keeps its model as a
+    /// signed cryptex disk image (`AssetData/Restore/*_Cryptex.dmg`) and macOS grafts that
+    /// image read-only at `<bundle>/.AssetData`. The grafted tree cannot be deleted by anyone
+    /// (rm, and mobileassetd itself, get EROFS "Read-only file system"), so `rm -rf` on the
+    /// bundle only strips the image and metadata around the graft: the bundle stays, macOS
+    /// then calls it corrupted and downloads it again, and the image's blocks stay in use
+    /// while the graft holds it. These bundles are therefore never touched.
+    static let secureAssetMarkers = [".AssetData", "SecureAssetData"]
+
+    /// Why `item` cannot be removed, or nil when nothing read-only says it is protected.
+    /// Never changes anything. The `access` test only means something when run as root
+    /// (the daemon); for any other user it fails with EACCES, which is ignored here.
+    static func protectionReason(_ item: String) -> String? {
+        for marker in secureAssetMarkers where lstatMode(item + "/" + marker) != nil {
+            return "secure model image mounted read-only by macOS"
+        }
+        let parent = (item as NSString).deletingLastPathComponent
+        for path in [parent, item] where access(path, W_OK) != 0 {
+            let e = errno
+            if e == EROFS { return "read-only file system" }
+            if e == EPERM { return "operation not permitted (protected by macOS)" }
+        }
+        return nil
     }
 
     /// Safety rule from clean-appleai.sh plus a containment check: an item is
@@ -79,7 +109,13 @@ enum PathRules {
                 items += sortedEntries(pdir).filter { $0.hasSuffix(".asset") }.map { pdir + "/" + $0 }.filter(isDirectoryFollowing)
             }
             for item in items {
-                if isSafeAssetPath(item, root: root) { result.selected.append(item) } else { result.skipped.append(item) }
+                if !isSafeAssetPath(item, root: root) {
+                    result.skipped.append(item)
+                } else if protectionReason(item) != nil {
+                    result.protected.append(item)
+                } else {
+                    result.selected.append(item)
+                }
             }
         }
         return result
@@ -119,8 +155,11 @@ enum PathRules {
     // MARK: Sizes
 
     /// Allocated bytes under `path` without following symlinks or crossing
-    /// devices; hard links counted once (like `du`).
-    static func allocatedSize(_ path: String) -> Int64 {
+    /// devices; hard links counted once (like `du`). Directories named in
+    /// `skipDirectoryNames` (below the top) are not entered: a secure asset's
+    /// `.AssetData` graft shows the contents of a disk image that is already
+    /// counted, on the same device, so walking it would count the model twice.
+    static func allocatedSize(_ path: String, skipDirectoryNames: Set<String> = []) -> Int64 {
         var total: Int64 = 0
         var seen = Set<String>()
         guard let fts = path.withCString({ p -> UnsafeMutablePointer<FTS>? in
@@ -130,6 +169,11 @@ enum PathRules {
         defer { fts_close(fts) }
         while let ent = fts_read(fts) {
             let info = Int32(ent.pointee.fts_info)
+            if info == FTS_D, ent.pointee.fts_level > 0, !skipDirectoryNames.isEmpty,
+               let fp = ent.pointee.fts_path, skipDirectoryNames.contains((String(cString: fp) as NSString).lastPathComponent) {
+                fts_set(fts, ent, FTS_SKIP)
+                continue
+            }
             if info == FTS_DP || info == FTS_DNR || info == FTS_ERR || info == FTS_NS { continue }
             guard let st = ent.pointee.fts_statp?.pointee else { continue }
             if st.st_nlink > 1 && (st.st_mode & S_IFMT) != S_IFDIR {
@@ -140,6 +184,43 @@ enum PathRules {
             total += Int64(st.st_blocks) * 512
         }
         return total
+    }
+
+    /// Size of an asset bundle as a run would free it (grafted views not counted).
+    static func assetBundleSize(_ item: String) -> Int64 {
+        allocatedSize(item, skipDirectoryNames: Set(secureAssetMarkers.filter { $0.hasPrefix(".") }))
+    }
+
+    // MARK: rm error classification
+
+    /// rm reasons that mean macOS protects the file from every user, root included.
+    static let protectionErrors: Set<String> = ["Operation not permitted", "Read-only file system"]
+    /// rm reasons that only follow from another failure inside the same tree.
+    static let consequentialErrors: Set<String> = ["Directory not empty"]
+
+    struct RemovalErrors: Equatable {
+        /// Distinct reasons, in first-seen order (consequential ones left out).
+        var reasons: [String] = []
+        /// True when every reason is a protection error (or there is no reason at all
+        /// beyond consequential ones): nothing unexpected went wrong.
+        var onlyProtection: Bool { reasons.allSatisfy { protectionErrors.contains($0) } }
+    }
+
+    /// Parses `rm` output lines such as `rm: /a/b: Operation not permitted`.
+    /// A line that does not have that shape counts as an unexpected reason (the line itself).
+    static func classifyRemovalErrors(_ output: String) -> RemovalErrors {
+        var result = RemovalErrors()
+        for raw in output.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            var reason = line
+            if line.hasPrefix("rm: "), let r = line.range(of: ": ", options: .backwards), r.lowerBound > line.index(line.startIndex, offsetBy: 2) {
+                reason = String(line[r.upperBound...])
+            }
+            if consequentialErrors.contains(reason) || result.reasons.contains(reason) { continue }
+            result.reasons.append(reason)
+        }
+        return result
     }
 
     static func human(_ bytes: Int64) -> String {

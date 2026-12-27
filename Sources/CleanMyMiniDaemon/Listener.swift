@@ -89,4 +89,37 @@ final class RootService: NSObject, CleanRootXPC {
     func version(reply: @escaping (String) -> Void) {
         reply(CleanRootConstants.protocolVersion)
     }
+
+    // MARK: Replaced-binary watch
+
+    /// launchd keeps this process alive, so after the app is updated the old code would go on
+    /// running. Every few seconds, between operations (the check runs on the work queue, so
+    /// never in the middle of a clean), compare our executable on disk with the one we started
+    /// from; when it was replaced or removed, exit. launchd starts the new one on the next request.
+    private var watch: DispatchSourceTimer?
+    private var startedFrom: (ino: UInt64, mtime: Int)?
+
+    private static func executableIdentity() -> (ino: UInt64, mtime: Int)? {
+        guard let path = Bundle.main.executablePath else { return nil }
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return (UInt64(st.st_ino), Int(st.st_mtimespec.tv_sec))
+    }
+
+    func startReplacedBinaryWatch() {
+        guard let now = Self.executableIdentity() else { return }
+        startedFrom = now
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 5, repeating: 5)
+        timer.setEventHandler { [weak self] in
+            guard let self, let old = self.startedFrom else { return }
+            let current = Self.executableIdentity()
+            if current == nil || current!.ino != old.ino || current!.mtime != old.mtime {
+                log.info("executable was replaced or removed; exiting so launchd starts the new one")
+                exit(0)
+            }
+        }
+        timer.resume()
+        watch = timer
+    }
 }

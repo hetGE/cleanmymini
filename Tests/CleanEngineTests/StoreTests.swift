@@ -95,4 +95,61 @@ final class SystemSmokeTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(r.runningContainers, 0)
         print("probe:", r.orbStackRunning, r.runningContainers, r.agentSessions, r.busy, r.reasons, r.secondsSinceUserInput as Any)
     }
+
+    // MARK: Logs
+
+    func logTempDir() -> URL {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("CleanEngineTests-\(UUID().uuidString)/logs")
+        addTeardownBlock { try? FileManager.default.removeItem(at: u.deletingLastPathComponent()) }
+        return u
+    }
+
+    func testLogStoreRoundTripOneFilePerCleaner() throws {
+        let dir = logTempDir()
+        let store = FileLogStore(directory: dir)
+        XCTAssertTrue(store.loadAll().isEmpty)
+        var log = CleanerLog(cleaner: .pnpm, runID: UUID(), trigger: .manual,
+                             startedAt: Date(timeIntervalSince1970: 1_800_000_000),
+                             finishedAt: Date(timeIntervalSince1970: 1_800_000_007),
+                             outcome: .failed("exit 1"), freedBytes: 5)
+        log.append("Started"); log.append("line two")
+        store.save(log)
+        let other = CleanerLog(cleaner: .orbstack, runID: UUID(), trigger: .automatic, startedAt: Date(timeIntervalSince1970: 1),
+                               finishedAt: Date(timeIntervalSince1970: 2), outcome: .skipped("in use"))
+        store.save(other)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("pnpm.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("orbstack.json").path))
+        let loaded = FileLogStore(directory: dir).loadAll()
+        XCTAssertEqual(loaded[.pnpm], log)
+        XCTAssertEqual(loaded[.orbstack], other)
+
+        // A newer save replaces the file.
+        var newer = log; newer.runID = UUID(); newer.lines = ["only"]
+        store.save(newer)
+        XCTAssertEqual(store.loadAll()[.pnpm], newer)
+    }
+
+    func testLogStoreIgnoresUnreadableFiles() throws {
+        let dir = logTempDir()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: dir.appendingPathComponent("pnpm.json"))
+        // A valid log stored under the wrong cleaner's name is ignored too.
+        let misplaced = CleanerLog(cleaner: .orbstack, runID: UUID(), trigger: .manual, startedAt: Date())
+        try JSONEncoder().encode(misplaced).write(to: dir.appendingPathComponent("powerlog.json"))
+        XCTAssertTrue(FileLogStore(directory: dir).loadAll().isEmpty)
+    }
+
+    func testLogStoreDefaultDirectoryIsNextToHistory() {
+        XCTAssertEqual(FileLogStore.defaultDirectory.deletingLastPathComponent().standardizedFileURL,
+                       FileHistoryStore.defaultDirectory.standardizedFileURL)
+        XCTAssertEqual(FileLogStore.defaultDirectory.lastPathComponent, "logs")
+    }
+
+    func testCleanerLogCapsLinesAndCountsDropped() {
+        var log = CleanerLog(cleaner: .pnpm, runID: UUID(), trigger: .manual, startedAt: Date())
+        for i in 0..<(CleanerLog.maxLines + 7) { log.append("l\(i)") }
+        XCTAssertEqual(log.lines.count, CleanerLog.maxLines)
+        XCTAssertEqual(log.droppedLines, 7)
+        XCTAssertEqual(log.lines.first, "l7")
+    }
 }

@@ -28,6 +28,19 @@ enum SelfTest {
         let selection = PathRules.selectAssetBundles(root: root)
         for s in selection.selected { print("SELECT \(s)") }
         for s in selection.skipped { print("SKIP \(s)") }
+        for s in selection.protected { print("PROTECTED \(s)") }
+        // Pure string logic used after a failed rm, exercised on fixed samples.
+        let samples = [
+            "rm: /x/a/.AssetData/f: Read-only file system\nrm: /x/a/.AssetData: Directory not empty\nrm: /x/a: Directory not empty",
+            "rm: /x/b: Operation not permitted",
+            "rm: /x/c/f: Device not configured\nrm: /x/c: Operation not permitted",
+        ]
+        for (i, sample) in samples.enumerated() {
+            let c = PathRules.classifyRemovalErrors(sample)
+            print("CLASSIFY \(i) protection=\(c.onlyProtection) reasons=\(c.reasons.joined(separator: "|"))")
+        }
+        print("SUMMARY " + AppleAIAssetsTask.summary(removedCount: 14, removedBytes: 585_441_280, protectedCount: 4,
+                                                    protectedReasons: ["Read-only file system"], failedCount: 0, failedReasons: []))
         let reply = AppleAIAssetsTask.run(dryRun: true, root: root)
         print("ASSETS_EXIT \(reply.exitCode)")
         print("ASSETS_BYTES \(reply.bytes)")

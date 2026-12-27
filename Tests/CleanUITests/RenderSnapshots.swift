@@ -24,6 +24,8 @@ final class RenderSnapshots: XCTestCase {
             ("snoozed", PreviewFixtures.snoozed()),
             ("daemon-off", PreviewFixtures.daemonNotEnabled()),
             ("permissions-missing", PreviewFixtures.monitoringPermissionsMissing()),
+            ("after-run-logs", PreviewFixtures.monitoringAfterRun()),
+            ("some-logs", PreviewFixtures.monitoringSomeLogs()),
         ]
         for (name, state) in fixtures {
             let actions = MockActions(state: state)
@@ -58,6 +60,22 @@ final class RenderSnapshots: XCTestCase {
                     .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
                     .environment(\.colorScheme, scheme)
                 try write(view, to: url.appendingPathComponent("permissions-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+            }
+        }
+
+        // Log window in three states (the log body drawn with SwiftUI Text: ImageRenderer cannot draw NSTextView).
+        let logWindows: [(String, AppState, CleanerID?)] = [
+            ("run-in-progress", PreviewFixtures.logRunInProgress(), nil),
+            ("single-failed", PreviewFixtures.logSingleFailed(), .appleAI),
+            ("empty", PreviewFixtures.monitoring(), .orbstack),
+        ]
+        for (name, state, cleaner) in logWindows {
+            for scheme in [ColorScheme.light, .dark] {
+                let view = LogWindowView(state: state, model: PreviewFixtures.logModel(state, cleaner: cleaner), snapshot: true)
+                    .frame(width: 760, height: 520)
+                    .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.96))
+                    .environment(\.colorScheme, scheme)
+                try write(view, to: url.appendingPathComponent("log-\(name)-\(scheme == .dark ? "dark" : "light").png"))
             }
         }
 

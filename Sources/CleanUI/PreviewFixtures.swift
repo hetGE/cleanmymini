@@ -141,6 +141,105 @@ public enum PreviewFixtures {
         return s
     }
 
+    // MARK: Logs
+
+    static let failureReason = "model bundles: 2 could not be removed (operation not permitted) in /System/Library/AssetsV2/com_apple_MobileAsset_UAF_FM_GenerativeModels/purpose_auto; the root daemon ended with exit code 1"
+
+    static func sampleLines(_ c: CleanerID, count: Int) -> [String] {
+        (1...count).map { i in
+            i % 9 == 0
+                ? "removed /Users/me/Library/Caches/\(c.rawValue)/store/v10/files/\(String(format: "%02x", i))/\(String(repeating: "9f2c4e81", count: 7)) (\(i * 13 % 700 + 20) KB)"
+                : "removed \(c.rawValue) item \(i)"
+        }
+    }
+
+    static func finishedLog(_ c: CleanerID, run: UUID, trigger: RunTrigger, start: Date, seconds: Double,
+                            outcome: CleanerOutcome, freed: Int64, lines: Int) -> CleanerLog {
+        var log = CleanerLog(cleaner: c, runID: run, trigger: trigger, startedAt: start)
+        log.append("Started \(Format.dayTime(start)) (\(trigger == .automatic ? "automatic" : "manual") run)")
+        for l in sampleLines(c, count: lines) { log.append(l) }
+        switch outcome {
+        case .success: log.append("Finished in \(Texts.duration(seconds)): freed \(Format.bytes(freed))")
+        case .failed(let why): log.append("Failed after \(Texts.duration(seconds)): \(why)")
+        case .skipped(let why): log.append("Skipped after \(Texts.duration(seconds)): \(why)")
+        }
+        log.finishedAt = start.addingTimeInterval(seconds)
+        log.outcome = outcome
+        log.freedBytes = freed
+        return log
+    }
+
+    /// Automatic four-stage run on stage 3 (pnpm), with a long live log.
+    public static func logRunInProgress() -> AppState {
+        let s = cleaning()
+        let run = UUID()
+        let t = Date().addingTimeInterval(-40)
+        s.runCleaners = CleanerID.allCases
+        s.logs[.powerlog] = finishedLog(.powerlog, run: run, trigger: .automatic, start: t, seconds: 6.2,
+                                        outcome: .success, freed: 1_900 * mb, lines: 12)
+        s.logs[.appleAI] = finishedLog(.appleAI, run: run, trigger: .automatic, start: t.addingTimeInterval(7), seconds: 14.8,
+                                       outcome: .success, freed: Int64(4.4 * Double(gb)), lines: 40)
+        var pnpm = CleanerLog(cleaner: .pnpm, runID: run, trigger: .automatic, startedAt: t.addingTimeInterval(22))
+        pnpm.append("Started \(Format.dayTime(pnpm.startedAt)) (automatic run)")
+        for l in sampleLines(.pnpm, count: 5_200) { pnpm.append(l) }
+        s.logs[.pnpm] = pnpm
+        s.logs[.orbstack] = finishedLog(.orbstack, run: UUID(), trigger: .manual, start: t.addingTimeInterval(-86_400),
+                                        seconds: 40, outcome: .success, freed: Int64(7.9 * Double(gb)), lines: 20)
+        return s
+    }
+
+    /// A single manual run of Apple AI data that failed with a long reason, after an older full run.
+    public static func logSingleFailed() -> AppState {
+        let s = monitoring()
+        let old = UUID(), run = UUID()
+        let t = Date().addingTimeInterval(-3_600)
+        for (i, c) in [CleanerID.powerlog, .pnpm, .orbstack].enumerated() {
+            s.logs[c] = finishedLog(c, run: old, trigger: .automatic, start: t.addingTimeInterval(-86_400 + Double(i) * 20),
+                                    seconds: 12, outcome: .success, freed: 900 * mb, lines: 10)
+        }
+        s.logs[.appleAI] = finishedLog(.appleAI, run: run, trigger: .manual, start: t, seconds: 9.4,
+                                       outcome: .failed(failureReason), freed: 0, lines: 60)
+        s.runCleaners = [.appleAI]
+        s.steps[.appleAI] = .failed(failureReason)
+        return s
+    }
+
+    /// After a full run: every row has a log; Apple AI failed, pnpm was skipped.
+    public static func monitoringAfterRun() -> AppState {
+        let s = monitoring()
+        let run = UUID()
+        let t = Date().addingTimeInterval(-600)
+        s.runCleaners = CleanerID.allCases
+        s.logs[.powerlog] = finishedLog(.powerlog, run: run, trigger: .manual, start: t, seconds: 5, outcome: .success, freed: 1_900 * mb, lines: 8)
+        s.logs[.appleAI] = finishedLog(.appleAI, run: run, trigger: .manual, start: t.addingTimeInterval(6), seconds: 9,
+                                       outcome: .failed(failureReason), freed: 0, lines: 20)
+        s.logs[.pnpm] = CleanerLog(cleaner: .pnpm, runID: run, trigger: .manual, startedAt: t.addingTimeInterval(16),
+                                   finishedAt: t.addingTimeInterval(16), outcome: .skipped("in use"),
+                                   lines: ["Skipped (manual run): you chose to skip it while it was busy."])
+        s.logs[.orbstack] = finishedLog(.orbstack, run: run, trigger: .manual, start: t.addingTimeInterval(17), seconds: 38,
+                                        outcome: .success, freed: Int64(12.3 * Double(gb)), lines: 30)
+        s.steps = [.powerlog: .done(freedBytes: 1_900 * mb), .appleAI: .failed(failureReason),
+                   .pnpm: .skipped("in use"), .orbstack: .done(freedBytes: Int64(12.3 * Double(gb)))]
+        return s
+    }
+
+    /// Monitoring where only some cleaners have a log (the log button's space stays reserved).
+    public static func monitoringSomeLogs() -> AppState {
+        let s = monitoring()
+        let run = UUID()
+        s.logs[.pnpm] = finishedLog(.pnpm, run: run, trigger: .manual, start: Date().addingTimeInterval(-900), seconds: 4,
+                                    outcome: .success, freed: 240 * mb, lines: 6)
+        s.runCleaners = [.pnpm]
+        return s
+    }
+
+    /// A log window model opened as the given request.
+    public static func logModel(_ state: AppState, cleaner: CleanerID?) -> LogWindowModel {
+        let m = LogWindowModel()
+        m.open(LogWindowRequest(cleaner: cleaner), logs: state.logs)
+        return m
+    }
+
     public static func daemonNotEnabled() -> AppState {
         let s = base(free: Int64(12.5 * Double(gb)))
         s.rootDaemon = .notRegistered

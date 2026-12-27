@@ -45,6 +45,17 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--simulate-free-gb N` | Pretend N GB are free. With `--dry-run`, the figure rises by each cleaner's estimate (or 1 GB) after every step. **Without `--dry-run` this triggers REAL cleaning.** |
 | `--probe-busy orbstack,pnpm` | Dry run only: report these cleaners busy so the app asks. |
 | `--tick-seconds N` | Dry run only: check every N seconds instead of 60/15. |
+| `--open-popover` | Dry run only: show the popover about 1 s after launch (screenshots). |
+| `--reopen-popover-after N` | Dry run only: N s after launch, close the popover and open it again 1 s later. |
+| `--open-window settings,permissions,log` | Dry run only: open these windows 3 s after launch, 2 s apart, as the popover's buttons do. `log` opens the cleaning log following the current run. |
+| `--open-window-after N` | Dry run only: open the first `--open-window` window after N s instead of 3. |
+| `--open-log <cleaner>` | Dry run only: at the `--open-window-after` time, open the log window on that cleaner, as its row's log button does. |
+| `--run-single <cleaner>` | Dry run only: run that cleaner alone 3 s after launch (`--run-single-after N` to change). |
+| `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
+| `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
+
+In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), and
+every 5 s the worst main-thread delay (`main thread: worst stall …`). Dry-run cleaner logs are kept in memory only.
 
 Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-free-gb 3 --tick-seconds 2`
 
@@ -52,6 +63,7 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 
 - Settings: user defaults of `com.hetge.CleanMyMini`, key `CleanMyMini.settings.v1`
 - History: `~/Library/Application Support/CleanMyMini/history.jsonl`
+- Last log of each cleaner (shown in the Cleaning log window): `~/Library/Application Support/CleanMyMini/logs/<cleaner>.json`
 - Logs: `log stream --predicate 'subsystem BEGINSWITH "com.hetge.CleanMyMini"'`
 
 ## Uninstall

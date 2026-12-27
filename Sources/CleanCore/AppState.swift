@@ -29,6 +29,10 @@ public final class AppState {
     public var estimates: [CleanerID: Int64] = [:]
     public var activity: ActivityReport? = nil
     public var logTail: [String] = []            // last lines of the running script's output (cap ~200)
+    /// Last log of each cleaner: live during its run, kept afterwards. Written by the coordinator.
+    public var logs: [CleanerID: CleanerLog] = [:]
+    /// Cleaners of the current run, or of the most recent one, in run order (one entry for a single-cleaner run).
+    public var runCleaners: [CleanerID] = []
     public var freedThisRun: Int64 = 0
     public var stopRequested: Bool = false
     public var history: [RunRecord] = []         // newest first

@@ -136,6 +136,10 @@ enum AppleAIAssetsTask {
 
     /// `root` is PathRules.assetsRoot in production; only the self-test passes another value,
     /// and the self-test always uses dryRun.
+    ///
+    /// Exit codes: 0 when everything removable was removed, including runs where some bundles
+    /// are protected by macOS (left alone, reported, not counted). 1 for redirected paths,
+    /// a bundle that changed before removal, or an rm error other than a protection error.
     static func run(dryRun: Bool, root: String) -> TaskReply {
         var r = TaskReply(exitCode: 0)
         var failed = false
@@ -146,12 +150,18 @@ enum AppleAIAssetsTask {
         }
         var sizes: [(String, Int64)] = []
         for item in selection.selected {
-            sizes.append((item, PathRules.allocatedSize(item)))
+            sizes.append((item, PathRules.assetBundleSize(item)))
         }
         let total = sizes.reduce(0) { $0 + $1.1 }
         r.lines.append("System model bundles (\(sizes.count))")
         for (item, size) in sizes { r.lines.append("  \(PathRules.human(size))\t\(item)") }
         if !sizes.isEmpty { r.lines.append("  \(PathRules.human(total))\ttotal") }
+        if !selection.protected.isEmpty {
+            r.lines.append("Left alone, protected by macOS (\(selection.protected.count)):")
+            for item in selection.protected {
+                r.lines.append("  \(item) (\(PathRules.protectionReason(item) ?? "protected"))")
+            }
+        }
 
         if dryRun {
             r.bytes = total
@@ -164,30 +174,89 @@ enum AppleAIAssetsTask {
             return r
         }
         var removed: Int64 = 0
+        var removedCount = 0
+        var protectedCount = selection.protected.count
+        var protectedReasons: [String] = selection.protected.isEmpty ? [] : ["secure model images that macOS keeps mounted read-only"]
+        var failedCount = 0
+        var failedReasons: [String] = []
         for (item, size) in sizes {
             // Re-validate immediately before removal.
             guard PathRules.isSafeAssetPath(item, root: root) else {
                 r.lines.append("Skipping (changed): \(item)")
+                log.error("appleAI skip (changed before removal): \(item, privacy: .public)")
                 failed = true
+                failedCount += 1
+                continue
+            }
+            if let why = PathRules.protectionReason(item) {
+                r.lines.append("Left alone (\(why)): \(item)")
+                protectedCount += 1
+                if !protectedReasons.contains(why) { protectedReasons.append(why) }
                 continue
             }
             let (code, out) = runSystemTool("/bin/rm", ["-rf", "--", item])
             if code == 0 {
                 removed += size
+                removedCount += 1
                 r.lines.append("Removed \(item)")
+                continue
+            }
+            // Count only what really went: whatever is left of the bundle is subtracted.
+            let left = PathRules.lstatMode(item) == nil ? 0 : PathRules.assetBundleSize(item)
+            removed += max(0, size - left)
+            let trimmed = Self.trimmedErrorText(out)
+            log.error("appleAI rm failed (exit \(code)) for \(item, privacy: .public): \(trimmed, privacy: .public)")
+            let errors = PathRules.classifyRemovalErrors(out)
+            r.lines.append("Could not fully remove \(item): \(errors.reasons.isEmpty ? "exit code \(code)" : errors.reasons.joined(separator: "; "))")
+            if errors.onlyProtection && !errors.reasons.isEmpty {
+                protectedCount += 1
+                for why in errors.reasons where !protectedReasons.contains(why) { protectedReasons.append(why) }
             } else {
                 failed = true
-                r.lines.append("Could not fully remove \(item): \(out.trimmingCharacters(in: .whitespacesAndNewlines))")
+                failedCount += 1
+                for why in errors.reasons where !failedReasons.contains(why) { failedReasons.append(why) }
+                if errors.reasons.isEmpty, !failedReasons.contains("exit code \(code)") { failedReasons.append("exit code \(code)") }
             }
         }
         r.bytes = removed
-        if failed {
-            r.lines.append("Cleanup incomplete. macOS may protect some files.")
-            r.exitCode = 1
-        } else {
-            r.lines.append("System model bundles removed.")
-        }
+        let summary = Self.summary(removedCount: removedCount, removedBytes: removed,
+                                   protectedCount: protectedCount, protectedReasons: protectedReasons,
+                                   failedCount: failedCount + selection.skipped.count,
+                                   failedReasons: failedReasons + (selection.skipped.isEmpty ? [] : ["redirected path"]))
+        r.lines.append(summary)
+        log.info("appleAI result: \(summary, privacy: .public)")
+        r.exitCode = failed ? 1 : 0
         return r
+    }
+
+    /// stderr of rm, whitespace-trimmed and capped so one huge tree cannot flood the log.
+    static func trimmedErrorText(_ out: String, maxLines: Int = 20) -> String {
+        let lines = out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var text = lines.prefix(maxLines).joined(separator: " | ")
+        if lines.count > maxLines { text += " | (\(lines.count - maxLines) more lines)" }
+        return text
+    }
+
+    /// One human-readable line; the app shows the last output line as the step's result.
+    /// e.g. "Removed 14 bundles (558.3 MB). 4 left alone: protected by macOS (read-only file system)."
+    static func summary(removedCount: Int, removedBytes: Int64, protectedCount: Int, protectedReasons: [String],
+                        failedCount: Int, failedReasons: [String]) -> String {
+        func bundles(_ n: Int) -> String { n == 1 ? "1 bundle" : "\(n) bundles" }
+        var parts: [String] = []
+        if removedCount > 0 || removedBytes > 0 {
+            parts.append("Removed \(bundles(removedCount)) (\(PathRules.human(removedBytes))).")
+        } else {
+            parts.append("Removed nothing.")
+        }
+        if protectedCount > 0 {
+            let why = protectedReasons.isEmpty ? "" : " (\(protectedReasons.joined(separator: "; ")))"
+            parts.append("\(protectedCount) left alone: protected by macOS\(why).")
+        }
+        if failedCount > 0 {
+            let why = failedReasons.isEmpty ? "" : ": \(failedReasons.joined(separator: "; "))"
+            parts.append("\(failedCount) could not be removed\(why).")
+        }
+        return parts.joined(separator: " ")
     }
 }
 

@@ -38,7 +38,13 @@ started it (unless `--start`). `--dry-run` works with it. Other modes are unchan
 - Apple AI: under `/System/Library/AssetsV2`, groups `com_apple_MobileAsset_UAF_(Siri_*|FM_*|IF_Planner*|Photos_MagicCleanup|SafariBrowsingAssistant|SummarizationKitConfiguration|TKModelMessages)`,
   only `*.asset` dirs directly inside or in `purpose_*/`. An item is skipped if it is a
   symlink, its realpath differs from the literal path, or it is not inside the root;
-  re-checked just before `rm -rf`. Any skip → exit 1 (as the script).
+  re-checked just before `rm -rf`. A redirected path, a bundle that changed before removal,
+  or an `rm` error other than a protection error → exit 1.
+- Protected bundles are not a failure: a "secure" bundle (it holds `.AssetData` or
+  `SecureAssetData`, a signed model image macOS keeps mounted read-only) or one on a read-only /
+  not-permitted path is left alone, listed as "Left alone", and not counted in the estimate.
+  A run that only meets such bundles exits 0 and ends with a summary line, e.g.
+  "Removed 14 bundles (558.3 MB). 4 left alone: protected by macOS (secure model images that macOS keeps mounted read-only)."
 - One operation at a time (serial queue). Logs to os_log subsystem `com.hetge.CleanMyMini.daemon`.
 - `--self-test <fixture>` (refuses as root, refuses /System paths) runs the same selection
   on `<fixture>/AssetsV2` and `<fixture>/powerlog/...`, dry run only. Used by the tests.

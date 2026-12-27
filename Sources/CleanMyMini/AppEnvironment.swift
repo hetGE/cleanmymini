@@ -31,6 +31,8 @@ final class AppEnvironment {
     private let log = Logger(subsystem: AppIdentity.bundleID, category: "app")
     private let threshold: ThresholdBox
     private var started = false
+    /// Status item + popover + windows; created at launch.
+    private(set) var menuBar: MenuBarController?
     private var lastLaunchAtLogin: Bool?
 
     private init(options: LaunchOptions) {
@@ -41,14 +43,17 @@ final class AppEnvironment {
         // Stores
         let settingsStore: UserDefaultsSettingsStore
         let historyStore: FileHistoryStore
+        let logStore: LogStoring
         if dryRun {
             let suite = UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard
             settingsStore = UserDefaultsSettingsStore(defaults: suite)
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true)
             historyStore = FileHistoryStore(directory: dir)
+            logStore = InMemoryLogStore()          // dry runs never overwrite the real logs
         } else {
             settingsStore = UserDefaultsSettingsStore()
             historyStore = FileHistoryStore()
+            logStore = FileLogStore()              // ~/Library/Application Support/CleanMyMini/logs
         }
         let threshold = ThresholdBox(settingsStore.load().thresholdGB)
         self.threshold = threshold
@@ -73,7 +78,8 @@ final class AppEnvironment {
         let scripts = Bundle.main.resourceURL!.appendingPathComponent("scripts", isDirectory: true)
         let realRunner = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
         let runner: CleanerRunning = dryRun
-            ? DryRunRunner(real: realRunner, disk: simulated, currentEstimate: { state.estimates[$0] })
+            ? DryRunRunner(real: realRunner, disk: simulated, currentEstimate: { state.estimates[$0] },
+                           fastLines: options.dryRunLogLines, failing: options.dryRunFail)
             : realRunner
 
         // Clock
@@ -94,6 +100,7 @@ final class AppEnvironment {
             unregister = { state.lastError = "Dry run: root helper not changed" }
         } else {
             register = {
+                UserDefaults.standard.set(true, forKey: PermissionCenter.helperWantedKey)
                 do {
                     try RootDaemonRegistration.register()
                     if await realRunner.rootDaemonStatus() == .requiresApproval {
@@ -108,6 +115,7 @@ final class AppEnvironment {
                 }
             }
             unregister = {
+                UserDefaults.standard.set(false, forKey: PermissionCenter.helperWantedKey)
                 do {
                     try RootDaemonRegistration.unregister()
                 } catch {
@@ -118,7 +126,7 @@ final class AppEnvironment {
 
         let coordinator = Coordinator(state: state, disk: disk, probe: probe, runner: runner,
                                       settingsStore: settingsStore, history: historyStore,
-                                      notifier: notifier, clock: clock,
+                                      logStore: logStore, notifier: notifier, clock: clock,
                                       registerDaemon: register, unregisterDaemon: unregister)
         weakCoordinator = coordinator
         self.coordinator = coordinator
@@ -148,6 +156,13 @@ final class AppEnvironment {
             if !options.probeBusy.isEmpty { msg += " Busy: \(options.probeBusy.map(\.rawValue).sorted().joined(separator: ","))." }
             if let t = options.tickSeconds { msg += " Tick: \(t) s." }
             if let f = options.fakePermissions { msg += " Fake permissions missing: \(f.map(\.rawValue).sorted().joined(separator: ","))." }
+            if options.openPopover { msg += " Popover opens after 1 s." }
+            if let r = options.reopenPopoverAfter { msg += " Popover reopens after \(r) s." }
+            if !options.openWindows.isEmpty { msg += " Opens windows: \(options.openWindows.joined(separator: ","))." }
+            if let n = options.dryRunLogLines { msg += " \(n) log lines per cleaner at \(Int(DryRunRunner.fastRate)) lines/s." }
+            if !options.dryRunFail.isEmpty { msg += " Failing: \(options.dryRunFail.map(\.rawValue).sorted().joined(separator: ","))." }
+            if let c = options.openLog { msg += " Opens the log of \(c.rawValue) after \(Int(options.openWindowAfter)) s." }
+            if let c = options.runSingle { msg += " Runs \(c.rawValue) alone after \(Int(options.runSingleAfter)) s." }
             trace(msg)
         } else {
             if let b = options.simulatedFreeBytes {
@@ -162,10 +177,73 @@ final class AppEnvironment {
         let found = ((try? FileManager.default.contentsOfDirectory(atPath: scripts.path)) ?? []).filter { $0.hasSuffix(".sh") }
         trace("scripts: \(scripts.path) (\(found.count) found)")
 
+        // The binary run outside its bundle has no LSUIElement key: stay out of the Dock anyway.
+        NSApp.setActivationPolicy(.accessory)
+        let menuBar = MenuBarController(state: state, actions: coordinator, permissions: permissions,
+                                        quit: { NSApp.terminate(nil) },
+                                        trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
+        self.menuBar = menuBar
+        if options.openPopover {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menuBar.showPopover() }
+        }
+        for (i, name) in options.openWindows.enumerated() {
+            guard let kind = AppWindows.Kind(rawValue: name) else { trace("--open-window: unknown window \(name)"); continue }
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter + 2 * Double(i)) { menuBar.windows.show(kind) }
+        }
+        if let cleaner = options.openLog {
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) {
+                menuBar.windows.showLog(LogWindowRequest(cleaner: cleaner))
+            }
+        }
+        if let after = options.reopenPopoverAfter {
+            DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+                menuBar.closePopover()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menuBar.showPopover() }
+            }
+        }
+
+        if let single = options.runSingle {
+            let coordinator = self.coordinator
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.runSingleAfter) { coordinator.runSingle(single) }
+        }
+        if options.dryRun { startStallMonitor() }
+
         observePhase()
         observeSettings()
         coordinator.start()
         permissions.start()
+    }
+
+    // MARK: Dry run diagnostics
+
+    private var stallTimer: Timer?
+    private var stallLast = Date()
+    private var stallWorst: Double = 0
+    private var stallWindowStart = Date()
+
+    /// Dry run only: measures how late a 50 ms main-thread timer fires and prints the worst delay
+    /// of every 5 s window ("main thread: worst stall …"), to check the interface stays smooth.
+    private func startStallMonitor() {
+        stallLast = Date()
+        stallWindowStart = stallLast
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stallTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        stallTimer = timer
+    }
+
+    private func stallTick() {
+        let now = Date()
+        let late = now.timeIntervalSince(stallLast) - 0.05
+        stallLast = now
+        stallWorst = max(stallWorst, late)
+        if now.timeIntervalSince(stallWindowStart) >= 5 {
+            let lines = state.logs.values.filter(\.isRunning).map { "\($0.cleaner.rawValue) \($0.lines.count + $0.droppedLines) lines" }
+            trace("main thread: worst stall \(Int((stallWorst * 1000).rounded())) ms in the last 5 s\(lines.isEmpty ? "" : " (" + lines.joined(separator: ", ") + ")")")
+            stallWorst = 0
+            stallWindowStart = now
+        }
     }
 
     // MARK: Observation

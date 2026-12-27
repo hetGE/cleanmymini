@@ -82,3 +82,69 @@ public final class FileHistoryStore: HistoryStoring, @unchecked Sendable {
         return Array(records.reversed().prefix(max(0, limit)))
     }
 }
+
+/// Last log of each cleaner, one JSON file per cleaner (`<cleaner>.json`) in `directory`.
+/// Each save replaces the file atomically; files that cannot be read or decoded are ignored.
+public final class FileLogStore: LogStoring, @unchecked Sendable {
+    public let directory: URL
+    private let lock = NSLock()
+
+    /// `~/Library/Application Support/CleanMyMini/logs`, next to history.jsonl.
+    public static var defaultDirectory: URL {
+        FileHistoryStore.defaultDirectory.appendingPathComponent("logs", isDirectory: true)
+    }
+
+    public init(directory: URL = FileLogStore.defaultDirectory) {
+        self.directory = directory
+    }
+
+    public func fileURL(for cleaner: CleanerID) -> URL {
+        directory.appendingPathComponent("\(cleaner.rawValue).json")
+    }
+
+    public func loadAll() -> [CleanerID: CleanerLog] {
+        lock.lock(); defer { lock.unlock() }
+        var out: [CleanerID: CleanerLog] = [:]
+        let decoder = JSONDecoder()
+        for id in CleanerID.allCases {
+            guard let data = try? Data(contentsOf: fileURL(for: id)),
+                  let log = try? decoder.decode(CleanerLog.self, from: data),
+                  log.cleaner == id else { continue }
+            out[id] = log
+        }
+        return out
+    }
+
+    public func save(_ log: CleanerLog) {
+        lock.lock(); defer { lock.unlock() }
+        guard let data = try? JSONEncoder().encode(log) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: fileURL(for: log.cleaner), options: .atomic)
+    }
+}
+
+/// Logs kept in memory only: dry runs (so they never overwrite the real logs) and tests.
+public final class InMemoryLogStore: LogStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var logs: [CleanerID: CleanerLog]
+    private var saveCount = 0
+
+    public init(_ logs: [CleanerID: CleanerLog] = [:]) { self.logs = logs }
+
+    public func loadAll() -> [CleanerID: CleanerLog] {
+        lock.lock(); defer { lock.unlock() }
+        return logs
+    }
+
+    public func save(_ log: CleanerLog) {
+        lock.lock(); defer { lock.unlock() }
+        logs[log.cleaner] = log
+        saveCount += 1
+    }
+
+    /// Number of `save` calls so far.
+    public var saves: Int {
+        lock.lock(); defer { lock.unlock() }
+        return saveCount
+    }
+}

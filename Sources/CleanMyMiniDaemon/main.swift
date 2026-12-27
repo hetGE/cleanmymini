@@ -21,5 +21,6 @@ let delegate = ListenerDelegate()
 let listener = NSXPCListener(machServiceName: CleanRootConstants.machServiceName)
 listener.delegate = delegate
 listener.resume()
+RootService.shared.startReplacedBinaryWatch()
 log.info("listening on \(CleanRootConstants.machServiceName, privacy: .public)")
 dispatchMain()

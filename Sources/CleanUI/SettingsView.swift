@@ -42,7 +42,7 @@ func settingBinding<T>(_ state: AppState, _ actions: any AppActions,
 struct GeneralSettings: View {
     let state: AppState
     let actions: any AppActions
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openAppWindow) private var openAppWindow
 
     var body: some View {
         Form {
@@ -89,10 +89,7 @@ struct GeneralSettings: View {
                     HStack(spacing: 8) {
                         Text(Texts.permissionSummary(state.permissions))
                             .foregroundStyle((state.permissions?.isComplete ?? true) ? Color.secondary : Color.orange)
-                        Button("Permissions…") {
-                            NSApp.activate(ignoringOtherApps: true)
-                            openWindow(id: CleanMyMiniScene.permissionsWindowID)
-                        }
+                        Button("Permissions…") { openAppWindow(.permissions) }
                     }
                 }
                 if state.rootDaemon != .notRegistered {

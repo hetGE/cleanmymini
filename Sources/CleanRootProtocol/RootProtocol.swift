@@ -16,5 +16,5 @@ import Foundation
 public enum CleanRootConstants {
     public static let machServiceName = "com.hetge.CleanMyMini.daemon"
     public static let appBundleID = "com.hetge.CleanMyMini"
-    public static let protocolVersion = "2"
+    public static let protocolVersion = "3"
 }

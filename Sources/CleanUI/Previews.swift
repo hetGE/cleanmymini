@@ -47,6 +47,26 @@ import CleanCore
     return PermissionsView(state: s, actions: MockPermissionActions(state: s), pollSeconds: nil)
 }
 
+#Preview("After a run, with log buttons") {
+    let s = PreviewFixtures.monitoringAfterRun()
+    return PopoverView(state: s, actions: MockActions(state: s))
+}
+
+#Preview("Log window: run in progress") {
+    let s = PreviewFixtures.logRunInProgress()
+    return LogWindowView(state: s, model: PreviewFixtures.logModel(s, cleaner: nil))
+}
+
+#Preview("Log window: single run failed") {
+    let s = PreviewFixtures.logSingleFailed()
+    return LogWindowView(state: s, model: PreviewFixtures.logModel(s, cleaner: .appleAI))
+}
+
+#Preview("Log window: no log yet") {
+    let s = PreviewFixtures.monitoring()
+    return LogWindowView(state: s, model: PreviewFixtures.logModel(s, cleaner: .orbstack))
+}
+
 #Preview("Settings") {
     let s = PreviewFixtures.monitoring()
     return SettingsView(state: s, actions: MockActions(state: s))

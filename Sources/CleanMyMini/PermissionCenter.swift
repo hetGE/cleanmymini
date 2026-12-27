@@ -96,25 +96,50 @@ final class PermissionCenter: PermissionActions {
 
     // MARK: Fixes
 
+    /// Remembered so that a helper the user turned on is put back if a re-registration is
+    /// interrupted (for example by quitting between the unregister and the register).
+    static let helperWantedKey = "rootHelperWanted"
+
+    private var enablingHelper = false
+
     private func enableRootHelper(reinstall: Bool) {
-        let service = SMAppService.daemon(plistName: AppIdentity.daemonPlistName)
-        do {
-            if reinstall { try? RootDaemonRegistration.unregister() }
-            try RootDaemonRegistration.register()
-        } catch {
-            // Registering a daemon that still needs approval can throw; the switch is what matters.
-            if service.status != .requiresApproval {
-                state.lastError = "Could not enable the root helper: \(error.localizedDescription)"
-                refreshPermissions()
+        guard !enablingHelper else { return }
+        enablingHelper = true
+        UserDefaults.standard.set(true, forKey: Self.helperWantedKey)
+        Task { @MainActor in
+            defer { self.enablingHelper = false }
+            let service = SMAppService.daemon(plistName: AppIdentity.daemonPlistName)
+            if reinstall {
+                do { try await service.unregister() }
+                catch { self.trace("permissions: unregistering the old helper: \(error.localizedDescription)") }
+            }
+            // launchd can still be tearing the old job down; a register straight after an
+            // unregister fails now and then, so try a few times.
+            var lastError: Error?
+            for attempt in 1...5 {
+                do {
+                    try service.register()
+                    lastError = nil
+                    break
+                } catch {
+                    lastError = error
+                    self.trace("permissions: register attempt \(attempt) failed: \(error.localizedDescription) (status \(service.status.rawValue))")
+                    if service.status == .requiresApproval || service.status == .enabled { lastError = nil; break }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+            if let lastError {
+                self.state.lastError = "Could not enable the root helper: \(lastError.localizedDescription)"
+                self.refreshPermissions()
                 return
             }
+            if service.status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            }
+            self.state.lastError = nil
+            self.refreshPermissions()
+            self.coordinator?.refreshEstimates(force: true)
         }
-        if service.status == .requiresApproval {
-            SMAppService.openSystemSettingsLoginItems()
-        }
-        state.lastError = nil
-        refreshPermissions()
-        coordinator?.refreshEstimates(force: true)
     }
 
     private func enableLaunchAtLogin() {
@@ -153,9 +178,29 @@ final class PermissionCenter: PermissionActions {
 
     // MARK: Publishing
 
+    private var isCleaning: Bool { if case .cleaning = state.phase { return true } else { return false } }
+
+    /// The one automatic fix: a helper left running from an older copy of the app is replaced
+    /// without asking, once per launch. It was already approved; this only restarts it.
+    private var replacedOldHelper = false
+
     private func publish(_ report: PermissionReport) {
         let previous = state.permissions
         state.permissions = report
+        if !dryRun, !replacedOldHelper,
+           report[.rootHelper]?.detail == SystemPermissionChecker.olderHelperDetail,
+           !isCleaning {
+            replacedOldHelper = true
+            trace("permissions: root helper is an older version; re-registering it")
+            enableRootHelper(reinstall: true)
+        } else if !dryRun, !replacedOldHelper, !isCleaning,
+                  UserDefaults.standard.bool(forKey: Self.helperWantedKey),
+                  report[.rootHelper]?.state == .needsAction, report[.rootHelper]?.detail == nil {
+            // Turned on earlier but not registered now: an interrupted re-registration. Put it back once.
+            replacedOldHelper = true
+            trace("permissions: root helper was on but is not registered; registering it again")
+            enableRootHelper(reinstall: false)
+        }
         if lastLogged != report.items {
             lastLogged = report.items
             trace("permissions: " + Self.describe(report))

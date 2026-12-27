@@ -35,7 +35,7 @@ public enum MenuBarGlyph {
     }
 }
 
-/// The menu bar item: glyph + free space.
+/// The menu bar item: glyph + free space. Used for snapshots; the live item is drawn by `MenuBarController`.
 ///
 /// Menu bar labels are drawn as template images, which throws away SwiftUI colours. To make
 /// the warning and critical states visible, the glyph is built as an `NSImage` with a palette
@@ -45,14 +45,28 @@ public enum MenuBarGlyph {
 struct MenuBarLabel: View {
     let state: AppState
 
-    var body: some View {
-        let level = DiskLevel.of(state.disk, settings: state.settings)
-        let name = MenuBarGlyph.symbolName(phase: state.phase, level: level)
-        HStack(spacing: 4) {
-            Image(nsImage: Self.glyph(name, tint: level.menuBarTint))
-            Text(Format.menuBar(state.disk)).monospacedDigit().fixedSize()
+    /// What the item shows; `MenuBarController` draws the same thing in the real status item.
+    struct Content: Equatable {
+        let symbolName: String
+        let tint: NSColor?
+        let title: String
+        var accessibilityLabel: String { "\(title) free" }
+
+        @MainActor init(state: AppState) {
+            let level = DiskLevel.of(state.disk, settings: state.settings)
+            symbolName = MenuBarGlyph.symbolName(phase: state.phase, level: level)
+            tint = level.menuBarTint
+            title = Format.menuBar(state.disk)
         }
-        .accessibilityLabel("\(Format.menuBar(state.disk)) free")
+    }
+
+    var body: some View {
+        let content = Content(state: state)
+        HStack(spacing: 4) {
+            Image(nsImage: Self.glyph(content.symbolName, tint: content.tint))
+            Text(content.title).monospacedDigit().fixedSize()
+        }
+        .accessibilityLabel(content.accessibilityLabel)
     }
 
     static func glyph(_ name: String, tint: NSColor?) -> NSImage {

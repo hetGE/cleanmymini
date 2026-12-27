@@ -10,6 +10,7 @@ public final class Coordinator: AppActions {
     private let runner: CleanerRunning
     private let settingsStore: SettingsStoring
     private let historyStore: HistoryStoring
+    private let logStore: LogStoring
     private let notifier: Notifying
     private let clock: CleanCore.Clock
     private let registerDaemon: () async -> Void
@@ -24,6 +25,7 @@ public final class Coordinator: AppActions {
         var trigger: RunTrigger
         var candidates: [CleanerID]
         var held: [CleanerID]
+        var scope: [CleanerID]
     }
 
     private var loopTask: Task<Void, Never>?
@@ -34,6 +36,8 @@ public final class Coordinator: AppActions {
     private var pending: PendingRun?
     private var runInProgress = false
     private var logGeneration = 0
+    /// The re-measuring started when the last run finished (tests await it).
+    public private(set) var estimateTask: Task<Void, Never>?
 
     public init(state: AppState,
                 disk: DiskSpaceReading,
@@ -41,6 +45,7 @@ public final class Coordinator: AppActions {
                 runner: CleanerRunning,
                 settingsStore: SettingsStoring,
                 history: HistoryStoring,
+                logStore: LogStoring = InMemoryLogStore(),
                 notifier: Notifying,
                 clock: CleanCore.Clock,
                 registerDaemon: @escaping () async -> Void = {},
@@ -51,12 +56,40 @@ public final class Coordinator: AppActions {
         self.runner = runner
         self.settingsStore = settingsStore
         self.historyStore = history
+        self.logStore = logStore
         self.notifier = notifier
         self.clock = clock
         self.registerDaemon = registerDaemon
         self.unregisterDaemon = unregisterDaemon
         state.settings = settingsStore.load()
         state.history = history.recent(limit: Self.historyLimit)
+        let logs = Self.recovered(logStore.loadAll())
+        state.logs = logs
+        state.runCleaners = Self.latestRun(logs)
+    }
+
+    /// A log saved while its cleaner was still running means the app died mid-run.
+    static let interruptedReason = "Interrupted: the app quit during this step"
+
+    static func recovered(_ logs: [CleanerID: CleanerLog]) -> [CleanerID: CleanerLog] {
+        logs.mapValues { log in
+            guard log.finishedAt == nil else { return log }
+            var l = log
+            l.finishedAt = l.startedAt
+            l.outcome = .failed(interruptedReason)
+            return l
+        }
+    }
+
+    /// Cleaners of the most recently started run among `logs`, in run order.
+    static func latestRun(_ logs: [CleanerID: CleanerLog]) -> [CleanerID] {
+        guard let newest = logs.values.max(by: { $0.startedAt < $1.startedAt }) else { return [] }
+        return CleanerID.allCases.filter { logs[$0]?.runID == newest.runID }
+    }
+
+    /// Waits for the estimates being re-measured after the last run (tests).
+    public func waitForEstimates() async {
+        await estimateTask?.value
     }
 
     // MARK: - Lifecycle
@@ -135,7 +168,7 @@ public final class Coordinator: AppActions {
                 pending = nil
                 notifier.withdrawQuestion()
                 state.activity = report
-                await execute(trigger: .automatic, toRun: p.candidates, held: [])
+                await execute(trigger: .automatic, toRun: p.candidates, held: [], scope: p.scope)
             }
             return
         }
@@ -144,7 +177,7 @@ public final class Coordinator: AppActions {
         if reading.freeGB < state.settings.thresholdGB { lowStreak += 1 } else { lowStreak = 0 }
         guard state.settings.autoCleanEnabled, lowStreak >= 2 else { return }
         lowStreak = 0
-        await beginRun(trigger: .automatic, candidates: enabledCandidates)
+        await beginRun(trigger: .automatic, candidates: enabledCandidates, scope: CleanerID.allCases)
     }
 
     private var enabledCandidates: [CleanerID] {
@@ -153,7 +186,9 @@ public final class Coordinator: AppActions {
 
     // MARK: - Starting a run
 
-    private func beginRun(trigger: RunTrigger, candidates: [CleanerID]) async {
+    /// - Parameter scope: the cleaners the run is about, shown in the log window: all four for a
+    ///   full clean (disabled ones get a "skipped" log), the one cleaner for a single run.
+    private func beginRun(trigger: RunTrigger, candidates: [CleanerID], scope: [CleanerID]) async {
         guard !isBusy, !candidates.isEmpty else { return }
         runInProgress = true
         var report = await probe.probe()
@@ -170,7 +205,7 @@ public final class Coordinator: AppActions {
         let held = candidates.filter { heldSet.contains($0) }
 
         if held.isEmpty {
-            await execute(trigger: trigger, toRun: candidates, held: [])
+            await execute(trigger: trigger, toRun: candidates, held: [], scope: scope)
             return
         }
 
@@ -178,7 +213,7 @@ public final class Coordinator: AppActions {
         for c in candidates {
             state.steps[c] = heldSet.contains(c) ? .held(report.reasons[c] ?? "In use") : .pending
         }
-        pending = PendingRun(trigger: trigger, candidates: candidates, held: held)
+        pending = PendingRun(trigger: trigger, candidates: candidates, held: held, scope: scope)
         state.phase = .asking(report)
         runInProgress = false
         notifier.post(.question(report, freeBytes: currentFree()))
@@ -197,31 +232,32 @@ public final class Coordinator: AppActions {
             resetSteps()
         case .cleanEverything:
             runInProgress = true
-            actionTask = Task { await self.execute(trigger: p.trigger, toRun: p.candidates, held: []) }
+            actionTask = Task { await self.execute(trigger: p.trigger, toRun: p.candidates, held: [], scope: p.scope) }
         case .skipBusy:
             let toRun = p.candidates.filter { !p.held.contains($0) }
             if toRun.isEmpty {
                 resetSteps()
                 for c in p.held { state.steps[c] = .skipped("in use") }
+                writeNotRunLogs(scope: p.scope, held: p.held, trigger: p.trigger)
                 state.phase = p.trigger == .automatic
                     ? .cooldown(until: clock.now().addingTimeInterval(state.settings.cooldownHours * 3600))
                     : .monitoring
                 return
             }
             runInProgress = true
-            actionTask = Task { await self.execute(trigger: p.trigger, toRun: toRun, held: p.held) }
+            actionTask = Task { await self.execute(trigger: p.trigger, toRun: toRun, held: p.held, scope: p.scope) }
         }
     }
 
     public func cleanAllNow() {
         guard !isBusy else { return }
         let candidates = enabledCandidates
-        actionTask = Task { await self.beginRun(trigger: .manual, candidates: candidates) }
+        actionTask = Task { await self.beginRun(trigger: .manual, candidates: candidates, scope: CleanerID.allCases) }
     }
 
     public func runSingle(_ cleaner: CleanerID) {
         guard !isBusy else { return }
-        actionTask = Task { await self.beginRun(trigger: .manual, candidates: [cleaner]) }
+        actionTask = Task { await self.beginRun(trigger: .manual, candidates: [cleaner], scope: [cleaner]) }
     }
 
     public func stopAfterCurrentStep() {
@@ -230,10 +266,11 @@ public final class Coordinator: AppActions {
 
     // MARK: - Running
 
-    private func execute(trigger: RunTrigger, toRun: [CleanerID], held: [CleanerID]) async {
+    private func execute(trigger: RunTrigger, toRun: [CleanerID], held: [CleanerID], scope: [CleanerID]) async {
         runInProgress = true
         defer { runInProgress = false }
         let settings = state.settings
+        let runID = UUID()
         let started = clock.now()
         let freeBefore = (try? disk.read())?.freeBytes ?? currentFree()
 
@@ -243,21 +280,29 @@ public final class Coordinator: AppActions {
         state.freedThisRun = 0
         state.logTail = []
         state.stopRequested = false
+        // Everything the log window lists: the scope plus anything run or held outside it.
+        let inRun = Set(scope).union(toRun).union(held)
+        state.runCleaners = CleanerID.allCases.filter(inRun.contains)
         state.phase = .cleaning(trigger, current: nil)
         notifier.post(.cleaningStarted(trigger))
 
         var results: [CleanerResult] = []
-        var ranAny = false
-        for c in CleanerID.allCases {
+        var ran: [CleanerID] = []
+        for c in CleanerID.allCases where inRun.contains(c) {
             if held.contains(c) {
                 results.append(CleanerResult(cleaner: c, outcome: .skipped("in use")))
+                writeNotRunLog(c, reason: "in use", runID: runID, trigger: trigger)
                 continue
             }
-            guard toRun.contains(c) else { continue }
+            guard toRun.contains(c) else {
+                writeNotRunLog(c, reason: "disabled", runID: runID, trigger: trigger)
+                continue
+            }
 
-            if ranAny, let reason = stopReason(settings) {
+            if !ran.isEmpty, let reason = stopReason(settings) {
                 state.steps[c] = .skipped(reason)
                 results.append(CleanerResult(cleaner: c, outcome: .skipped(reason)))
+                writeNotRunLog(c, reason: reason, runID: runID, trigger: trigger)
                 continue
             }
 
@@ -268,13 +313,19 @@ public final class Coordinator: AppActions {
             let gen = logGeneration
             let before = try? disk.read()
             let stepStart = clock.now()
+            var log = CleanerLog(cleaner: c, runID: runID, trigger: trigger, startedAt: stepStart)
+            log.append(LogLines.started(stepStart, trigger: trigger))
+            state.logs[c] = log
 
             var result = await runner.run(c, settings: settings) { [weak self] line in
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.appendLog(line, generation: gen) }
+                    MainActor.assumeIsolated { self?.appendLog(line, generation: gen, cleaner: c) }
                 }
             }
-            ranAny = true
+            // Lines are delivered through the main queue; let the ones already sent arrive
+            // before the log is closed.
+            await Self.drainMainQueue()
+            ran.append(c)
 
             let after = try? disk.read()
             var freed: Int64 = 0
@@ -291,11 +342,23 @@ public final class Coordinator: AppActions {
             }
             state.freedThisRun += freed
             if let a = after { state.disk = a }
+
+            if var finished = state.logs[c], finished.runID == runID {
+                // Same span as startedAt…finishedAt, so the line and the window's header agree.
+                let end = clock.now()
+                let span = end.timeIntervalSince(stepStart)
+                finished.append(LogLines.finished(result.outcome, seconds: span > 0 ? span : result.seconds, freedBytes: freed))
+                finished.finishedAt = end
+                finished.outcome = result.outcome
+                finished.freedBytes = freed
+                state.logs[c] = finished
+                logStore.save(finished)
+            }
         }
 
         let freeAfter = (try? disk.read())?.freeBytes ?? currentFree()
         if let a = try? disk.read() { state.disk = a }
-        let record = RunRecord(date: started, trigger: trigger,
+        let record = RunRecord(id: runID, date: started, trigger: trigger,
                                freeBytesBefore: freeBefore, freeBytesAfter: freeAfter, results: results)
         historyStore.append(record)
         state.history = historyStore.recent(limit: Self.historyLimit)
@@ -312,6 +375,39 @@ public final class Coordinator: AppActions {
         }
         state.stopRequested = false
         lowStreak = 0
+        remeasure(ran)
+    }
+
+    /// Lets every block already queued on the main queue run (output lines in flight).
+    private static func drainMainQueue() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { cont.resume() }
+        }
+    }
+
+    /// A finished log with one line, for a cleaner that was part of a run but did not run.
+    private func writeNotRunLog(_ c: CleanerID, reason: String, runID: UUID, trigger: RunTrigger) {
+        let now = clock.now()
+        var why = LogLines.explanation(for: reason)
+        if reason == "in use", let busy = state.activity?.reasons[c], !busy.isEmpty {
+            why = "you chose to skip it while it was busy (\(busy))."
+        }
+        let log = CleanerLog(cleaner: c, runID: runID, trigger: trigger, startedAt: now, finishedAt: now,
+                             outcome: .skipped(reason),
+                             lines: [LogLines.notRun(why, at: now, trigger: trigger)])
+        state.logs[c] = log
+        logStore.save(log)
+    }
+
+    /// "Skip busy" when every candidate was busy: nothing runs, but the log window explains why.
+    private func writeNotRunLogs(scope: [CleanerID], held: [CleanerID], trigger: RunTrigger) {
+        let runID = UUID()
+        let inRun = Set(scope).union(held)
+        state.runCleaners = CleanerID.allCases.filter(inRun.contains)
+        for c in state.runCleaners {
+            let reason = held.contains(c) ? "in use" : "disabled"
+            writeNotRunLog(c, reason: reason, runID: runID, trigger: trigger)
+        }
     }
 
     private func stopReason(_ settings: Settings) -> String? {
@@ -322,12 +418,13 @@ public final class Coordinator: AppActions {
         return nil
     }
 
-    private func appendLog(_ line: String, generation: Int) {
+    private func appendLog(_ line: String, generation: Int, cleaner: CleanerID) {
         guard generation == logGeneration, case .cleaning = state.phase else { return }
         state.logTail.append(line)
         if state.logTail.count > Self.logTailLimit {
             state.logTail.removeFirst(state.logTail.count - Self.logTailLimit)
         }
+        if state.logs[cleaner]?.isRunning == true { state.logs[cleaner]?.append(line) }
     }
 
     private func resetSteps() {
@@ -356,6 +453,23 @@ public final class Coordinator: AppActions {
         Task {
             await self.refreshEstimatesNow()
             self.state.rootDaemon = await self.runner.rootDaemonStatus()
+        }
+    }
+
+    /// After a run: the estimates of the cleaners that ran are out of date (the space is gone),
+    /// so drop them at once and measure those cleaners again, ignoring the throttle.
+    private func remeasure(_ cleaners: [CleanerID]) {
+        guard !cleaners.isEmpty else { return }
+        for c in cleaners { state.estimates[c] = nil }
+        lastEstimateRefresh = clock.now()
+        let settings = state.settings
+        estimateTask = Task {
+            for c in cleaners where settings.enabledCleaners.contains(c) {
+                let bytes = await self.runner.estimate(c, settings: settings)
+                // A newer run may have started meanwhile; its own re-measure will follow.
+                guard !self.runInProgress else { return }
+                self.state.estimates[c] = bytes
+            }
         }
     }
 

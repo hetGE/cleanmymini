@@ -44,12 +44,12 @@ final class TextsTests: XCTestCase {
         XCTAssertEqual(Texts.rowTrailing(status: .running, estimate: nil, mode: .cleaning).text, "Running")
         XCTAssertEqual(Texts.rowTrailing(status: .done(freedBytes: Int64(1.9 * Double(gb))), estimate: nil, mode: m),
                        RowTrailing("freed 1.9 GB", .success))
-        XCTAssertEqual(Texts.rowTrailing(status: .failed("exit 1"), estimate: nil, mode: m), RowTrailing("failed: exit 1", .failure))
-        XCTAssertEqual(Texts.rowTrailing(status: .failed(""), estimate: nil, mode: m).text, "failed")
-        XCTAssertEqual(Texts.rowTrailing(status: .skipped("in use"), estimate: nil, mode: m), RowTrailing("skipped: in use", .secondary))
-        XCTAssertEqual(Texts.rowTrailing(status: .skipped(""), estimate: nil, mode: m).text, "skipped")
-        XCTAssertEqual(Texts.rowTrailing(status: .skipped("root daemon not installed"), estimate: nil, mode: m).text,
-                       "skipped: root daemon not…")
+        // Failures and skips stay short; the full reason is in the tooltip and the log.
+        XCTAssertEqual(Texts.rowTrailing(status: .failed("exit 1"), estimate: nil, mode: m), RowTrailing("Failed", .failure))
+        XCTAssertEqual(Texts.rowTrailing(status: .failed(""), estimate: nil, mode: m).text, "Failed")
+        XCTAssertEqual(Texts.rowTrailing(status: .failed("model bundles: 2 could not be removed"), estimate: nil, mode: .cleaning).text, "Failed")
+        XCTAssertEqual(Texts.rowTrailing(status: .skipped("in use"), estimate: nil, mode: m), RowTrailing("Skipped", .secondary))
+        XCTAssertEqual(Texts.rowTrailing(status: .skipped(""), estimate: nil, mode: m).text, "Skipped")
         XCTAssertEqual(Texts.rowTrailing(status: .held("3 containers"), estimate: nil, mode: .asking), RowTrailing("in use", .warning))
     }
 

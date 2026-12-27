@@ -108,6 +108,48 @@ final class DaemonSelfTests: XCTestCase {
         XCTAssertTrue(lines.contains("ASSETS_EXIT 0"), "\(lines)")
     }
 
+    /// Secure (cryptex) model bundles: the model is a disk image grafted read-only at
+    /// `.AssetData`; nobody can delete it, so the daemon must leave such bundles alone,
+    /// not count them (the graft would otherwise be counted twice: image + grafted view),
+    /// and not report failure because of them.
+    func testSecureAssetBundlesAreLeftAloneAndNotCounted() async throws {
+        let G = "AssetsV2/com_apple_MobileAsset_UAF_FM_CodeLM/purpose_auto/"
+        try dir(G + "plain.asset/AssetData", bytes: 64 * 1024)
+        try file(G + "plain.asset/Info.plist", bytes: 100)
+        // Intact secure bundle: image + grafted view + ticket directory.
+        try file(G + "secure.asset/AssetData/Restore/X_Cryptex.dmg", bytes: 512 * 1024)
+        try dir(G + "secure.asset/.AssetData", bytes: 512 * 1024)
+        try dir(G + "secure.asset/SecureAssetData", bytes: 1024)
+        try file(G + "secure.asset/Info.plist", bytes: 100)
+        // What an earlier rm -rf leaves behind: only the read-only graft.
+        try dir(G + "leftover.asset/.AssetData", bytes: 512 * 1024)
+        // Older layout with only the ticket directory still counts as secure.
+        try dir(G + "ticket.asset/SecureAssetData", bytes: 1024)
+
+        let (exit, lines) = try await selfTest(fixture.path)
+        XCTAssertEqual(exit, .exited(0), "\(lines)")
+        let root = fixture.path + "/" + G
+        XCTAssertEqual(lines.filter { $0.hasPrefix("SELECT ") }, ["SELECT " + root + "plain.asset"])
+        XCTAssertEqual(Set(lines.filter { $0.hasPrefix("PROTECTED ") }),
+                       Set(["leftover.asset", "secure.asset", "ticket.asset"].map { "PROTECTED " + root + $0 }))
+        XCTAssertFalse(lines.contains { $0.hasPrefix("SKIP ") })
+        XCTAssertTrue(lines.contains("ASSETS_EXIT 0"), "protected bundles are not a failure: \(lines)")
+        let bytes = lines.first { $0.hasPrefix("ASSETS_BYTES ") }.flatMap { Int64($0.dropFirst(13)) } ?? -1
+        XCTAssertGreaterThanOrEqual(bytes, 64 * 1024)
+        XCTAssertLessThan(bytes, 256 * 1024, "secure bundles must not be in the estimate")
+        XCTAssertTrue(fm.fileExists(atPath: fixture.appendingPathComponent(G + "secure.asset/.AssetData/payload").path))
+    }
+
+    func testRemovalErrorClassificationAndSummary() async throws {
+        let (exit, lines) = try await selfTest(fixture.path)
+        XCTAssertEqual(exit, .exited(0), "\(lines)")
+        XCTAssertTrue(lines.contains("CLASSIFY 0 protection=true reasons=Read-only file system"), "\(lines)")
+        XCTAssertTrue(lines.contains("CLASSIFY 1 protection=true reasons=Operation not permitted"), "\(lines)")
+        XCTAssertTrue(lines.contains("CLASSIFY 2 protection=false reasons=Device not configured|Operation not permitted"), "\(lines)")
+        XCTAssertTrue(lines.contains(
+            "SUMMARY Removed 14 bundles (558.3 MB). 4 left alone: protected by macOS (Read-only file system)."), "\(lines)")
+    }
+
     func testPowerlogRegularFileThreshold() async throws {
         try file("powerlog/CurrentBackgroundProcessingDB.BGSQL", bytes: 4096)
         try file("powerlog/CurrentBackgroundProcessingDB.BGSQL-wal", bytes: 1000)

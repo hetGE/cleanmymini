@@ -14,9 +14,11 @@ final class CoordinatorTests: XCTestCase {
         let clock: FakeClock
         let history: MemoryHistoryStore
         let settings: MemorySettingsStore
+        let logs: InMemoryLogStore
     }
 
-    func makeSUT(settings: Settings = Settings(), freeGB: Double = 20) -> SUT {
+    func makeSUT(settings: Settings = Settings(), freeGB: Double = 20,
+                 logs: InMemoryLogStore = InMemoryLogStore()) -> SUT {
         let state = AppState()
         let disk = FakeDisk(); disk.setGB(freeGB)
         let probe = FakeProbe()
@@ -26,9 +28,9 @@ final class CoordinatorTests: XCTestCase {
         let history = MemoryHistoryStore()
         let store = MemorySettingsStore(); store.stored.value = settings
         let c = Coordinator(state: state, disk: disk, probe: probe, runner: runner, settingsStore: store,
-                            history: history, notifier: notifier, clock: clock)
+                            history: history, logStore: logs, notifier: notifier, clock: clock)
         return SUT(c: c, state: state, disk: disk, probe: probe, runner: runner, notifier: notifier,
-                   clock: clock, history: history, settings: store)
+                   clock: clock, history: history, settings: store, logs: logs)
     }
 
     let all: [CleanerID] = [.powerlog, .appleAI, .pnpm, .orbstack]

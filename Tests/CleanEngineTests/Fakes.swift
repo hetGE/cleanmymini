@@ -52,16 +52,23 @@ final class FakeRunner: CleanerRunning, @unchecked Sendable {
     let outcomes = Locked<[CleanerID: CleanerOutcome]>([:])
     let estimates = Locked<[CleanerID: Int64]>([:])
     let daemonStatus = Locked(RootDaemonStatus.notRegistered)
+    /// Extra output lines per cleaner, sent after "running <id>".
+    let output = Locked<[CleanerID: [String]]>([:])
+    let estimateCalls = Locked<[CleanerID]>([])
     let disk: FakeDisk
     /// Called on the main actor while the cleaner "runs".
     var duringRun: (@MainActor (CleanerID) -> Void)?
     init(disk: FakeDisk) { self.disk = disk }
 
-    func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? { estimates.value[cleaner] }
+    func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
+        estimateCalls.mutate { $0.append(cleaner) }
+        return estimates.value[cleaner]
+    }
 
     func run(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerResult {
         calls.mutate { $0.append(cleaner) }
         onOutput("running \(cleaner.rawValue)")
+        for line in output.value[cleaner] ?? [] { onOutput(line) }
         if let hook = duringRun { await hook(cleaner) }
         let freed = freedPerCleaner.value[cleaner] ?? 0
         disk.free.mutate { $0 += freed }

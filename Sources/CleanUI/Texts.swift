@@ -83,12 +83,21 @@ public enum Texts {
             return RowTrailing(stepCount > 0 ? "Step \(stepNumber) of \(stepCount)" : "Running", .running)
         case .done(let freed):
             return RowTrailing("freed \(Format.bytes(freed))", .success)
-        case .failed(let reason):
-            return RowTrailing(reason.isEmpty ? "failed" : "failed: \(short(reason))", .failure)
-        case .skipped(let reason):
-            return RowTrailing(reason.isEmpty ? "skipped" : "skipped: \(short(reason))", .secondary)
+        case .failed:
+            return RowTrailing("Failed", .failure)       // the reason is in the tooltip and the log
+        case .skipped:
+            return RowTrailing("Skipped", .secondary)
         case .held:
             return RowTrailing("in use", .warning)
+        }
+    }
+
+    /// Tooltip of a row's right-hand text: the full reason of a failure or skip, nil otherwise.
+    public static func rowHelp(_ status: StepStatus) -> String? {
+        switch status {
+        case .failed(let reason): reason.isEmpty ? "Failed" : "Failed: \(reason)"
+        case .skipped(let reason): reason.isEmpty ? "Skipped" : "Skipped: \(reason)"
+        default: nil
         }
     }
 
@@ -255,16 +264,6 @@ public enum Texts {
         t = first.uppercased() + t.dropFirst()
         if let last = t.last, !".!?".contains(last) { t += "." }
         return t
-    }
-
-    /// Keeps row reasons short enough for the right-hand column (the full reason is in History).
-    static func short(_ s: String, max: Int = 18) -> String {
-        guard s.count > max else { return s }
-        var cut = String(s.prefix(max - 1))
-        if let space = cut.lastIndex(of: " "), cut.distance(from: cut.startIndex, to: space) >= max / 2 {
-            cut = String(cut[..<space])   // break at a word when that keeps at least half
-        }
-        return cut.trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 
@@ -534,5 +533,122 @@ extension Texts {
     /// The monitoring captions on one line, for the footer between the two icons.
     public static func footerCaption(_ settings: Settings, history: [RunRecord], timeZone: TimeZone = .current) -> String {
         "\(autoCleanFooter(settings)) · \(lastCleanFooter(history, timeZone: timeZone))"
+    }
+}
+
+// MARK: - Cleaning log window
+
+/// Where one stage of a run stands, as the log window shows it.
+public enum StageStatus: Equatable, Sendable {
+    case noLog                   // the cleaner has never run
+    case waiting                 // part of the running run, not started yet
+    case running
+    case done(freedBytes: Int64)
+    case failed(String)
+    case skipped(String)
+
+    /// Status of a log that belongs to the run in view.
+    public static func of(_ log: CleanerLog) -> StageStatus {
+        switch log.outcome {
+        case nil: log.isRunning ? .running : .failed("")
+        case .success: .done(freedBytes: log.freedBytes)
+        case .failed(let why): .failed(why)
+        case .skipped(let why): .skipped(why)
+        }
+    }
+}
+
+extension Texts {
+    public static let logWindowTitle = "Cleaning log"
+    public static let logEmpty = "No log yet. Run this cleaner to see its output here."
+    public static let logWaiting = "This step has not started yet. Its output appears here when it does."
+    public static let jumpToLatest = "Jump to latest"
+    public static let copyLog = "Copy"
+    public static let copyLogHelp = "Copy the whole log of this step"
+    public static let openLogHelp = "Open log window"
+    public static let showLastLogHelp = "Show last log"
+    public static let stagesHeading = "Stages"
+
+    /// Text and colour under a stage's title in the left column.
+    public static func stageLabel(_ status: StageStatus) -> RowTrailing {
+        switch status {
+        case .noLog: RowTrailing("No log yet", .secondary)
+        case .waiting: RowTrailing("Waiting", .secondary)
+        case .running: RowTrailing("Running", .running)
+        case .done(let freed): RowTrailing("freed \(Format.bytes(freed))", .success)
+        case .failed: RowTrailing("Failed", .failure)
+        case .skipped: RowTrailing("Skipped", .secondary)
+        }
+    }
+
+    /// Status sentence in the right pane's header.
+    public static func logStatusSentence(_ status: StageStatus) -> String {
+        switch status {
+        case .noLog: "Never run"
+        case .waiting: "Waiting to start"
+        case .running: "Running"
+        case .done(let freed): "Finished, freed \(Format.bytes(freed))"
+        case .failed: "Failed"
+        case .skipped: "Skipped"
+        }
+    }
+
+    /// The full failure or skip reason as a sentence; nil when there is none.
+    public static func logReason(_ status: StageStatus) -> String? {
+        switch status {
+        case .failed(let why), .skipped(let why):
+            let t = why.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : sentence(t)
+        default: return nil
+        }
+    }
+
+    /// "Started 27 Dec, 14:35:03 · 7.0 s · freed 2.1 GB". While running the duration counts up from `now`.
+    public static func logMeta(_ log: CleanerLog, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let end = log.finishedAt ?? now
+        var parts = ["Started \(Format.day(log.startedAt, timeZone: timeZone)), \(clock(log.startedAt, timeZone: timeZone))",
+                     duration(end.timeIntervalSince(log.startedAt))]
+        if log.outcome == .success { parts.append("freed \(Format.bytes(log.freedBytes))") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Manual run · 27 Dec, 14:35", heading the stage list.
+    public static func logRunCaption(_ log: CleanerLog, timeZone: TimeZone = .current) -> String {
+        "\(triggerName(log.trigger)) run · \(Format.dayTime(log.startedAt, timeZone: timeZone))"
+    }
+
+    /// "0.4 s", "7.0 s", "1 min 5 s", "1 h 2 min".
+    public static func duration(_ seconds: Double) -> String {
+        let s = max(0, seconds.isFinite ? seconds : 0)
+        if s < 60 { return String(format: "%.1f s", (s * 10 + 1e-6).rounded(.down) / 10) }   // 9.4 stays 9.4
+        let total = Int(s)
+        if total < 3600 { return "\(total / 60) min \(total % 60) s" }
+        return "\(total / 3600) h \((total % 3600) / 60) min"
+    }
+
+    /// First line of a log that lost its oldest lines: "… 1,204 earlier lines not kept". nil when none were dropped.
+    public static func droppedLinesLine(_ dropped: Int) -> String? {
+        guard dropped > 0 else { return nil }
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.numberStyle = .decimal
+        let n = f.string(from: NSNumber(value: dropped)) ?? "\(dropped)"
+        return "… \(n) earlier line\(dropped == 1 ? "" : "s") not kept"
+    }
+
+    /// Everything the Copy button puts on the clipboard.
+    public static func logCopyText(_ log: CleanerLog) -> String {
+        var lines = log.lines
+        if let first = droppedLinesLine(log.droppedLines) { lines.insert(first, at: 0) }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// "14:35:03".
+    static func clock(_ date: Date, timeZone: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: date)
     }
 }

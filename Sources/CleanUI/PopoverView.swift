@@ -1,6 +1,17 @@
 import SwiftUI
 import AppKit
+import Observation
 import CleanCore
+
+/// Popover state that lasts for one opening. The menu bar controller keeps the popover's view
+/// alive between openings and calls `popoverClosed()` when it closes.
+@Observable
+public final class PopoverUIState {
+    /// The inline "Delete all OrbStack data?" confirmation is showing.
+    public var confirmingOrb = false
+    public init(confirmingOrb: Bool = false) { self.confirmingOrb = confirmingOrb }
+    public func popoverClosed() { confirmingOrb = false }
+}
 
 /// The menu bar popover. Layout follows `state.phase`: monitoring, asking, cleaning.
 public struct PopoverView: View {
@@ -10,31 +21,30 @@ public struct PopoverView: View {
     var openSettings: () -> Void
     /// Called by the permissions notice. The scene injects one that opens the permissions window.
     var openPermissions: () -> Void
+    /// Called by the log box's expand button (nil cleaner: follow the run) and the rows' log buttons.
+    var openLog: (LogWindowRequest) -> Void
     /// Called by the power button. The app passes `NSApp.terminate(nil)`.
     var quit: () -> Void
-
-    @State private var confirmingOrb = false
+    let ui: PopoverUIState
 
     public init(state: AppState, actions: any AppActions,
                 openSettings: @escaping () -> Void = {},
                 openPermissions: @escaping () -> Void = {},
-                quit: @escaping () -> Void = {}) {
-        self.init(state: state, actions: actions, openSettings: openSettings, openPermissions: openPermissions,
-                  quit: quit, confirmingOrb: false)
-    }
-
-    /// `confirmingOrb` starts with the OrbStack confirmation shown (snapshots).
-    init(state: AppState, actions: any AppActions,
-         openSettings: @escaping () -> Void = {},
-         openPermissions: @escaping () -> Void = {},
-         quit: @escaping () -> Void = {},
-         confirmingOrb: Bool) {
+                openLog: @escaping (LogWindowRequest) -> Void = { _ in },
+                quit: @escaping () -> Void = {},
+                ui: PopoverUIState = PopoverUIState()) {
         self.state = state
         self.actions = actions
         self.openSettings = openSettings
         self.openPermissions = openPermissions
+        self.openLog = openLog
         self.quit = quit
-        self._confirmingOrb = State(initialValue: confirmingOrb)
+        self.ui = ui
+    }
+
+    /// `confirmingOrb` starts with the OrbStack confirmation shown (snapshots).
+    init(state: AppState, actions: any AppActions, confirmingOrb: Bool) {
+        self.init(state: state, actions: actions, ui: PopoverUIState(confirmingOrb: confirmingOrb))
     }
 
     private var mode: PopoverMode { PopoverMode.of(state.phase) }
@@ -129,7 +139,7 @@ public struct PopoverView: View {
 
         VStack(spacing: 0) {
             ForEach(CleanerID.allCases) { id in
-                if id == .orbstack && confirmingOrb {
+                if id == .orbstack && ui.confirmingOrb {
                     orbConfirmRow
                 } else {
                     monitoringRow(id)
@@ -158,17 +168,37 @@ public struct PopoverView: View {
         let enabled = state.settings.enabledCleaners.contains(id)
         let status = state.steps[id] ?? .idle
         let showResults = Texts.hasResults(state.steps)
-        let trailing = Texts.rowTrailing(status: showResults ? status : .idle,
-                                         estimate: state.estimates[id], mode: .monitoring)
-        return CleanerRow(id: id, trailing: enabled ? trailing : RowTrailing("off", .secondary)) {
-            Button {
-                if id == .orbstack { confirmingOrb = true } else { actions.runSingle(id) }
-            } label: {
-                Image(systemName: "play.circle")
+        let shown = showResults ? status : .idle
+        let trailing = Texts.rowTrailing(status: shown, estimate: state.estimates[id], mode: .monitoring)
+        let hasLog = state.logs[id] != nil
+        return CleanerRow(id: id, trailing: enabled ? trailing : RowTrailing("off", .secondary),
+                          help: enabled ? Texts.rowHelp(shown) : nil) {
+            HStack(spacing: 2) {
+                // The space is kept when there is no log, so rows line up.
+                Button {
+                    openLog(LogWindowRequest(cleaner: id))
+                } label: {
+                    Image(systemName: "doc.text")
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help(Texts.showLastLogHelp)
+                .accessibilityLabel("\(Texts.showLastLogHelp): \(id.title)")
+                .opacity(hasLog ? 1 : 0)
+                .disabled(!hasLog)
+                .accessibilityHidden(!hasLog)
+                Button {
+                    if id == .orbstack { ui.confirmingOrb = true } else { actions.runSingle(id) }
+                } label: {
+                    Image(systemName: "play.circle")
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help("Run \(id.title) now")
+                .disabled(!enabled)
             }
-            .buttonStyle(.borderless)
-            .help("Run \(id.title) now")
-            .disabled(!enabled)
         }
         .opacity(enabled ? 1 : 0.45)
     }
@@ -182,13 +212,13 @@ public struct PopoverView: View {
                 .font(.callout.weight(.medium))
             Spacer()
             Button("Delete", role: .destructive) {
-                confirmingOrb = false
+                ui.confirmingOrb = false
                 actions.runSingle(.orbstack)
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
             .controlSize(.small)
-            Button("Cancel") { confirmingOrb = false }
+            Button("Cancel") { ui.confirmingOrb = false }
                 .controlSize(.small)
         }
         .padding(.horizontal, 8)
@@ -263,7 +293,7 @@ public struct PopoverView: View {
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
 
-        LogBox(lines: state.logTail)
+        LogBox(lines: state.logTail, onExpand: { openLog(LogWindowRequest()) })
 
         if state.stopRequested {
             Text("Stopping after this step…")
@@ -305,6 +335,8 @@ struct CleanerRow<Accessory: View>: View {
     let id: CleanerID
     let trailing: RowTrailing
     var running: Bool = false
+    /// Tooltip of the right-hand text (full failure or skip reason).
+    var help: String? = nil
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -328,6 +360,7 @@ struct CleanerRow<Accessory: View>: View {
                 .foregroundStyle(Self.color(trailing.style))
                 .lineLimit(1)
                 .fixedSize()
+                .help(help ?? "")
             accessory()
         }
         .padding(.horizontal, 8)
@@ -403,6 +436,8 @@ struct Notice<Trailing: View>: View {
 struct LogBox: View {
     static let visibleLines = 8
     let lines: [String]
+    /// Opens the log window; shown as a small button in the top-right corner.
+    var onExpand: (() -> Void)? = nil
 
     var body: some View {
         let shown = Array(lines.suffix(Self.visibleLines))
@@ -421,10 +456,26 @@ struct LogBox: View {
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(6)
+        .padding(.trailing, onExpand == nil ? 0 : 18)     // the expand button's column; no text under it
         .frame(height: 8 * 14 + 12, alignment: .bottom)
         .clipped()
         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor).opacity(0.6)))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
         .textSelection(.enabled)
+        .overlay(alignment: .topTrailing) {
+            if let onExpand {
+                Button(action: onExpand) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(Texts.openLogHelp)
+                .accessibilityLabel(Texts.openLogHelp)
+                .padding(2)
+            }
+        }
     }
 }
