@@ -5,7 +5,7 @@ import CleanCore
 
 /// The panes of the Settings window, in sidebar order.
 public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable {
-    case general, disk, automatic, cleaners, appleAI, orbstack, mole, permissions, history, about
+    case general, disk, automatic, cleaners, developer, appleAI, orbstack, mole, permissions, history, about
     public var id: String { rawValue }
 
     public var title: String {
@@ -14,6 +14,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .disk: "Disk Space"
         case .automatic: "Automatic Cleaning"
         case .cleaners: "Cleaners"
+        case .developer: "Developer Tools"
         case .appleAI: "Apple AI Data"
         case .orbstack: "OrbStack"
         case .mole: "Mole"
@@ -30,6 +31,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .disk: "internaldrive.fill"
         case .automatic: "sparkles"
         case .cleaners: "checklist"
+        case .developer: "hammer.fill"
         case .appleAI: "brain"
         case .orbstack: "shippingbox.fill"
         case .mole: "pawprint.fill"
@@ -45,6 +47,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .disk: .blue
         case .automatic: .purple
         case .cleaners: .orange
+        case .developer: .indigo
         case .appleAI: .pink
         case .orbstack: .teal
         case .mole: .brown
@@ -57,7 +60,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
     /// Sidebar groups, separated by a gap like System Settings.
     public static let groups: [[SettingsPane]] = [
         [.general, .disk, .automatic],
-        [.cleaners, .appleAI, .orbstack, .mole],
+        [.cleaners, .developer, .appleAI, .orbstack, .mole],
         [.permissions, .history],
         [.about],
     ]
@@ -71,6 +74,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
             "disk": .disk, "diskspace": .disk, "space": .disk,
             "automatic": .automatic, "auto": .automatic, "automaticcleaning": .automatic, "autoclean": .automatic,
             "cleaners": .cleaners,
+            "developer": .developer, "developertools": .developer, "dev": .developer, "tools": .developer,
             "appleai": .appleAI, "appleaidata": .appleAI, "ai": .appleAI,
             "orbstack": .orbstack, "orb": .orbstack,
             "mole": .mole,
@@ -95,7 +99,11 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // Automatic cleaning
     case autoCleanEnabled, firstPreview, cooldownHours, snoozeMinutes
     // Cleaners
-    case cleanerPowerlog, cleanerAppleAI, cleanerPnpm, cleanerOrbstack, cleanerMole
+    case cleanerPowerlog, cleanerAppleAI, cleanerTrash, cleanerMole, trashMinAge, newCleaners
+    // Developer tools
+    case cleanerXcode, cleanerHomebrew, cleanerPnpm, cleanerOrbstack, cleanerDocker
+    /// A cleaner this version has no row of its own for (user-defined cleaners come in 0.5).
+    case cleanerOther
     // Apple AI
     case appleAIModelBundles
     // OrbStack
@@ -110,14 +118,19 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
 
     public var id: String { rawValue }
 
+    /// The row of a cleaner: `cleaner` + its id with a capital ("xcode" → `cleanerXcode`).
     public static func cleaner(_ c: CleanerID) -> SettingID {
-        switch c {
-        case .powerlog: .cleanerPowerlog
-        case .appleAI: .cleanerAppleAI
-        case .pnpm: .cleanerPnpm
-        case .orbstack: .cleanerOrbstack
-        case .mole: .cleanerMole
-        }
+        let raw = c.rawValue
+        let name = "cleaner" + raw.prefix(1).uppercased() + raw.dropFirst()
+        return SettingID(rawValue: name) ?? .cleanerOther
+    }
+
+    /// The cleaner a cleaner row stands for.
+    public var cleaner: CleanerID? {
+        guard rawValue.hasPrefix("cleaner"), self != .cleanerOther else { return nil }
+        let rest = rawValue.dropFirst("cleaner".count)
+        let id = CleanerID(rest.prefix(1).lowercased() + rest.dropFirst())
+        return CleanerRegistry[id] != nil ? id : nil
     }
 
     public static func permission(_ p: PermissionID) -> SettingID {
@@ -205,20 +218,32 @@ public enum SettingsCatalog {
             return e(.automatic, "Ask again after “Not now”", "Used when a busy tool makes CleanMyMini ask before cleaning.",
                      ["snooze", "not now", "remind", "busy", "ask", "minutes", "postpone"])
         case .cleanerPowerlog:
-            return e(.cleaners, CleanerID.powerlog.title, CleanerID.powerlog.subtitle,
-                     ["energy", "battery", "powerlog", "database", "root", "script", "show script", "command"])
+            return cleanerEntry(.powerlog, ["energy", "battery", "powerlog", "database", "root"])
         case .cleanerAppleAI:
-            return e(.cleaners, CleanerID.appleAI.title, CleanerID.appleAI.subtitle,
-                     ["siri", "apple intelligence", "models", "biome", "caches", "script", "show script", "command"])
+            return cleanerEntry(.appleAI, ["siri", "apple intelligence", "models", "biome", "caches"])
+        case .cleanerXcode:
+            return cleanerEntry(.xcode, ["derived data", "deriveddata", "simulators", "simctl", "device support",
+                                         "developer", "build", "ios", "swift", "archives"])
+        case .cleanerHomebrew:
+            return cleanerEntry(.homebrew, ["brew", "cleanup", "downloads", "formulae", "casks", "old versions", "cache"])
         case .cleanerPnpm:
-            return e(.cleaners, CleanerID.pnpm.title, CleanerID.pnpm.subtitle,
-                     ["node", "npm", "javascript", "packages", "cache", "script", "show script", "command"])
+            return cleanerEntry(.pnpm, ["node", "npm", "javascript", "packages", "cache"])
         case .cleanerOrbstack:
-            return e(.cleaners, CleanerID.orbstack.title, CleanerID.orbstack.subtitle,
-                     ["docker", "containers", "images", "volumes", "linux", "script", "show script", "command"])
+            return cleanerEntry(.orbstack, ["docker", "containers", "images", "volumes", "linux"])
+        case .cleanerDocker:
+            return cleanerEntry(.docker, ["docker", "docker desktop", "containers", "images", "build cache", "prune"])
+        case .cleanerTrash:
+            return cleanerEntry(.trash, ["trash", "bin", "deleted", "empty", "old", "days"])
         case .cleanerMole:
-            return e(.cleaners, CleanerID.mole.title, CleanerID.mole.subtitle,
-                     ["mo", "browser", "caches", "developer", "script", "show script", "command"])
+            return cleanerEntry(.mole, ["mo", "browser", "caches", "developer"])
+        case .cleanerOther:
+            return e(.cleaners, "Other cleaners", "", ["custom", "own", "user"])
+        case .trashMinAge:
+            return e(.cleaners, "Remove items trashed more than", "",
+                     ["trash", "days", "age", "old", "older than", "bin"], fallback: .cleanerTrash)
+        case .newCleaners:
+            return e(.cleaners, "New cleaners", "Added by an update; off until you turn them on.",
+                     ["new", "update", "added", "announced"], fallback: .cleanerPowerlog)
         case .appleAIModelBundles:
             return e(.appleAI, "Remove Apple AI model bundles",
                      "Coding assistance and Siri voices may be limited until macOS downloads them again.",
@@ -258,6 +283,17 @@ public enum SettingsCatalog {
         case .acknowledgements:
             return e(.about, "Acknowledgements", "", ["mole", "license", "gpl", "open source", "credits", "third party"])
         }
+    }
+
+    /// A cleaner's row: its registry title and subtitle, in Cleaners or Developer Tools.
+    static func cleanerEntry(_ c: CleanerID, _ words: [String]) -> SettingEntry {
+        SettingEntry(id: .cleaner(c), pane: pane(of: c), title: c.title, detail: c.subtitle,
+                     keywords: words + ["script", "show script", "command", "mole handles this"], fallback: nil)
+    }
+
+    /// Developer tools have their own pane; the rest are under Cleaners.
+    public static func pane(of c: CleanerID) -> SettingsPane {
+        c.descriptor?.group == .developer ? .developer : .cleaners
     }
 
     // MARK: Search

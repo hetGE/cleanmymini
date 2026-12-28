@@ -56,20 +56,20 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 ## In action
 
 <p align="center">
-  <img src="docs/images/welcome.png" width="520" alt="The welcome window, Found on this Mac: chips for Xcode, Homebrew, pnpm, npm, OrbStack and Mole, and a switch for each cleaner"><br>
+  <img src="docs/images/welcome.png" width="520" alt="The welcome window, Found on this Mac: chips for Xcode, Homebrew, pnpm, npm, OrbStack, Docker Desktop and Mole, and a switch for each cleaner"><br>
   First run: a short welcome finds what is on your Mac, switches on the cleaners that fit, asks for permissions, and ends with a preview.
 </p>
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/popover-light.png" width="340" alt="The menu bar panel in light mode, listing the five cleaners with their estimates"><br>Click the icon: free space, and what each cleaner could win back.</td>
+    <td align="center" width="50%"><img src="docs/images/popover-light.png" width="340" alt="The menu bar panel in light mode, listing the cleaners with their estimates; Xcode and Homebrew say Mole handles this"><br>Click the icon: free space, and what each cleaner could win back.</td>
     <td align="center" width="50%"><img src="docs/images/popover-dark.png" width="340" alt="The menu bar panel in dark mode"><br>The same panel after dark.</td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/cleaning.png" width="340" alt="The panel during a clean: step 2 of 5 running, with live output"><br>Mid-clean: one step at a time, live output, and how much has been freed so far.</td>
+    <td align="center" width="50%"><img src="docs/images/cleaning.png" width="340" alt="The panel during a clean: step 2 of 8 running, with live output"><br>Mid-clean: one step at a time, live output, and how much has been freed so far.</td>
     <td align="center" width="50%"><img src="docs/images/ask.png" width="340" alt="The panel asking before cleaning because pnpm and OrbStack are in use"><br>Something looks busy? It asks first: clean everything, skip the busy ones, or not now.</td>
   </tr>
 </table>
@@ -90,28 +90,45 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
     <td align="center" width="50%"><img src="docs/images/settings-cleaners.png" width="400" alt="Settings, Cleaners: switch each cleaner on or off, and see its script"><br>Cleaners: switch each one on or off, and see what it runs.</td>
   </tr>
   <tr>
+    <td align="center" width="50%"><img src="docs/images/settings-developer.png" width="400" alt="Settings, Developer Tools: Xcode, Homebrew, pnpm, OrbStack and Docker Desktop, with the piles Mole handles"><br>Developer Tools: each tool cleaned with its own commands; what Mole already removes is left to it.</td>
     <td align="center" width="50%"><img src="docs/images/script.png" width="400" alt="The read-only script viewer showing clean_pnpm.sh"><br>Script…: the exact command and the script behind each step, read-only.</td>
-    <td align="center" width="50%"><img src="docs/images/settings-orbstack.png" width="400" alt="Settings, OrbStack: the cleaning mode, prune by default"><br>OrbStack: prune by default; a full reset is your choice.</td>
   </tr>
   <tr>
+    <td align="center" width="50%"><img src="docs/images/settings-orbstack.png" width="400" alt="Settings, OrbStack: the cleaning mode, prune by default"><br>OrbStack: prune by default; a full reset is your choice.</td>
     <td align="center" width="50%"><img src="docs/images/settings-permissions.png" width="400" alt="Settings, Permissions: the root helper and other permissions"><br>Permissions: one row per permission, each with what to do.</td>
-    <td align="center" width="50%"><img src="docs/images/about.png" width="400" alt="Settings, About"><br>About.</td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/images/about.png" width="400" alt="Settings, About"><br>About.</td>
   </tr>
 </table>
 
 ## What it cleans
 
+Cleaners run in this order. Every step except the first two runs as you.
+
 | Step | What is removed | Needs |
 |---|---|---|
 | Power log | macOS power log databases | Root helper |
 | Apple AI data | Apple Intelligence caches and, optionally, downloaded model bundles | Root helper for model bundles |
+| Xcode | Derived data, unavailable simulators (`xcrun simctl delete unavailable`), device support except the two newest OS versions (and any used in the last 90 days), simulator caches while no simulator runs. Archives are never touched | Xcode |
+| Homebrew | Old versions and cached downloads (`brew cleanup --prune=all`); installed versions are kept | Homebrew |
 | pnpm store | Unreferenced packages in the pnpm store (`pnpm store prune`) | pnpm |
 | OrbStack | By default a prune: unused images, stopped containers and the build cache; volumes and Linux machines are kept. A full reset (everything, volumes included) is a choice in Settings, optionally always asking first | OrbStack |
+| Docker Desktop | Unused images, stopped containers, unused networks and the build cache (`docker system prune -af`, `docker builder prune -af`), only while Docker Desktop is already running; volumes are never touched | Docker Desktop |
+| Trash | Only items that went to the Trash more than 30 days ago (you choose the age). Off until you turn it on | — |
 | Mole | Whatever `mo clean` removes; the Trash is left alone by default | [Mole](https://mole.fit) (`brew install mole`) |
 
-Steps whose tool is not installed are left out: the app looks for pnpm, OrbStack and Mole where they
-are usually installed, and Settings shows those cleaners as "Not installed". Each cleaner can be
-switched off in Settings, and Preview shows what it would remove on your Mac before it runs.
+Steps whose tool is not installed are left out: the app looks for each tool where it is usually
+installed, and Settings shows those cleaners as "Not installed". Each cleaner can be switched off in
+Settings, and Preview shows what it would remove on your Mac before it runs.
+
+**One owner per pile.** Mole also clears derived data, old simulators, device support, simulator
+caches, Homebrew's cleanup and Docker's build cache. While Mole is installed and on, the app's own
+step leaves those to Mole and says "Mole handles this", so nothing is cleaned twice; with Mole off or
+missing, the app's step does them.
+
+Updating from 0.3 or earlier? The Xcode, Homebrew, Docker Desktop and Trash cleaners start **off**
+for you; the panel and Settings mention them once.
 
 > [!WARNING]
 > The OrbStack step keeps volumes and Linux machines by default ("Prune — keeps volumes"). If you
@@ -139,10 +156,13 @@ switched off in Settings, and Preview shows what it would remove on your Mac bef
   Read-only: it never quits OrbStack or stops anything, so it also runs while tools are busy.
 - **Looks before the first sweep.** On a new install the first clean shows the preview first, and
   automatic cleaning waits until you have seen one (or allow it in Settings > Automatic Cleaning).
-- **Asks when it should.** If OrbStack, pnpm or a build looks active, you choose: clean everything,
-  skip the busy ones, or not now.
-- **Show script.** Settings > Cleaners > Script… (and the Cleaning log) shows what each step runs:
-  the embedded script, or Mole's fixed command and how the Trash is protected. Read-only, with Copy.
+- **Asks when it should.** If OrbStack or Docker Desktop has containers running, pnpm or brew is
+  installing, or a build is running, you choose: clean everything, skip the busy ones, or not now.
+- **Developer tools.** Xcode, Homebrew and Docker Desktop are cleaned with each tool's own commands
+  (Settings > Developer Tools), and the Trash cleaner removes only items trashed a while ago.
+- **Show script.** Settings > Cleaners and Developer Tools > Script… (and the Cleaning log) shows what
+  each step runs: the embedded script, how the Trash step decides an item is old, or Mole's fixed
+  command and how the Trash is protected. Read-only, with Copy.
 - **Live log.** A log window follows every cleaner's output, for the whole run or one step.
 - **History.** Every clean is recorded with how much each step freed.
 - **Settings with search.** Thresholds, cleaners, OrbStack mode, Mole options, permissions and
@@ -152,7 +172,7 @@ switched off in Settings, and Preview shows what it would remove on your Mac bef
 
 - macOS 14 or later
 - Xcode, and an "Apple Development" or "Developer ID Application" signing certificate, to build
-- Optional: OrbStack, pnpm, Mole — each enables its own cleaner
+- Optional: Xcode, Homebrew, pnpm, OrbStack, Docker Desktop, Mole — each enables its own cleaner
 
 ## Install
 
@@ -188,7 +208,8 @@ tools/build-app.sh --install    # builds, signs and copies to /Applications/Clea
 The power log and the Apple AI model bundles are owned by the system, so those two steps go through
 a small signed launch daemon (`CleanMyMiniDaemon`) that the app registers with macOS. It accepts
 requests only from the app, only for a fixed list of paths, and can be turned off in
-Settings > Permissions. Everything else runs as you.
+Settings > Permissions. Everything else runs as you. macOS keeps the Trash private: the Trash
+cleaner needs Full Disk Access for the app (Settings > Permissions).
 
 ## Mole
 

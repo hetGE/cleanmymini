@@ -76,11 +76,18 @@ public final class Coordinator: AppActions {
     /// user has already seen what a clean does, so the first-preview rule does not apply. If they
     /// never saved settings, their OrbStack step kept 0.1's default, the full reset; it stays so.
     /// Saved once, so later launches decode the flag. A fresh install is left as it is.
+    ///
+    /// The cleaners added in 0.4 and later are on in a new install's defaults; an install that
+    /// cleaned before but never saved settings gets them off (and announced), like an install
+    /// whose saved settings predate them (see `Settings.init(from:)`).
     static func migrated(_ loaded: Settings, store: SettingsStoring, hasHistory: Bool) -> Settings {
         guard !loaded.cleaningReviewed, hasHistory else { return loaded }
         var s = loaded
         s.cleaningReviewed = true
-        if !store.hasSavedSettings { s.orbMode = OrbMode.legacyDefault }
+        if !store.hasSavedSettings {
+            s.orbMode = OrbMode.legacyDefault
+            s.applyUpgradeDefaults()
+        }
         store.save(s)
         return s
     }
@@ -180,7 +187,8 @@ public final class Coordinator: AppActions {
         // An unanswered automatic question: if whatever was busy has finished, stop asking and clean.
         if case .asking = state.phase, let p = pending, p.trigger == .automatic, !runInProgress,
            !(state.settings.orbMode == .confirmFirst && p.held.contains(.orbstack)) {
-            let report = await probe.probe()
+            var report = await probe.probe()
+            dropStepsLeftToMole(&report)
             if case .asking = state.phase, pending != nil, Set(p.candidates).isDisjoint(with: report.busy) {
                 pending = nil
                 notifier.withdrawQuestion()
@@ -205,6 +213,15 @@ public final class Coordinator: AppActions {
         }
         await refreshAvailability()
         await beginRun(trigger: .automatic, candidates: enabledCandidates, scope: availableCleaners)
+    }
+
+    /// Busy cleaners whose every pile Mole takes in this clean are not busy for the app: their step
+    /// does nothing (Mole's own build check covers what it removes).
+    private func dropStepsLeftToMole(_ report: inout ActivityReport) {
+        for c in report.busy where c != .mole && state.entirelyLeftToMole(c) {
+            report.busy.remove(c)
+            report.reasons[c] = nil
+        }
     }
 
     /// Enabled cleaners that can run on this Mac, in run order.
@@ -242,6 +259,8 @@ public final class Coordinator: AppActions {
         guard !isBusy, !candidates.isEmpty else { return }
         runInProgress = true
         var report = await probe.probe()
+        // A step that leaves everything to Mole does nothing, so its tool being busy is no reason to ask.
+        dropStepsLeftToMole(&report)
 
         var heldSet = Set(candidates).intersection(report.busy)
         if trigger == .automatic, state.settings.orbMode == .confirmFirst, candidates.contains(.orbstack) {
@@ -350,7 +369,8 @@ public final class Coordinator: AppActions {
         case .all: run.cleaners = enabledCandidates
         case .single(let c): run.cleaners = state.unavailable[c] == nil ? [c] : []
         }
-        let report = await probe.probe()
+        var report = await probe.probe()
+        dropStepsLeftToMole(&report)
         for c in run.cleaners where report.busy.contains(c) {
             run.busy[c] = report.reasons[c] ?? "\(c.title) is in use"
         }
@@ -580,7 +600,10 @@ public final class Coordinator: AppActions {
     public static let estimateMinInterval: Double = 120
     /// Cleaners whose estimate is expensive: re-measured at most this often, except right after
     /// a run that included them. Mole's dry run takes ~13 s and leaves an npm debug log each time.
-    public static let estimateMinIntervalPerCleaner: [CleanerID: Double] = [.mole: 30 * 60]
+    /// The new tools' estimates ask the tool itself (brew cleanup --dry-run, xcrun simctl list, docker system df).
+    public static let estimateMinIntervalPerCleaner: [CleanerID: Double] = [
+        .mole: 30 * 60, .homebrew: 30 * 60, .xcode: 10 * 60, .docker: 10 * 60, .trash: 10 * 60,
+    ]
     /// When each cleaner was last estimated.
     private var lastEstimated: [CleanerID: Date] = [:]
 

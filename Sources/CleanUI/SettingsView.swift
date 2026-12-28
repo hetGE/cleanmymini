@@ -105,6 +105,7 @@ struct SettingsDetail: View {
         case .disk: DiskPane(state: state, actions: actions)
         case .automatic: AutomaticPane(state: state, actions: actions)
         case .cleaners: CleanersPane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
+        case .developer: DeveloperToolsPane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
         case .appleAI: AppleAIPane(state: state, actions: actions, navigation: navigation)
         case .orbstack: OrbStackPane(state: state, actions: actions, navigation: navigation)
         case .mole: MolePane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)

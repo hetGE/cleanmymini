@@ -12,6 +12,9 @@ public enum SettingsVisibility {
         case .targetGB: state.settings.stopAtTargetGB != nil
         case .turnOffRootHelper: state.rootDaemon != .notRegistered
         case .firstPreview: !state.settings.cleaningReviewed
+        case .trashMinAge: state.settings.enabledCleaners.contains(.trash)
+        case .newCleaners: !Texts.newCleanersToMention(state).isEmpty
+        case .cleanerOther: false
         default: true
         }
     }
@@ -104,6 +107,7 @@ struct FormFooter: View {
         Text(text)
             .font(.caption)
             .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -349,6 +353,94 @@ struct AutomaticPane: View {
 
 // MARK: - Cleaners
 
+/// One cleaner: its switch (or "Not installed"), its Script… button and its notes.
+struct CleanerSettingRow: View {
+    let id: CleanerID
+    let state: AppState
+    let actions: any AppActions
+    var toolInfo: ToolInfo?
+    @Binding var scriptFor: CleanerID?
+
+    var body: some View {
+        let unavailable = state.unavailable[id]
+        let notes = Texts.cleanerSettingNotes(id, state: state)
+        let isOn = Binding(
+            get: { state.settings.enabledCleaners.contains(id) },
+            set: { on in
+                var s = state.settings
+                if on { s.enabledCleaners.insert(id) } else { s.enabledCleaners.remove(id) }
+                // Switching on a cleaner the update announced answers the note.
+                if on, s.newCleanersNotice.contains(id) { s.newCleanersNotice = [] }
+                actions.updateSettings(SettingsRules.validated(s))
+            })
+        SettingRow(.cleaner(id)) {
+            LabeledContent {
+                HStack(spacing: 10) {
+                    if toolInfo?.script != nil {
+                        Button(Texts.showScriptButton) { scriptFor = id }
+                            .controlSize(.small)
+                            .help(Texts.showScriptHelp(id))
+                            .accessibilityLabel(Texts.showScriptHelp(id))
+                    }
+                    if let unavailable {
+                        // No dead switch: the tool is not on this Mac (Settings follow detection).
+                        Text(Texts.unavailableLabel(unavailable))
+                            .foregroundStyle(.secondary)
+                            .help(unavailable)
+                    } else {
+                        Toggle(SettingsCatalog[.cleaner(id)].title, isOn: isOn)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                    }
+                }
+            } label: {
+                SettingLabel(.cleaner(id), extraDetail: notes.isEmpty ? nil : notes)
+            }
+        }
+    }
+}
+
+/// The note an update leaves for an existing install: new cleaners are there, and off.
+struct NewCleanersNote: View {
+    let state: AppState
+    let actions: any AppActions
+    let navigation: SettingsNavigation?
+    /// The search row lives in Cleaners; Developer Tools shows the same note without it.
+    var isSearchRow = true
+
+    var body: some View {
+        let ids = Texts.newCleanersToMention(state)
+        if !ids.isEmpty {
+            if isSearchRow {
+                SettingRow(.newCleaners) { note(ids) }
+            } else {
+                note(ids)
+            }
+        }
+    }
+
+    private func note(_ ids: [CleanerID]) -> some View {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "sparkle").foregroundStyle(Color.accentColor)
+                    Text(Texts.newCleanersNote(ids))
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    if let navigation, ids.contains(where: { SettingsCatalog.pane(of: $0) != navigation.pane }) {
+                        Button("Developer Tools…") { navigation.open(.developer) }
+                            .controlSize(.small)
+                    }
+                    Button("Got it") {
+                        var s = state.settings
+                        s.newCleanersNotice = []
+                        actions.updateSettings(s)
+                    }
+                    .controlSize(.small)
+                }
+    }
+}
+
+/// Cleaners pane: macOS data, the Trash and Mole (developer tools have their own pane).
 struct CleanersPane: View {
     let state: AppState
     let actions: any AppActions
@@ -358,62 +450,91 @@ struct CleanersPane: View {
 
     var body: some View {
         Form {
+            if !Texts.newCleanersToMention(state).isEmpty {
+                Section { NewCleanersNote(state: state, actions: actions, navigation: navigation) }
+            }
+            Section(CleanerGroup.system.title) {
+                ForEach(CleanerRegistry.ids(in: .system)) { id in
+                    CleanerSettingRow(id: id, state: state, actions: actions, toolInfo: toolInfo, scriptFor: $scriptFor)
+                }
+            }
             Section {
-                ForEach(CleanerID.allCases) { id in
-                    let unavailable = state.unavailable[id]
-                    let notes = [id.needsRoot ? "needs root helper" : nil,
-                                 id == .orbstack && unavailable == nil
-                                    ? (state.settings.orbMode == .prune ? "keeps volumes" : "full reset, deletes volumes") : nil]
-                        .compactMap { $0 }.joined(separator: " · ")
-                    let isOn = Binding(
-                        get: { state.settings.enabledCleaners.contains(id) },
-                        set: { on in
-                            var s = state.settings
-                            if on { s.enabledCleaners.insert(id) } else { s.enabledCleaners.remove(id) }
-                            actions.updateSettings(SettingsRules.validated(s))
-                        })
-                    SettingRow(.cleaner(id)) {
-                        LabeledContent {
-                            HStack(spacing: 10) {
-                                if toolInfo?.script != nil {
-                                    Button(Texts.showScriptButton) { scriptFor = id }
-                                        .controlSize(.small)
-                                        .help(Texts.showScriptHelp(id))
-                                        .accessibilityLabel(Texts.showScriptHelp(id))
-                                }
-                                if let unavailable {
-                                    // No dead switch: the tool is not on this Mac (Settings follow detection).
-                                    Text(Texts.unavailableLabel(unavailable))
-                                        .foregroundStyle(.secondary)
-                                        .help(unavailable)
-                                } else {
-                                    Toggle(SettingsCatalog[.cleaner(id)].title, isOn: isOn)
-                                        .toggleStyle(.switch)
-                                        .labelsHidden()
-                                }
-                            }
-                        } label: {
-                            SettingLabel(.cleaner(id), extraDetail: notes.isEmpty ? nil : notes)
-                        }
+                ForEach(CleanerRegistry.ids(in: .other)) { id in
+                    CleanerSettingRow(id: id, state: state, actions: actions, toolInfo: toolInfo, scriptFor: $scriptFor)
+                    if id == .trash, SettingsVisibility.isVisible(.trashMinAge, state: state) {
+                        SettingStepper(id: .trashMinAge,
+                                       value: Binding(get: { Double(state.settings.trashMinAgeDays) },
+                                                      set: { v in
+                                                          var s = state.settings
+                                                          s.trashMinAgeDays = Int(v)
+                                                          actions.updateSettings(SettingsRules.validated(s))
+                                                      }),
+                                       range: SettingsRules.trashAgeRange, step: 1,
+                                       format: { "\(Int($0)) days" })
                     }
+                }
+            } header: {
+                Text(CleanerGroup.other.title)
+            } footer: {
+                FormFooter("Cleaners run in this order; Mole runs last. Script… shows what each one runs.")
+            }
+        }
+        .settingsFormStyle()
+        .modifier(ScriptSheet(state: state, toolInfo: toolInfo, navigation: navigation, scriptFor: $scriptFor, pane: .cleaners))
+    }
+}
+
+/// Developer Tools pane: the cleaners of developer tools, each with the tool's own commands.
+struct DeveloperToolsPane: View {
+    let state: AppState
+    let actions: any AppActions
+    var toolInfo: ToolInfo? = nil
+    var navigation: SettingsNavigation? = nil
+    @State private var scriptFor: CleanerID?
+
+    var body: some View {
+        Form {
+            if !Texts.newCleanersToMention(state).isEmpty {
+                Section { NewCleanersNote(state: state, actions: actions, navigation: navigation, isSearchRow: false) }
+            }
+            Section {
+                ForEach(CleanerRegistry.ids(in: .developer)) { id in
+                    CleanerSettingRow(id: id, state: state, actions: actions, toolInfo: toolInfo, scriptFor: $scriptFor)
                 }
             } header: {
                 Text("Included in every clean")
             } footer: {
-                FormFooter("Cleaners run in this order, safest first. Script… shows what each one runs.")
+                VStack(alignment: .leading, spacing: 4) {
+                    FormFooter(Texts.developerToolsFooter(state))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .settingsFormStyle()
-        .sheet(item: $scriptFor) { id in
-            if let script = toolInfo?.script?(id, state.settings) {
-                ScriptViewer(script: script) { scriptFor = nil }
+        .modifier(ScriptSheet(state: state, toolInfo: toolInfo, navigation: navigation, scriptFor: $scriptFor, pane: .developer))
+    }
+}
+
+/// The read-only script viewer of a pane's cleaners, also opened by `--show-script`.
+private struct ScriptSheet: ViewModifier {
+    let state: AppState
+    let toolInfo: ToolInfo?
+    let navigation: SettingsNavigation?
+    @Binding var scriptFor: CleanerID?
+    let pane: SettingsPane
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $scriptFor) { id in
+                if let script = toolInfo?.script?(id, state.settings) {
+                    ScriptViewer(script: script) { scriptFor = nil }
+                }
             }
-        }
-        .onChange(of: navigation?.scriptRequest, initial: true) { _, request in
-            guard let request else { return }
-            scriptFor = request
-            navigation?.scriptRequest = nil
-        }
+            .onChange(of: navigation?.scriptRequest, initial: true) { _, request in
+                guard let request, SettingsCatalog.pane(of: request) == pane else { return }
+                scriptFor = request
+                navigation?.scriptRequest = nil
+            }
     }
 }
 

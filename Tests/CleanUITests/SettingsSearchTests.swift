@@ -29,15 +29,24 @@ final class SettingsSearchTests: XCTestCase {
     }
 
     func testEveryCleanerAndPermissionHasARow() {
-        for c in CleanerID.allCases { XCTAssertEqual(SettingsCatalog[.cleaner(c)].pane, .cleaners) }
+        for c in CleanerID.allCases {
+            XCTAssertNotEqual(SettingID.cleaner(c), .cleanerOther, "\(c) has no row")
+            XCTAssertEqual(SettingID.cleaner(c).cleaner, c)
+            XCTAssertEqual(SettingsCatalog[.cleaner(c)].pane, c.descriptor?.group == .developer ? .developer : .cleaners)
+        }
+        XCTAssertEqual(SettingID.cleaner(CleanerID("someoneElse")), .cleanerOther)
         for p in PermissionID.allCases { XCTAssertEqual(SettingsCatalog[.permission(p)].pane, .permissions) }
     }
 
     // MARK: Matching
 
     func testSearchFindsByTitleKeywordAndDetail() {
-        XCTAssertEqual(SettingsCatalog.search("trash").first?.id, .moleLeaveTrash)
-        XCTAssertEqual(SettingsCatalog.search("TRASH").first?.id, .moleLeaveTrash)
+        XCTAssertEqual(SettingsCatalog.search("trash").first?.id, .cleanerTrash)
+        XCTAssertEqual(SettingsCatalog.search("TRASH").first?.id, .cleanerTrash)
+        XCTAssertTrue(SettingsCatalog.search("trash").map(\.id).contains(.moleLeaveTrash))
+        XCTAssertEqual(SettingsCatalog.search("derived data").first?.id, .cleanerXcode)
+        XCTAssertEqual(SettingsCatalog.search("brew").first?.id, .cleanerHomebrew)
+        XCTAssertEqual(SettingsCatalog.search("trashed").first?.id, .trashMinAge)
         XCTAssertTrue(SettingsCatalog.search("docker").map(\.id).contains(.orbMode))
         XCTAssertTrue(SettingsCatalog.search("docker").map(\.id).contains(.cleanerOrbstack))
         let fullDisk = SettingsCatalog.search("full disk").map(\.id)
@@ -129,7 +138,7 @@ final class SettingsSearchTests: XCTestCase {
 
     func testChoosingAResultOpensItsPaneAndHighlights() {
         let nav = SettingsNavigation()
-        nav.query = "trash"
+        nav.query = "leave the trash"
         XCTAssertTrue(nav.isSearching)
         XCTAssertTrue(nav.activateSelection())
         XCTAssertEqual(nav.pane, .mole)
@@ -188,7 +197,7 @@ final class SettingsSearchTests: XCTestCase {
 
     func testClearingTheSearchRestoresThePaneList() {
         let nav = SettingsNavigation()
-        nav.query = "trash"
+        nav.query = "leave the trash"
         nav.activateSelection()
         nav.clearSearch()
         XCTAssertFalse(nav.isSearching)

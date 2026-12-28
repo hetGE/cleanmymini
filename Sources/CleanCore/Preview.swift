@@ -24,8 +24,13 @@ public struct PreviewResult: Codable, Equatable, Sendable {
     public var bytes: Int64?
     public var bound: PreviewBound
     public var seconds: Double
-    public init(cleaner: CleanerID, outcome: CleanerOutcome, bytes: Int64?, bound: PreviewBound = .about, seconds: Double = 0) {
+    /// Mole removes everything this step would in the same clean, so the step leaves it to Mole
+    /// (`bytes` is 0: the figure is in Mole's).
+    public var leftToMole: Bool = false
+    public init(cleaner: CleanerID, outcome: CleanerOutcome, bytes: Int64?, bound: PreviewBound = .about, seconds: Double = 0,
+                leftToMole: Bool = false) {
         self.cleaner = cleaner; self.outcome = outcome; self.bytes = bytes; self.bound = bound; self.seconds = seconds
+        self.leftToMole = leftToMole
     }
 
     /// Counted in the total: known and not an upper bound.

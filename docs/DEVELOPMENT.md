@@ -2,11 +2,108 @@
 
 A macOS menu bar app (no Dock icon by default; see Settings > General > Show app in) that watches free disk space. When free space stays
 under the threshold (5 GB by default) for two readings, it runs its cleaners in order:
-power log, Apple AI data, pnpm store, OrbStack, and last Mole (if installed). If OrbStack, pnpm or
-Mole look busy (running containers, a docker command, a pnpm install, or for Mole any build:
-xcodebuild, swift-build, cargo, a pnpm/npm/yarn install or build, a Next/Vite dev server…, possibly
-started by an agent), it asks first and offers Clean everything / Skip busy / Not now. The popover
-shows each step as it runs.
+power log, Apple AI data, Xcode, Homebrew, pnpm store, OrbStack, Docker Desktop, Trash, and last Mole
+(each only when its tool is installed; the Trash is opt-in). If a cleaner looks busy (running
+containers or a docker command for OrbStack and Docker Desktop, a pnpm install, a brew command, an
+Xcode or Swift build for Xcode, or for Mole any build: xcodebuild, swift-build, cargo, a
+pnpm/npm/yarn install or build, a Next/Vite dev server…, possibly started by an agent), it asks first
+and offers Clean everything / Skip busy / Not now. The popover shows each step as it runs.
+
+### The cleaner registry
+
+The cleaners are data: `CleanerRegistry.builtIn` (CleanCore `Registry.swift`) lists each one's id,
+title, short name, subtitle, SF Symbol, group (System, Developer tools, Other), required tool, whether
+part of it runs as root, how it runs and previews (`CleanerKind`: an embedded script with `--yes` /
+`--dry-run`, script plus root helper, root helper only, built in, or Mole), its busy rule
+(`BusyRule`, evaluated by `ActivityClassifier`), the piles it removes (for "one owner per pile"), and
+its defaults. The order of the list is the run order. The popover, Settings, the welcome, the
+coordinator, the log window, history and `--print-status` iterate over it; the runner switches over
+`CleanerKind`, not over ids.
+
+`CleanerID` is a string (`"xcode"`), encoded exactly as the 0.1–0.3 enum was. An id the registry does
+not know (a newer version's cleaner, or a user-defined one later) still decodes in settings and
+history and round-trips; it is never run. Command-line flags take only known ids (`CleanerID(known:)`).
+A cleaner's Settings row is `SettingID.cleaner(id)` (`cleaner` + the id with a capital letter);
+ids without a row map to `cleanerOther`. Last logs are stored as `logs/<id>.json`.
+
+**New cleaners and existing installs.** A new install's `Settings()` has every cleaner on except the
+Trash (`onByDefault`); a cleaner whose tool is missing stays unavailable whatever the switch says, so
+in effect a new install cleans with the tools it found. An install that existed before 0.4 is told
+apart by its saved settings: their `knownCleaners` (saved since 0.1.x; a blob without it knew the
+original four) lacks the new ids. The decoder turns those cleaners off (Mole, which predates this
+rule, is still turned on, `onForExistingInstalls`) and puts them in `newCleanersNotice`. An install
+that cleaned but never saved settings (history, nothing in defaults) gets the same through
+`Coordinator.migrated` (`Settings.applyUpgradeDefaults`). The note "New: Xcode, Homebrew and Trash
+cleaners. They are off until you turn them on." shows in the panel (Review… opens Settings) and at the
+top of Settings › Cleaners and Developer Tools, for the announced cleaners that can run here and are
+still off; Got it / the ✕ / switching one on clears it. Fixture tests decode 0.1, 0.2 and 0.3 blobs.
+
+### One owner per pile
+
+Mole (checked against Mole 1.78's installed scripts and a `mo clean --dry-run` on this Mac; it runs
+as you without a terminal, so it skips its sudo-only section) already cleans some of what the
+developer cleaners do:
+
+| Pile | Mole removes it? | Owner in CleanMyMini |
+|---|---|---|
+| npm cache (`npm cache clean --force`, `~/.npm/_cacache`, `_logs`) | Yes | Mole (no app step) |
+| pnpm | Partly: `pnpm store prune` and `~/Library/Caches/pnpm/metadata*` | pnpm step (it deletes the whole store and cache; Mole finds them already gone) |
+| pip, uv, Bun, Yarn v1 caches | Yes (`pip3 cache purge`, `uv cache prune`, `bun pm cache rm`, `~/Library/Caches/Yarn`) | Mole (no app step) |
+| Xcode derived data | Yes, all of it, only while Xcode and builds are not running | Mole when on; else the Xcode step |
+| Unavailable simulators (`xcrun simctl delete unavailable`) | Yes | Mole when on; else the Xcode step |
+| Device support (`~/Library/Developer/Xcode/*DeviceSupport`) | Yes, keeps the two newest by date | Mole when on; else the Xcode step |
+| Simulator caches (`~/Library/Developer/CoreSimulator/Caches`) | Yes, while no simulator runs | Mole when on; else the Xcode step |
+| Xcode Archives, available simulators | No (Mole only lists them) | Nobody: never removed |
+| Homebrew (`brew cleanup`, `~/Library/Caches/Homebrew/downloads`) | Yes: `brew cleanup --prune=30` at most once a week, and the downloads | Mole when on; else the Homebrew step (`brew cleanup --prune=all`) |
+| Docker build cache | Partly: `docker builder prune --filter until=168h`, only for the current docker context and only while its engine runs | Mole when on and the context is Docker Desktop; else the Docker Desktop step (`docker builder prune -af`) |
+| Docker images, containers, networks | Only dangling images (`docker image prune -f`) | Docker Desktop step (`docker system prune -af`) |
+| OrbStack data | Partly (build cache and dangling images when OrbStack is the context and runs) | OrbStack step, unchanged |
+| Trash | Yes: empties all of it | The Trash step (old items only) while "Leave the Trash alone" is on; Mole when it is off |
+
+The rule: when Mole is installed **and** on, a pile of an app step that Mole also removes is left to
+Mole (`CleanerPile.mole`, `CleanerRegistry.pilesLeftToMole`): the script gets `--skip <pile>`, the
+preview says "Mole handles this", and a step whose every pile goes to Mole does not run at all
+(outcome skipped "Mole handles this", estimate 0, not a reason to ask when its tool is busy). With
+Mole off or missing, the app's steps do everything. The 0.3 cleaners (pnpm, OrbStack) keep their
+behaviour: their piles are wider than Mole's narrower commands. `RegistryTests.testNoPileHasTwoOwnersInAnyRun`
+checks every combination of cleaners, Mole on or off and both Trash settings: no path or command is
+claimed by two steps of one run. Mole keeps running last.
+
+### The new cleaners (0.4)
+
+All run as you, never through the root helper, with the tool's own commands where there is one.
+
+- **Xcode** (`clean_xcode.sh`): `derived-data` (`~/Library/Developer/Xcode/DerivedData/*`),
+  `unavailable-simulators` (`xcrun simctl delete unavailable`; when `xcode-select` points at the
+  Command Line Tools the script uses Xcode's own `simctl`), `device-support` (per
+  `<platform> DeviceSupport` folder the two newest OS versions are kept, and any folder changed in the
+  last 90 days; the rest goes), `simulator-caches` (`~/Library/Developer/CoreSimulator/Caches/*`, kept
+  while Simulator or any simulator runs). Archives, Products, available simulators and UserData are
+  never touched (the script refuses paths outside `~/Library/Developer` and anything under Archives).
+  Preview: sizes of each pile and the unavailable simulators (`xcrun simctl list devices unavailable`).
+  Busy while `xcodebuild`, `swift-build`, `swift-frontend`, `swiftc`, `clang`, `ld`, `actool`,
+  `ibtool` or `xctest` runs.
+- **Homebrew** (`clean_brew.sh`): `brew cleanup --prune=all` (old versions, stale locks, every cached
+  download; nothing is uninstalled, no autoremove, no update). Preview: `brew cleanup --prune=all
+  --dry-run`, figure from Homebrew's own "would free approximately" (1024-based). Busy while a `brew`
+  command runs.
+- **Docker Desktop** (`clean_docker.sh`): only when the Docker Desktop app is installed and its engine
+  already answers at `~/.docker/run/docker.sock` (never started); every command goes to that socket
+  with Docker Desktop's own `docker`, so OrbStack is never touched. `docker system prune -af` and
+  `docker builder prune -af`; volumes never. With the build cache left to Mole it runs `container
+  prune`, `image prune -a` and `network prune` instead (system prune would take the cache), and if
+  the current docker context is not Docker Desktop (Mole would not reach it) it prunes the cache
+  itself. Preview: `docker system df` (volumes not counted). Busy while Docker Desktop runs containers
+  (the probe asks its socket, only while `com.docker.backend` runs) or a docker command is in flight.
+- **Trash** (built in, `TrashSweeper` in CleanRunner `TrashCleaner.swift`): off by default
+  (Settings › Cleaners; age 7–365 days, default 30). Only items directly in `~/.Trash`. When an item
+  went to the Trash is the later of its `NSURLAddedToDirectoryDateKey` (APFS records it when an item
+  is moved into a folder) and its `ctime` (the move sets it too); an item with neither date is kept,
+  each is checked again just before removal, and links are removed as links. Limits: Trash folders on
+  other volumes are not looked at; on a file system without added dates only `ctime` counts; touching
+  an item in the Trash (renaming, tagging) starts its count again. Listing the Trash needs Full Disk
+  Access for the app; without it the preview and the step fail with that reason. It never touches
+  Mole's whitelist: "Leave the Trash alone" keeps working as before.
 
 ### Preview and the first clean
 
@@ -25,6 +122,10 @@ A preview is kept in memory only: never in the history, never replacing a cleane
 | pnpm store | `clean_pnpm.sh --all --dry-run` (`pnpm store path`, `pnpm cache path`, `du`) | about |
 | OrbStack | `clean_orb.sh [--prune] --dry-run`: OrbStack's files with sizes; while it runs, `docker system df` and `orbctl list` | about; "up to" in prune mode while OrbStack is stopped |
 | Mole | `mo clean --dry-run`, with the same Trash protection as a run | at least |
+| Xcode | `clean_xcode.sh [--skip …] --dry-run` (du, stat, `xcrun simctl list devices unavailable`) | about |
+| Homebrew | `clean_brew.sh --dry-run` (`brew cleanup --prune=all --dry-run`) | about |
+| Docker Desktop | `clean_docker.sh [--skip build-cache] --dry-run` (`docker system df` at Docker Desktop's socket, only while it runs) | about |
+| Trash | the Trash step's listing (oldest first, with dates and sizes) | about |
 
 The scripts' `--dry-run` never starts, stops or quits anything and runs while a tool is busy (the busy
 reason is noted in the log). Each ends with one line `Would free: about|at least|up to <size> (<n> KB)`,
@@ -120,7 +221,11 @@ SIGN_IDENTITY="Apple Development: …" tools/build-app.sh   # choose an identity
 Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`. The shipped scripts' previews also run there,
 in a sandbox (temporary HOME, fake `orbctl`/`docker`/`pnpm` that answer only read-only questions).
 `CLEANMYMINI_REAL_PREVIEW=1 swift test --filter RealPreviewTests` runs the real previews of pnpm,
-OrbStack (both modes) and Mole on this Mac; they only read.
+OrbStack (both modes) and Mole on this Mac; they only read. `--filter RealNewPreviewTests` does the
+same for Xcode, Homebrew, Docker Desktop and the Trash (with Mole treated as off, so every pile is
+listed). The new scripts' destructive paths are tested only in a sandbox (`NewEmbeddedScriptTests`):
+a temporary HOME with fake `xcrun`, `brew`, `docker` and `pgrep` that record every call that would
+change something.
 
 App icon: `Resources/AppIcon.icns` is generated and checked in. Regenerate it with
 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview-dir]`.
@@ -242,7 +347,10 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
 | `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
 | `--dry-run-unavailable mole` | Dry run only: these cleaners report "not installed" and are hidden. |
-| `--settings-tab cleaners` | Dry run only: the Settings window opens on that pane: `general`, `disk`, `automatic`, `cleaners`, `appleAI`, `orbstack`, `mole`, `permissions`, `history`, `about` (case-insensitive). |
+| `--settings-tab cleaners` | Dry run only: the Settings window opens on that pane: `general`, `disk`, `automatic`, `cleaners`, `developer`, `appleAI`, `orbstack`, `mole`, `permissions`, `history`, `about` (case-insensitive). |
+| `--cleaners defaults\|all\|none\|xcode,trash,…` | Dry run only: the cleaners switched on when the dry run starts (kept in the dry-run suite); `defaults` is a new install's set. |
+| `--new-cleaners-note all\|none\|xcode,homebrew,…` | Dry run only: stage the note an update shows for new cleaners it left off (as after an upgrade from 0.3); `all` is the four of 0.4. |
+| `--mole-leave-trash on\|off` | Dry run only: Mole's "Leave the Trash alone" setting the dry run starts with. |
 | `--settings-search trash` | Dry run only: the Settings sidebar search starts with this text. |
 | `--settings-reveal moleLeaveTrash` | Dry run only: shortly after the first `--open-window`, open that setting's pane and highlight its row (held 30 s for screenshots). Names are the `SettingID` cases in `Sources/CleanUI/SettingsCatalog.swift`. |
 | `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. |
@@ -263,7 +371,8 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 ## Where things live
 
 - Settings: user defaults of `com.hetge.CleanMyMini`, key `CleanMyMini.settings.v1` (JSON; 0.2 added
-  `cleaningReviewed`; a missing `orbMode` means the full reset); the menu bar
+  `cleaningReviewed`; 0.4 added `trashMinAgeDays` and `newCleanersNotice`; a missing `orbMode` means the
+  full reset; cleaner ids are strings, unknown ones are kept); the menu bar
   icon's Mac: key `iconDevice` (`auto`, `mini`, `studio`, `macbook`, `imac`); App icon style: key
   `iconStyle` (`auto`, `light`, `dark`); Show app in: key `showIn` (`both`, `menubar`, `dock`). Unknown
   values read as the default (Automatic; Menu bar only). Dry runs keep all three in `com.hetge.CleanMyMini.dryrun`.
@@ -283,13 +392,13 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 ## Screenshots
 
 The README images in `docs/images/` (`popover-light`, `popover-dark`, `cleaning`, `ask`, `log`,
-`preview`, `script`, `settings-general`, `settings-cleaners`, `settings-orbstack`, `settings-permissions`,
-`about`, `welcome`; not the `icon-*.gif`) come from
+`preview`, `script`, `settings-general`, `settings-cleaners`, `settings-developer`, `settings-orbstack`,
+`settings-permissions`, `about`, `welcome`; not the `icon-*.gif`) come from
 dry-run instances of the debug build, one window each, captured by window id (`screencapture -l -o`, no
 shadow) and rewritten as 256-colour sRGB PNGs by `tools/quantize-png.swift`:
 
 ```
-tools/screenshots.sh                 # build (debug), then capture all thirteen
+tools/screenshots.sh                 # build (debug), then capture all fourteen
 tools/screenshots.sh --no-build ask  # recapture some, by name
 ```
 
@@ -299,9 +408,10 @@ whatever is behind it). Two dry-run-only flags exist for it:
 
 | Flag | Effect |
 |---|---|
-| `--simulate-estimates powerlog=1.5,appleAI=2.3,pnpm=3.8,orbstack=7.2` | Dry run only: these cleaners show that estimate (GB, decimal) instead of measuring this Mac; with `--simulate-free-gb` the free space rises by it after the step. |
+| `--simulate-estimates powerlog=1.5,appleAI=2.3,xcode=9.4,pnpm=3.8,orbstack=7.2` | Dry run only: these cleaners show that estimate (GB, decimal) instead of measuring this Mac; with `--simulate-free-gb` the free space rises by it after the step. |
 | `--dry-run-hold appleAI` | Dry run only: that cleaner pauses 60 s after its first output line (a step in progress). |
 
 `--appearance` also sets the popover's appearance (NSPopover otherwise follows the menu bar), and
-The script fakes detection (`--detect xcode,homebrew,pnpm,npm,orbstack,mole`), so the images do not depend
-on what is installed on the Mac that takes them. `--probe-busy` reasons are worded like the real probe's ("pnpm install is running, started by Claude Code.").
+The script fakes detection (`--detect xcode,homebrew,pnpm,npm,orbstack,docker,mole`) and starts with a new
+install's cleaners (`--cleaners defaults --new-cleaners-note none`), so the images do not depend on what is
+installed on the Mac that takes them or on earlier dry runs. `--probe-busy` reasons are worded like the real probe's ("pnpm install is running, started by Claude Code.").

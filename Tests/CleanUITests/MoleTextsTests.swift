@@ -44,13 +44,16 @@ final class MoleTextsTests: XCTestCase {
         var steps: [CleanerID: StepStatus] = [:]
         for c in CleanerID.allCases { steps[c] = .done(freedBytes: 0) }
         steps[.mole] = .running
+        XCTAssertTrue(Texts.stepPosition(of: .mole, steps: steps) == (CleanerID.allCases.count, CleanerID.allCases.count))
+        for c in [CleanerID.xcode, .homebrew, .docker, .trash] { steps[c] = nil }
         XCTAssertTrue(Texts.stepPosition(of: .mole, steps: steps) == (5, 5))
         XCTAssertEqual(Texts.rowTrailing(status: .running, estimate: nil, mode: .cleaning, stepNumber: 5, stepCount: 5).text, "Step 5 of 5")
     }
 
     func testVisibleCleaners() {
         XCTAssertEqual(Texts.visibleCleaners([:]), CleanerID.allCases)
-        XCTAssertEqual(Texts.visibleCleaners([.mole: "Mole is not installed"]), [.powerlog, .appleAI, .pnpm, .orbstack])
+        XCTAssertEqual(Texts.visibleCleaners([.mole: "Mole is not installed"]),
+                       [.powerlog, .appleAI, .xcode, .homebrew, .pnpm, .orbstack, .docker, .trash])
     }
 
     func testToolFigure() {

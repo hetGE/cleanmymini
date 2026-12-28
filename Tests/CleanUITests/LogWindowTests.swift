@@ -185,7 +185,7 @@ final class LogWindowModelTests: XCTestCase {
 
     func testSelectionFollowsTheRunningStageUntilAPick() {
         let old = UUID(), run = UUID()
-        let all = CleanerID.allCases
+        let all: [CleanerID] = [.powerlog, .appleAI, .pnpm, .orbstack, .mole]
         var logs: [CleanerID: CleanerLog] = [
             .powerlog: log(.powerlog, run, at: 100, outcome: nil),
             .appleAI: log(.appleAI, old, at: 0), .pnpm: log(.pnpm, old, at: 1), .orbstack: log(.orbstack, old, at: 2),

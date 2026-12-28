@@ -34,7 +34,8 @@ final class DetectionCoordinatorTests: XCTestCase {
         await c.refreshEstimatesNow()
         XCTAssertEqual(state.detected, Detected())
         XCTAssertEqual(state.unavailable, [.pnpm: "pnpm is not installed", .orbstack: "OrbStack is not installed",
-                                           .mole: "Mole is not installed"])
+                                           .mole: "Mole is not installed", .xcode: "Xcode is not installed",
+                                           .homebrew: "Homebrew is not installed", .docker: "Docker Desktop is not installed"])
         XCTAssertEqual(Set(runner.estimateCalls.value), [.powerlog, .appleAI], "unavailable cleaners are never estimated")
     }
 
@@ -43,7 +44,8 @@ final class DetectionCoordinatorTests: XCTestCase {
                                      .orbstack: DetectedTool(tool: .orbstack, app: "/Applications/OrbStack.app")])
         let (c, state, _) = makeCoordinator(found)
         await c.refreshAvailability()
-        XCTAssertEqual(state.unavailable, [.mole: "Mole is not installed"])
+        XCTAssertEqual(state.unavailable, [.mole: "Mole is not installed", .xcode: "Xcode is not installed",
+                                           .homebrew: "Homebrew is not installed", .docker: "Docker Desktop is not installed"])
     }
 
     func testRunnerReasonWins() async {

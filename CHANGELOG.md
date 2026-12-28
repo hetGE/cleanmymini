@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (build 4) — More dust to find
+
+- New cleaners, each with a preview, a busy check and Show script, running as you with the tool's own
+  commands: Xcode (derived data, unavailable simulators, old device support, simulator caches; never
+  Archives), Homebrew (`brew cleanup --prune=all`) and Docker Desktop (unused images and build cache,
+  only while it already runs; never volumes). They appear only when their tool is installed.
+- Trash: removes only items that went to the Trash more than 30 days ago (you choose the age). Off by
+  default; needs Full Disk Access.
+- One owner per pile: while Mole is on, the app leaves to Mole what Mole already removes (derived
+  data, simulators, device support, Homebrew's cleanup, Docker's build cache) and says "Mole handles
+  this", so nothing is cleaned twice.
+- Updating from 0.3 or earlier: the new cleaners start off, and the panel and Settings mention them
+  once. New installs get them on for the tools found (the Trash stays opt-in).
+- Settings has a Developer Tools pane, the Trash age sits under Cleaners, and with many cleaners the
+  panel switches to one-line rows. Cleaners are now described by a registry (groundwork for 0.5).
+
 ## 0.3.0 (build 3) — Hello, Mac
 
 - Welcome: on a new install a short four-step welcome looks at what is on the Mac, switches on the

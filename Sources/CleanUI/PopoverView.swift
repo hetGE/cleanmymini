@@ -21,6 +21,8 @@ public struct PopoverView: View {
     var openSettings: () -> Void
     /// Called by the permissions notice. The scene injects one that opens the permissions window.
     var openPermissions: () -> Void
+    /// Opens Settings on a pane (the new-cleaners note).
+    var openSettingsPane: (SettingsPane) -> Void
     /// Called by the log box's expand button (nil cleaner: follow the run) and the rows' log buttons.
     var openLog: (LogWindowRequest) -> Void
     /// Called by the power button. The app passes `NSApp.terminate(nil)`.
@@ -30,6 +32,7 @@ public struct PopoverView: View {
     public init(state: AppState, actions: any AppActions,
                 openSettings: @escaping () -> Void = {},
                 openPermissions: @escaping () -> Void = {},
+                openSettingsPane: @escaping (SettingsPane) -> Void = { _ in },
                 openLog: @escaping (LogWindowRequest) -> Void = { _ in },
                 quit: @escaping () -> Void = {},
                 ui: PopoverUIState = PopoverUIState()) {
@@ -37,6 +40,7 @@ public struct PopoverView: View {
         self.actions = actions
         self.openSettings = openSettings
         self.openPermissions = openPermissions
+        self.openSettingsPane = openSettingsPane
         self.openLog = openLog
         self.quit = quit
         self.ui = ui
@@ -52,6 +56,10 @@ public struct PopoverView: View {
     private var visible: [CleanerID] { Texts.visibleCleaners(state.unavailable) }
     private var level: DiskLevel { DiskLevel.of(state.disk, settings: state.settings) }
     private var enabledVisible: [CleanerID] { visible.filter(state.settings.enabledCleaners.contains) }
+    /// With many cleaners the rows drop their second line (it moves to the tooltip), so the panel
+    /// stays usable on a small display.
+    private var compact: Bool { visible.count > Self.compactAbove }
+    static let compactAbove = 6
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -143,6 +151,28 @@ public struct PopoverView: View {
             Notice(systemImage: "eye", tint: .blue,
                    text: state.settings.autoCleanEnabled ? Texts.firstPreviewNotice : Texts.firstPreviewNoticeManual) { EmptyView() }
         }
+        let newCleaners = Texts.newCleanersToMention(state)
+        if !newCleaners.isEmpty {
+            Notice(systemImage: "sparkle", tint: .blue, text: Texts.newCleanersNote(newCleaners)) {
+                HStack(spacing: 4) {
+                    Button("Review…") {
+                        openSettingsPane(newCleaners.contains { SettingsCatalog.pane(of: $0) == .developer } ? .developer : .cleaners)
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                    Button {
+                        var s = state.settings
+                        s.newCleanersNotice = []
+                        actions.updateSettings(s)
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
+                }
+            }
+        }
 
         VStack(spacing: 0) {
             ForEach(visible) { id in
@@ -181,12 +211,14 @@ public struct PopoverView: View {
         let showResults = Texts.hasResults(state.steps)
         let shown = showResults ? status : .idle
         let lowerBound = Texts.estimateIsLowerBound(id)
-        let trailing = Texts.rowTrailing(status: shown, estimate: state.estimates[id], mode: .monitoring,
-                                         estimateIsLowerBound: lowerBound)
+        let toMole = shown == .idle && state.entirelyLeftToMole(id)
+        let trailing = toMole ? RowTrailing(Texts.moleHandlesThis, .secondary)
+            : Texts.rowTrailing(status: shown, estimate: state.estimates[id], mode: .monitoring,
+                                estimateIsLowerBound: lowerBound)
         let hasLog = state.logs[id] != nil
         let help = Texts.rowHelp(shown) ?? (lowerBound && shown == .idle && state.estimates[id] != nil ? Texts.moleEstimateHelp : nil)
         return CleanerRow(id: id, trailing: enabled ? trailing : RowTrailing("off", .secondary),
-                          help: enabled ? help : nil, subtitle: Texts.subtitle(id, settings: state.settings)) {
+                          help: enabled ? help : nil, subtitle: Texts.subtitle(id, state: state), compact: compact) {
             HStack(spacing: 2) {
                 // The space is kept when there is no log, so rows line up.
                 Button {
@@ -272,10 +304,14 @@ public struct PopoverView: View {
         VStack(spacing: 0) {
             ForEach(visible) { id in
                 let status = report.busy.contains(id) ? .held(report.reasons[id] ?? "") : (state.steps[id] ?? .idle)
-                CleanerRow(id: id, trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking),
-                           subtitle: Texts.subtitle(id, settings: state.settings)) {
+                let enabled = state.settings.enabledCleaners.contains(id)
+                CleanerRow(id: id, trailing: enabled || status != .idle
+                               ? Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking)
+                               : RowTrailing("off", .secondary),
+                           subtitle: Texts.subtitle(id, state: state), compact: compact) {
                     EmptyView()
                 }
+                .opacity(enabled || status != .idle ? 1 : 0.45)
                 if id != visible.last { Divider().padding(.leading, 30) }
             }
         }
@@ -314,7 +350,7 @@ public struct PopoverView: View {
                            trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .cleaning,
                                                        stepNumber: pos.number, stepCount: pos.count),
                            running: status == .running,
-                           subtitle: Texts.subtitle(id, settings: state.settings)) { EmptyView() }
+                           subtitle: Texts.subtitle(id, state: state), compact: compact) { EmptyView() }
                     .opacity(status == .idle ? 0.45 : 1)
                 if id != visible.last { Divider().padding(.leading, 30) }
             }
@@ -367,6 +403,8 @@ struct CleanerRow<Accessory: View>: View {
     var help: String? = nil
     /// The line under the title; nil = the cleaner's own subtitle.
     var subtitle: String? = nil
+    /// One line per row: the subtitle becomes the title's tooltip.
+    var compact: Bool = false
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -376,9 +414,12 @@ struct CleanerRow<Accessory: View>: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(id.title).font(.callout.weight(.medium))
-                Text(subtitle ?? id.subtitle).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .help(compact ? (subtitle ?? id.subtitle) : "")
+                if !compact {
+                    Text(subtitle ?? id.subtitle).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 6)
             if running {
@@ -394,17 +435,11 @@ struct CleanerRow<Accessory: View>: View {
             accessory()
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 7)
+        .padding(.vertical, compact ? 5 : 7)
     }
 
     static func icon(_ id: CleanerID) -> String {
-        switch id {
-        case .powerlog: "bolt.horizontal"
-        case .appleAI: "sparkles"
-        case .pnpm: "shippingbox"
-        case .orbstack: "cube.transparent"
-        case .mole: "wand.and.sparkles"
-        }
+        id.descriptor?.symbol ?? "gearshape"
     }
 
     static func color(_ style: RowTrailing.Style) -> Color {

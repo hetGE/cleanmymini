@@ -112,8 +112,38 @@ public struct ActivityClassifier: Sendable {
         let args = p.args
         guard Self.dockerNames.contains(p.executableName) else { return false }
         if p.command.contains("/OrbStack.app/") { return false }      // OrbStack's own helpers
-        if Array(args.dropFirst()) == ["ps", "-q"] { return false }    // the probe's own call
+        if p.command.contains("/Docker.app/Contents/MacOS/") { return false }  // Docker Desktop's own helpers
+        if Array(args.suffix(2)) == ["ps", "-q"] { return false }       // the probe's own calls
         return true
+    }
+
+    /// Docker Desktop's engine side is up (its backend runs only while Docker Desktop does).
+    public func isDockerDesktopBackend(_ p: ProcessEntry) -> Bool {
+        p.executableName == "com.docker.backend" || p.command.contains("/Docker.app/Contents/MacOS/com.docker.backend")
+    }
+
+    /// Compile jobs and build tools that Xcode or SwiftPM run while building.
+    static let xcodeBuildExecutables: Set<String> = [
+        "xcodebuild", "swift-build", "swift-frontend", "swiftc", "clang", "clang++", "ld", "actool", "ibtool", "xctest",
+    ]
+
+    /// "xcodebuild", "swift-build"… when this process is part of an Xcode or Swift build.
+    public func xcodeBuildDescription(_ p: ProcessEntry) -> String? {
+        let name = p.executableName
+        return Self.xcodeBuildExecutables.contains(name) ? name : nil
+    }
+
+    /// A Homebrew command (the `brew` launcher, or the Ruby process it hands over to).
+    public func isBrew(_ p: ProcessEntry) -> Bool { brewArguments(p) != nil }
+
+    /// The arguments of a brew command (after `brew`, `brew.sh` or `brew.rb`), or nil.
+    func brewArguments(_ p: ProcessEntry) -> [String]? {
+        let args = p.args
+        if p.executableName == "brew" { return Array(args.dropFirst()) }
+        if let i = args.firstIndex(where: { $0.hasSuffix("/Library/Homebrew/brew.sh") || $0.hasSuffix("/Library/Homebrew/brew.rb") }) {
+            return Array(args[(i + 1)...])
+        }
+        return nil
     }
 
     public func isOrbStackVMManager(_ p: ProcessEntry) -> Bool {
@@ -233,7 +263,8 @@ public struct ActivityClassifier: Sendable {
     // MARK: Classification
 
     public func classify(orbStackRunning: Bool, runningContainers: Int,
-                         processes: [ProcessEntry], secondsSinceUserInput: Double?) -> ActivityReport {
+                         processes: [ProcessEntry], secondsSinceUserInput: Double?,
+                         dockerDesktopContainers: Int = 0) -> ActivityReport {
         let table = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         var r = ActivityReport()
         r.orbStackRunning = orbStackRunning || processes.contains(where: isOrbStackVMManager)
@@ -241,7 +272,15 @@ public struct ActivityClassifier: Sendable {
         r.secondsSinceUserInput = secondsSinceUserInput
 
         var builds: [ProcessSummary] = []
+        var xcodeBuilds: [ProcessSummary] = []
+        var brews: [ProcessSummary] = []
         for p in processes {
+            if let build = xcodeBuildDescription(p) {
+                xcodeBuilds.append(ProcessSummary(pid: p.pid, command: build, startedBy: startedBy(p, table: table)))
+            }
+            if let rest = brewArguments(p) {
+                brews.append(ProcessSummary(pid: p.pid, command: Self.shortCommand(p, rest: rest, name: "brew"), startedBy: startedBy(p, table: table)))
+            }
             if let build = buildDescription(p) {
                 builds.append(ProcessSummary(pid: p.pid, command: build, startedBy: startedBy(p, table: table)))
             }
@@ -267,19 +306,40 @@ public struct ActivityClassifier: Sendable {
         let found = Set(processes.compactMap(agentName(for:)))
         r.agentSessions = agents.map(\.name).filter { found.contains($0) }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
 
-        if r.runningContainers > 0 || !r.dockerCommands.isEmpty {
-            r.busy.insert(.orbstack)
-            r.reasons[.orbstack] = Self.orbReason(containers: r.runningContainers, docker: r.dockerCommands)
-        }
-        if !r.pnpmInstalls.isEmpty {
-            r.busy.insert(.pnpm)
-            r.reasons[.pnpm] = Self.pnpmReason(r.pnpmInstalls)
-        }
-        // Mole deletes developer caches (DerivedData, SwiftPM, npm, uv …): busy while a build runs.
-        // An agent session on its own is not a reason, as for pnpm and OrbStack.
-        if !builds.isEmpty {
-            r.busy.insert(.mole)
-            r.reasons[.mole] = Self.buildReason(builds)
+        let xcodePIDs = Set(xcodeBuilds.map(\.pid))
+        xcodeBuilds.removeAll { b in Self.hasAncestor(b.pid, in: xcodePIDs, table: table) }
+        let brewPIDs = Set(brews.map(\.pid))
+        brews.removeAll { b in Self.hasAncestor(b.pid, in: brewPIDs, table: table) }
+        let dockerDesktopUp = processes.contains(where: isDockerDesktopBackend)
+
+        // Each cleaner's busy rule (CleanerRegistry), with one sentence for the user.
+        for d in CleanerRegistry.builtIn {
+            let reason: String?
+            switch d.busy {
+            case .none:
+                reason = nil
+            case .orbStack:
+                reason = r.runningContainers > 0 || !r.dockerCommands.isEmpty
+                    ? Self.orbReason(containers: r.runningContainers, docker: r.dockerCommands) : nil
+            case .pnpmInstall:
+                reason = r.pnpmInstalls.isEmpty ? nil : Self.pnpmReason(r.pnpmInstalls)
+            case .anyBuild:
+                // Mole deletes developer caches (DerivedData, SwiftPM, npm, uv …): busy while a build runs.
+                // An agent session on its own is not a reason, as for pnpm and OrbStack.
+                reason = builds.isEmpty ? nil : Self.buildReason(builds)
+            case .xcodeBuild:
+                reason = xcodeBuilds.isEmpty ? nil : Self.buildReason(xcodeBuilds)
+            case .brewRunning:
+                reason = brews.isEmpty ? nil : Self.buildReason(brews)
+            case .dockerDesktop:
+                // A docker command may talk to either engine; while Docker Desktop runs it counts here too.
+                reason = dockerDesktopContainers > 0 || (dockerDesktopUp && !r.dockerCommands.isEmpty)
+                    ? Self.dockerDesktopReason(containers: dockerDesktopContainers, docker: r.dockerCommands) : nil
+            }
+            if let reason {
+                r.busy.insert(d.id)
+                r.reasons[d.id] = reason
+            }
         }
         return r
     }
@@ -309,6 +369,14 @@ public struct ActivityClassifier: Sendable {
         let cmd = docker.first?.command ?? "docker"
         let base = docker.count == 1 ? "\"\(cmd)\" is running" : "\(docker.count) docker commands are running"
         return by.map { "\(base), started by \($0)." } ?? "\(base)."
+    }
+
+    static func dockerDesktopReason(containers: Int, docker: [ProcessSummary]) -> String {
+        if containers > 0 {
+            let base = containers == 1 ? "1 container is running" : "\(containers) containers are running"
+            return byClause(docker).map { "\(base), started by \($0)." } ?? "\(base) in Docker Desktop."
+        }
+        return orbReason(containers: 0, docker: docker)
     }
 
     static func pnpmReason(_ installs: [ProcessSummary]) -> String {

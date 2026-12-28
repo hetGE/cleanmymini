@@ -236,13 +236,20 @@ private struct WelcomeFound: View {
                     Text(Texts.welcomeLooking).foregroundStyle(.secondary)
                 }
             }
-            VStack(spacing: 0) {
-                ForEach(Array(CleanerID.allCases.enumerated()), id: \.element) { i, id in
-                    if i > 0 { Divider().padding(.leading, 40) }
+            // Two columns of the cleaners that can run here; the others are named underneath.
+            let runnable = CleanerID.allCases.filter { state.unavailable[$0] == nil }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 8) {
+                ForEach(runnable) { id in
                     WelcomeCleanerRow(state: state, actions: actions, id: id)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.5)))
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.5)))
+            if let missing = Texts.welcomeNotInstalled(state) {
+                Text(missing)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -261,44 +268,38 @@ private struct ToolChip: View {
     }
 }
 
-/// A cleaner with its switch, or "Not installed" when its tool is missing.
+/// A cleaner that can run here, with its switch (its subtitle is the tooltip).
 private struct WelcomeCleanerRow: View {
     let state: AppState
     let actions: any AppActions
     let id: CleanerID
 
     var body: some View {
-        let unavailable = state.unavailable[id]
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Image(systemName: CleanerRow<EmptyView>.icon(id))
                 .foregroundStyle(.secondary)
                 .frame(width: 20)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(id.title).font(.callout.weight(.medium))
-                Text(id.subtitle).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(id.title).font(.callout.weight(.medium)).lineLimit(1)
+                Text(Texts.welcomeCleanerDetail(id, state: state)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer(minLength: 8)
-            if let unavailable {
-                Text(Texts.unavailableLabel(unavailable))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                Toggle(id.title, isOn: Binding(
-                    get: { state.settings.enabledCleaners.contains(id) },
-                    set: { on in
-                        var s = state.settings
-                        if on { s.enabledCleaners.insert(id) } else { s.enabledCleaners.remove(id) }
-                        actions.updateSettings(SettingsRules.validated(s))
-                    }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .controlSize(.small)
-            }
+            .help(Texts.subtitle(id, settings: state.settings))
+            Spacer(minLength: 6)
+            Toggle(id.title, isOn: Binding(
+                get: { state.settings.enabledCleaners.contains(id) },
+                set: { on in
+                    var s = state.settings
+                    if on { s.enabledCleaners.insert(id) } else { s.enabledCleaners.remove(id) }
+                    if on, s.newCleanersNotice.contains(id) { s.newCleanersNotice = [] }
+                    actions.updateSettings(SettingsRules.validated(s))
+                }))
+            .toggleStyle(.switch)
+            .labelsHidden()
+            .controlSize(.small)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .opacity(unavailable == nil ? 1 : 0.75)
+        .padding(.vertical, 6)
     }
 }
 
@@ -418,21 +419,22 @@ private struct WelcomePreview: View {
                 Spacer(minLength: 0)
             }
             if let run {
-                VStack(spacing: 0) {
-                    ForEach(Array(run.cleaners.enumerated()), id: \.element) { i, c in
-                        if i > 0 { Divider().padding(.leading, 40) }
-                        HStack(spacing: 10) {
+                // Two columns, so nine cleaners fit as well as five.
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 6) {
+                    ForEach(run.cleaners) { c in
+                        HStack(spacing: 8) {
                             Image(systemName: CleanerRow<EmptyView>.icon(c))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 20)
                                 .accessibilityHidden(true)
-                            Text(c.title).font(.callout)
-                            Spacer()
+                            Text(c.title).font(.callout).lineLimit(1)
+                            Spacer(minLength: 4)
                             if let r = run.results[c] {
                                 Text(Texts.previewAmount(r))
                                     .font(.callout)
                                     .monospacedDigit()
-                                    .foregroundStyle(r.outcome == .success ? Color.primary : Color.secondary)
+                                    .lineLimit(1)
+                                    .foregroundStyle(r.outcome == .success && !r.leftToMole ? Color.primary : Color.secondary)
                             } else if run.logs[c] != nil {
                                 ProgressView().controlSize(.small)
                             } else {
@@ -441,9 +443,9 @@ private struct WelcomePreview: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.5)))
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.5)))
                 HStack(spacing: 6) {
                     Text(Texts.welcomeNothingDeleted).font(.caption).foregroundStyle(.secondary)
                     Button(Texts.welcomeShowDetails, action: showLog)

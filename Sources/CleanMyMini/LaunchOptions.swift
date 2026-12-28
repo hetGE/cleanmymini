@@ -68,6 +68,14 @@ struct LaunchOptions {
     /// `--dry-run-hold appleAI` (dry run only): that cleaner pauses 60 s after its first output line
     /// (screenshots of a step in progress).
     var dryRunHold: CleanerID? = nil
+    /// `--cleaners defaults|all|none|xcode,trash,…` (dry run only): the switched-on cleaners the dry
+    /// run starts with (kept in the dry-run suite). `defaults` is a new install's set.
+    var cleaners: Set<CleanerID>? = nil
+    /// `--new-cleaners-note xcode,homebrew|all|none` (dry run only): stage the note an update shows
+    /// for cleaners it left off (an upgrade from 0.3); `all` is every cleaner added in 0.4.
+    var newCleanersNote: Set<CleanerID>? = nil
+    /// `--mole-leave-trash on|off` (dry run only): Mole's Trash setting the dry run starts with.
+    var moleLeaveTrash: Bool? = nil
     /// `--first-preview needed|seen` (dry run only): start as a fresh install (the first clean shows
     /// a preview, automatic cleaning waits) or as an app that has been reviewed. Kept in the dry-run suite.
     var firstPreview: String? = nil
@@ -100,7 +108,7 @@ struct LaunchOptions {
         if let raw = Self.value(after: "--probe-busy", in: arguments) {
             if dryRun {
                 probeBusy = Set(raw.split(separator: ",").compactMap {
-                    CleanerID(rawValue: $0.trimmingCharacters(in: .whitespaces))
+                    CleanerID(known: $0.trimmingCharacters(in: .whitespaces))
                 })
             } else {
                 ignored.append("--probe-busy")
@@ -155,7 +163,7 @@ struct LaunchOptions {
         if let raw = Self.value(after: "--dry-run-fail", in: arguments) {
             if dryRun {
                 dryRunFail = Set(raw.split(separator: ",").compactMap {
-                    CleanerID(rawValue: $0.trimmingCharacters(in: .whitespaces))
+                    CleanerID(known: $0.trimmingCharacters(in: .whitespaces))
                 })
             } else {
                 ignored.append("--dry-run-fail")
@@ -179,14 +187,14 @@ struct LaunchOptions {
         if let raw = Self.value(after: "--dry-run-unavailable", in: arguments) {
             if dryRun {
                 dryRunUnavailable = Set(raw.split(separator: ",").compactMap {
-                    CleanerID(rawValue: $0.trimmingCharacters(in: .whitespaces))
+                    CleanerID(known: $0.trimmingCharacters(in: .whitespaces))
                 })
             } else {
                 ignored.append("--dry-run-unavailable")
             }
         }
         if let raw = Self.value(after: "--run-single", in: arguments) {
-            if dryRun { runSingle = CleanerID(rawValue: raw) } else { ignored.append("--run-single") }
+            if dryRun { runSingle = CleanerID(known: raw) } else { ignored.append("--run-single") }
         }
         if let raw = Self.value(after: "--run-single-after", in: arguments), dryRun, let s = Double(raw), s >= 0 {
             runSingleAfter = s
@@ -195,16 +203,16 @@ struct LaunchOptions {
             if dryRun { if let v = Double(raw), v >= 0 { openWindowAfter = v } } else { ignored.append("--open-window-after") }
         }
         if let raw = Self.value(after: "--open-log", in: arguments) {
-            if dryRun { openLog = CleanerID(rawValue: raw) } else { ignored.append("--open-log") }
+            if dryRun { openLog = CleanerID(known: raw) } else { ignored.append("--open-log") }
         }
         if let raw = Self.value(after: "--dry-run-hold", in: arguments) {
-            if dryRun { dryRunHold = CleanerID(rawValue: raw) } else { ignored.append("--dry-run-hold") }
+            if dryRun { dryRunHold = CleanerID(known: raw) } else { ignored.append("--dry-run-hold") }
         }
         if let raw = Self.value(after: "--simulate-estimates", in: arguments) {
             if dryRun {
                 for pair in raw.split(separator: ",") {
                     let kv = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                    if kv.count == 2, let c = CleanerID(rawValue: kv[0]), let gb = Double(kv[1]), gb >= 0 {
+                    if kv.count == 2, let c = CleanerID(known: kv[0]), let gb = Double(kv[1]), gb >= 0 {
                         simulatedEstimates[c] = Int64(gb * 1_000_000_000)
                     }
                 }
@@ -222,7 +230,29 @@ struct LaunchOptions {
             if dryRun { orbMode = OrbMode(rawValue: raw) } else { ignored.append("--orb-mode") }
         }
         if let raw = Self.value(after: "--show-script", in: arguments) {
-            if dryRun { showScript = CleanerID(rawValue: raw) } else { ignored.append("--show-script") }
+            if dryRun { showScript = CleanerID(known: raw) } else { ignored.append("--show-script") }
+        }
+        if let raw = Self.value(after: "--cleaners", in: arguments) {
+            if dryRun {
+                switch raw {
+                case "defaults": cleaners = Settings().enabledCleaners
+                case "all": cleaners = Set(CleanerID.allCases)
+                case "none": cleaners = []
+                default: cleaners = Set(raw.split(separator: ",").compactMap { CleanerID(known: $0.trimmingCharacters(in: .whitespaces)) })
+                }
+            } else { ignored.append("--cleaners") }
+        }
+        if let raw = Self.value(after: "--new-cleaners-note", in: arguments) {
+            if dryRun {
+                switch raw {
+                case "all": newCleanersNote = [.xcode, .homebrew, .docker, .trash]
+                case "none": newCleanersNote = []
+                default: newCleanersNote = Set(raw.split(separator: ",").compactMap { CleanerID(known: $0.trimmingCharacters(in: .whitespaces)) })
+                }
+            } else { ignored.append("--new-cleaners-note") }
+        }
+        if let raw = Self.value(after: "--mole-leave-trash", in: arguments) {
+            if dryRun { moleLeaveTrash = raw == "on" } else { ignored.append("--mole-leave-trash") }
         }
         printStatus = arguments.contains("--print-status")
         if arguments.contains("--welcome") {

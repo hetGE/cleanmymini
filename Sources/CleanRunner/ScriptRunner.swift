@@ -7,7 +7,8 @@ import Foundation
 public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
     public struct Configuration: Sendable {
         public var estimateTimeout: TimeInterval = 30
-        public var timeouts: [CleanerID: TimeInterval] = [.pnpm: 15 * 60, .orbstack: 15 * 60, .appleAI: 10 * 60, .mole: 15 * 60]
+        public var timeouts: [CleanerID: TimeInterval] = [.pnpm: 15 * 60, .orbstack: 15 * 60, .appleAI: 10 * 60, .mole: 15 * 60,
+                                                          .xcode: 15 * 60, .homebrew: 15 * 60, .docker: 15 * 60, .trash: 15 * 60]
         public var killGrace: TimeInterval = 5
         /// Home directory used for PATH, HOME and estimates. nil = the user's real home.
         public var homeDirectory: String? = nil
@@ -17,15 +18,18 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         public var moleCandidates: [String]? = nil
         /// A cleaner's Preview (script --dry-run, `mo clean --dry-run`): du over a large store can be slow.
         public var previewTimeout: TimeInterval = 180
+        /// The Trash cleaner's folder. nil = `~/.Trash` of `homeDirectory`.
+        public var trashDirectory: String? = nil
         public init() {}
     }
 
-    public static let scriptNames: [CleanerID: String] = [
-        .pnpm: "clean_pnpm.sh",
-        .orbstack: "clean_orb.sh",
-        .appleAI: "clean-appleai.sh",
-        .powerlog: "clean-powerlog.sh",
-    ]
+    /// The embedded script of each script-based cleaner (from the registry), plus the power log's,
+    /// which the root helper follows and the app only shows.
+    public static let scriptNames: [CleanerID: String] = {
+        var names: [CleanerID: String] = [.powerlog: "clean-powerlog.sh"]
+        for d in CleanerRegistry.builtIn { if let s = d.scriptName { names[d.id] = s } }
+        return names
+    }()
 
     public let scriptsDirectory: URL
     public let configuration: Configuration
@@ -56,6 +60,13 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         "/opt/homebrew/bin:/usr/local/bin:\(home)/.orbstack/bin:\(home)/Library/pnpm:/usr/bin:/bin:/usr/sbin:/sbin"
     }
 
+    var trashDirectory: String { configuration.trashDirectory ?? "\(home)/.Trash" }
+
+    /// Mole would run in a clean with these settings (on, and installed here).
+    func moleActive(_ settings: Settings) -> Bool {
+        CleanerRegistry.moleActive(settings, moleInstalled: moleExecutable() != nil)
+    }
+
     /// The only environment children get: PATH, HOME, USER/LOGNAME, LANG, TMPDIR.
     var childEnvironment: [String: String] {
         let env = ProcessInfo.processInfo.environment
@@ -76,13 +87,26 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         scriptsDirectory.appendingPathComponent(Self.scriptNames[cleaner]!)
     }
 
-    /// Arguments for the user-level script of a cleaner (nil for powerlog, which is daemon-only).
-    static func userScriptArguments(_ cleaner: CleanerID, settings: Settings) -> [String]? {
-        switch cleaner {
-        case .pnpm: return ["--all", "--yes"]
-        case .orbstack: return settings.orbMode == .prune ? ["--prune", "--yes"] : ["--yes"]
-        case .appleAI: return ["--force"]
-        case .powerlog, .mole: return nil
+    /// Arguments for the user-level script of a cleaner (nil for cleaners without one: the power
+    /// log, the Trash, Mole). Piles that Mole takes in this clean are passed as `--skip <pile>`.
+    static func userScriptArguments(_ cleaner: CleanerID, settings: Settings, moleActive: Bool = false) -> [String]? {
+        guard let d = cleaner.descriptor else { return nil }
+        switch d.kind {
+        case .rootHelper, .trash, .mole:
+            return nil
+        case .scriptAndRootHelper:
+            return ["--force"]
+        case .script:
+            var args: [String]
+            switch cleaner {
+            case .pnpm: args = ["--all", "--yes"]
+            case .orbstack: args = settings.orbMode == .prune ? ["--prune", "--yes"] : ["--yes"]
+            default: args = ["--yes"]
+            }
+            for pile in CleanerRegistry.pilesLeftToMole(cleaner, settings: settings, moleInstalled: moleActive) {
+                args += ["--skip", pile.id]
+            }
+            return args
         }
     }
 
@@ -120,15 +144,22 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         if isRunningAsRoot() {
             return .failed("refusing to run as root")
         }
-        switch cleaner {
+        guard let kind = cleaner.descriptor?.kind else { return .failed("unknown cleaner") }
+        if CleanerRegistry.entirelyLeftToMole(cleaner, settings: settings, moleInstalled: moleActive(settings)) {
+            onOutput(Self.moleHandlesLine(cleaner, settings: settings))
+            return .skipped(Self.moleHandlesThis)
+        }
+        switch kind {
         case .mole:
             return .failed("internal: Mole runs through runMole")
-        case .pnpm, .orbstack:
+        case .trash:
+            return await runTrash(settings: settings, onOutput: onOutput)
+        case .script:
             return await runUserScript(cleaner, settings: settings, onOutput: onOutput)
-        case .appleAI:
+        case .scriptAndRootHelper:
             // The model bundles are attempted even if the user part reported a
             // problem; the first failure is what the user sees.
-            let userPart = await runUserScript(.appleAI, settings: settings, onOutput: onOutput)
+            let userPart = await runUserScript(cleaner, settings: settings, onOutput: onOutput)
             if userPart == .failed("script missing") { return userPart }
             guard settings.appleAIIncludeModelBundles else { return userPart }
             let systemPart: CleanerOutcome
@@ -144,7 +175,7 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
                 systemPart = Self.outcome(of: await root.cleanAppleAIAssets(dryRun: false), what: "model bundles", onOutput: onOutput)
             }
             return userPart == .success ? systemPart : userPart
-        case .powerlog:
+        case .rootHelper:
             switch await root.status() {
             case .notRegistered, .requiresApproval:
                 return .skipped("root daemon not enabled")
@@ -154,6 +185,23 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
                 return Self.outcome(of: await root.cleanPowerlog(dryRun: false, force: false), what: nil, onOutput: onOutput)
             }
         }
+    }
+
+    /// The outcome reason of a step that leaves everything to Mole.
+    public static let moleHandlesThis = "Mole handles this"
+
+    /// The same line for the dry-run runner, which decides itself whether Mole counts as installed.
+    public static func moleHandlesLineForDryRun(_ cleaner: CleanerID, settings: Settings) -> String {
+        moleHandlesLine(cleaner, settings: settings)
+    }
+
+    /// "Mole is on and handles derived data, … in this clean, so this step leaves them to it."
+    static func moleHandlesLine(_ cleaner: CleanerID, settings: Settings) -> String {
+        let piles = CleanerRegistry.pilesLeftToMole(cleaner, settings: settings, moleInstalled: true)
+        let names = piles.map { $0.title.prefix(1).lowercased() + $0.title.dropFirst() }
+        let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : names.joined()
+        return "Mole is on and removes \(list) in the same clean, so this step leaves "
+            + (piles.count == 1 ? "it" : "them") + " to Mole (one owner per pile)."
     }
 
     private static func outcome(of reply: Result<RootReply, RootClientError>, what: String?, onOutput: @Sendable (String) -> Void) -> CleanerOutcome {
@@ -178,7 +226,7 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
     private func runUserScript(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerOutcome {
         let script = scriptURL(cleaner)
         guard FileManager.default.fileExists(atPath: script.path) else { return .failed("script missing") }
-        guard let args = Self.userScriptArguments(cleaner, settings: settings) else { return .failed("no user script") }
+        guard let args = Self.userScriptArguments(cleaner, settings: settings, moleActive: moleActive(settings)) else { return .failed("no user script") }
         let (exe, interpArgs) = Self.interpreter(for: script)
         let spec = ChildProcess.Spec(
             executable: exe,
@@ -203,6 +251,9 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
 
     public func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
         let deadline = Date().addingTimeInterval(configuration.estimateTimeout)
+        if cleaner != .mole, CleanerRegistry.entirelyLeftToMole(cleaner, settings: settings, moleInstalled: moleActive(settings)) {
+            return 0
+        }
         switch cleaner {
         case .mole:
             return await estimateMole(settings: settings)
@@ -226,6 +277,13 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
             guard await root.status() == .enabled,
                   case .success(let r) = await root.cleanPowerlog(dryRun: true, force: false) else { return nil }
             return r.bytes
+        case .trash:
+            return try? TrashSweeper(trash: trashDirectory, minAgeDays: settings.trashMinAgeDays).scan().oldBytes
+        default:
+            // The new cleaners' estimate is their script's preview (read-only), without the listing.
+            guard cleaner.descriptor?.scriptName != nil else { return nil }
+            let r = await previewUserScript(cleaner, settings: settings, timeout: configuration.estimateTimeout) { _ in }
+            return r.outcome == .success && r.bound != .atMost ? r.bytes : nil
         }
     }
 

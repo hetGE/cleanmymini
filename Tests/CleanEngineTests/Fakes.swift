@@ -56,8 +56,13 @@ final class FakeRunner: CleanerRunning, @unchecked Sendable {
     let output = Locked<[CleanerID: [String]]>([:])
     let estimateCalls = Locked<[CleanerID]>([])
     /// Cleaners reported unavailable. Mole is "not installed" by default, so tests written for the
-    /// original four cleaners keep their meaning; Mole tests clear it.
-    let unavailable = Locked<[CleanerID: String]>([.mole: "Mole is not installed"])
+    /// original four cleaners keep their meaning; Mole tests clear it. The cleaners of 0.4 are
+    /// unavailable too (as on a Mac without those tools); their tests set `unavailable` themselves.
+    let unavailable = Locked<[CleanerID: String]>(FakeRunner.originalWorld)
+    static let originalWorld: [CleanerID: String] = [
+        .mole: "Mole is not installed", .xcode: "Xcode is not installed", .homebrew: "Homebrew is not installed",
+        .docker: "Docker Desktop is not installed", .trash: "not used by these tests",
+    ]
     let disk: FakeDisk
     /// Called on the main actor while the cleaner "runs".
     var duringRun: (@MainActor (CleanerID) -> Void)?

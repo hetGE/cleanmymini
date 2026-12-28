@@ -51,6 +51,22 @@ public final class AppState {
     public var preview: PreviewRun? = nil
     public init() {}
 
+    /// Mole is installed (not unavailable) and on: it takes the piles it also removes.
+    public var moleTakesPiles: Bool {
+        unavailable[.mole] == nil && detected.map { $0.isInstalled(.mole) } != false
+            && settings.enabledCleaners.contains(.mole)
+    }
+
+    /// The piles of `cleaner` that Mole removes in the same clean ("Mole handles this").
+    public func pilesLeftToMole(_ cleaner: CleanerID) -> [CleanerPile] {
+        CleanerRegistry.pilesLeftToMole(cleaner, settings: settings, moleInstalled: moleTakesPiles)
+    }
+
+    /// Mole removes everything `cleaner` would: the step has nothing left to do.
+    public func entirelyLeftToMole(_ cleaner: CleanerID) -> Bool {
+        CleanerRegistry.entirelyLeftToMole(cleaner, settings: settings, moleInstalled: moleTakesPiles)
+    }
+
     /// A Preview is listing right now.
     public var previewInProgress: Bool { preview?.isRunning ?? false }
 

@@ -77,15 +77,8 @@ public struct Detected: Codable, Equatable, Sendable {
 }
 
 extension CleanerID {
-    /// The tool a cleaner works on; nil for the macOS cleaners, which every Mac has.
-    public var requiredTool: DevTool? {
-        switch self {
-        case .powerlog, .appleAI: nil
-        case .pnpm: .pnpm
-        case .orbstack: .orbstack
-        case .mole: .mole
-        }
-    }
+    /// The tool a cleaner works on; nil for the macOS cleaners, which every Mac has, and the Trash.
+    public var requiredTool: DevTool? { descriptor?.requiredTool }
 }
 
 /// Finds what is on this Mac. Read-only: looks at files and LaunchServices, launches nothing.

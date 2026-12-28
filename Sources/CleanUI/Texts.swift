@@ -29,13 +29,7 @@ public enum Texts {
 
     /// Short name used in buttons and sentences.
     public static func shortName(_ id: CleanerID) -> String {
-        switch id {
-        case .powerlog: "Power log"
-        case .appleAI: "Apple AI"
-        case .pnpm: "pnpm"
-        case .orbstack: "OrbStack"
-        case .mole: "Mole"
-        }
+        id.descriptor?.shortName ?? id.rawValue
     }
 
     /// "A", "A and B", "A, B and C" in CleanerID order.
@@ -91,15 +85,15 @@ public enum Texts {
             return RowTrailing("freed \(Format.bytes(freed))", .success)
         case .failed:
             return RowTrailing("Failed", .failure)       // the reason is in the tooltip and the log
-        case .skipped:
-            return RowTrailing("Skipped", .secondary)
+        case .skipped(let why):
+            return RowTrailing(why == moleHandlesThis ? moleHandlesThis : "Skipped", .secondary)
         case .held:
             return RowTrailing("in use", .warning)
         }
     }
 
     /// Mole's preview is a lower bound: it does not count what it frees through npm, pnpm, pip and Docker.
-    public static func estimateIsLowerBound(_ id: CleanerID) -> Bool { id == .mole }
+    public static func estimateIsLowerBound(_ id: CleanerID) -> Bool { id.descriptor?.estimateIsLowerBound ?? false }
 
     public static let moleEstimateHelp =
         "Mole's preview does not count the npm, pnpm, pip and Docker caches it also clears, so a run usually frees more."
@@ -164,6 +158,10 @@ public enum Texts {
         case .appleAI: "Cleaning removes Apple AI caches and model bundles while they are in use."
         case .powerlog: "Cleaning resets the energy history while it is being written."
         case .mole: "Cleaning deletes developer caches (DerivedData, SwiftPM, npm) the build may be using."
+        case .xcode: "Cleaning removes derived data the build is writing to; the build may fail."
+        case .homebrew: "Cleaning while brew installs or upgrades can remove files it still needs."
+        case .docker: "Cleaning removes unused images and the build cache; running containers and volumes are kept."
+        default: "Cleaning may disturb the work in progress."
         }
     }
 
@@ -245,6 +243,94 @@ public enum Texts {
         let own = "freed \(Format.bytes(freed))"
         guard let reported, Format.bytes(reported) != Format.bytes(freed) else { return own }
         return "\(own) · \(shortName(cleaner)) reports \(Format.bytes(reported))"
+    }
+
+    // MARK: One owner per pile
+
+    public static let moleHandlesThis = "Mole handles this"
+
+    /// "derived data and simulator caches".
+    static func pileNames(_ piles: [CleanerPile]) -> String {
+        let names = piles.map { $0.title.prefix(1).lowercased() + $0.title.dropFirst() }
+        switch names.count {
+        case 0: return ""
+        case 1: return names[0]
+        default: return names.dropLast().joined(separator: ", ") + " and " + names.last!
+        }
+    }
+
+    /// The helper line of a cleaner's Settings row: root, OrbStack mode, what Mole takes.
+    @MainActor
+    public static func cleanerSettingNotes(_ id: CleanerID, state: AppState) -> String {
+        var notes: [String] = []
+        if id.needsRoot { notes.append("needs root helper") }
+        if state.unavailable[id] == nil {
+            if id == .orbstack {
+                notes.append(state.settings.orbMode == .prune ? "keeps volumes" : "full reset, deletes volumes")
+            }
+            if id == .docker { notes.append("only while Docker Desktop runs") }
+            if id == .trash { notes.append("off by default") }
+            let toMole = state.pilesLeftToMole(id)
+            if state.entirelyLeftToMole(id) {
+                notes.append(moleHandlesThis)
+            } else if !toMole.isEmpty {
+                notes.append("Mole handles " + pileNames(toMole))
+            }
+        }
+        return notes.joined(separator: " · ")
+    }
+
+    /// Footer of Settings › Developer Tools.
+    @MainActor
+    public static func developerToolsFooter(_ state: AppState) -> String {
+        let moleOn = state.unavailable[.mole] == nil && state.settings.enabledCleaners.contains(.mole)
+        return moleOn
+            ? "Each uses the tool’s own commands, as you. Mole is on: what it already removes is left to it, so nothing is cleaned twice."
+            : "Each uses the tool’s own commands and runs as you. Archives and Docker volumes are never touched."
+    }
+
+    /// New cleaners an update left off, that can run here and are still off.
+    @MainActor
+    public static func newCleanersToMention(_ state: AppState) -> [CleanerID] {
+        CleanerID.allCases.filter {
+            state.settings.newCleanersNotice.contains($0) && state.unavailable[$0] == nil
+                && !state.settings.enabledCleaners.contains($0)
+        }
+    }
+
+    /// "New: Xcode, Homebrew and Trash cleaners. They are off until you turn them on."
+    public static func newCleanersNote(_ ids: [CleanerID]) -> String {
+        let names = ids.map(shortName)
+        let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names.last!
+        let noun = ids.count == 1 ? "cleaner" : "cleaners"
+        return "New: \(list) \(noun). \(ids.count == 1 ? "It is" : "They are") off until you turn \(ids.count == 1 ? "it" : "them") on."
+    }
+
+    /// The second line of a cleaner in the welcome: short, so two columns fit.
+    @MainActor
+    public static func welcomeCleanerDetail(_ id: CleanerID, state: AppState) -> String {
+        if state.entirelyLeftToMole(id) { return moleHandlesThis }
+        switch id {
+        case .powerlog: return "Energy history"
+        case .appleAI: return "Siri and model caches"
+        case .xcode: return "Derived data, simulators"
+        case .homebrew: return "Old versions, downloads"
+        case .pnpm: return "Package store"
+        case .orbstack: return state.settings.orbMode == .prune ? "Unused images" : "Full reset"
+        case .docker: return "Unused images, build cache"
+        case .trash: return "Older than \(state.settings.trashMinAgeDays) days, opt-in"
+        case .mole: return "App and browser caches"
+        default: return id.subtitle
+        }
+    }
+
+    /// "Not on this Mac: Docker Desktop and Mole." under the welcome's cleaners; nil when all can run.
+    @MainActor
+    public static func welcomeNotInstalled(_ state: AppState) -> String? {
+        let missing = CleanerID.allCases.filter { state.unavailable[$0] != nil }.map(\.title)
+        guard !missing.isEmpty else { return nil }
+        let list = missing.count == 1 ? missing[0] : missing.dropLast().joined(separator: ", ") + " and " + missing.last!
+        return "Not on this Mac, so left out: \(list)."
     }
 
     // MARK: History
@@ -339,6 +425,7 @@ public enum SettingsRules {
     public static let cooldownRange: ClosedRange<Double> = 0...48
     public static let snoozeRange: ClosedRange<Double> = 5...240
     public static let targetRange: ClosedRange<Double> = 2...200
+    public static let trashAgeRange: ClosedRange<Double> = 7...365
 
     public static func isValid(_ s: Settings) -> Bool {
         thresholdRange.contains(s.thresholdGB) && warnRange.contains(s.warnGB) && s.thresholdGB < s.warnGB
@@ -355,6 +442,7 @@ public enum SettingsRules {
         if s.warnGB <= s.thresholdGB { s.warnGB = min(warnRange.upperBound, s.thresholdGB + 1) }
         s.cooldownHours = clamp(s.cooldownHours, cooldownRange)
         s.snoozeMinutes = clamp(s.snoozeMinutes, snoozeRange)
+        s.trashMinAgeDays = Int(clamp(Double(s.trashMinAgeDays), trashAgeRange))
         if let t = s.stopAtTargetGB {
             var v = clamp(t, targetRange)
             if v <= s.thresholdGB { v = min(targetRange.upperBound, s.thresholdGB + 1) }
@@ -413,9 +501,9 @@ extension Texts {
         case .helperFullDisk:
             "Lets the root helper read the power log and the AI model bundles, which macOS keeps private."
         case .appFullDisk:
-            "Lets CleanMyMini clear the Siri and Apple Intelligence data in ~/Library/Biome, which macOS keeps private."
+            "Lets CleanMyMini clear the Apple Intelligence data in ~/Library/Biome and old items in the Trash, which macOS keeps private."
         case .notifications:
-            "Used to ask before cleaning while pnpm or OrbStack is busy."
+            "Used to ask before cleaning while a tool is busy."
         case .launchAtLogin:
             "Starts CleanMyMini when you log in, so free space is watched without opening it."
         }
@@ -650,7 +738,7 @@ extension Texts {
         case .running: RowTrailing("Running", .running)
         case .done(let freed): RowTrailing("freed \(Format.bytes(freed))", .success)
         case .failed: RowTrailing("Failed", .failure)
-        case .skipped: RowTrailing("Skipped", .secondary)
+        case .skipped(let why): RowTrailing(why == moleHandlesThis ? moleHandlesThis : "Skipped", .secondary)
         }
     }
 
@@ -770,6 +858,7 @@ extension Texts {
 
     /// "3.5 GB", "783 MB+", "up to 6.7 GB", "not measured".
     public static func previewAmount(_ r: PreviewResult) -> String {
+        if r.leftToMole { return moleHandlesThis }
         guard let b = r.bytes else { return "not measured" }
         switch r.bound {
         case .about: return Format.bytes(b)
@@ -787,6 +876,7 @@ extension Texts {
         case .failed: return RowTrailing("Preview failed", .failure)
         case .done:
             guard let r = result else { return RowTrailing("Done", .secondary) }
+            if r.leftToMole { return RowTrailing(moleHandlesThis, .secondary) }
             return RowTrailing("would free \(previewAmount(r))", r.bytes == nil ? .secondary : .plain)
         }
     }
@@ -799,6 +889,7 @@ extension Texts {
         case .skipped: return "A clean would skip it"
         case .failed: return "Preview failed"
         case .done:
+            if result?.leftToMole == true { return "Mole removes all of it in the same clean" }
             guard let r = result, let b = r.bytes else { return "Could not measure what it would free" }
             switch r.bound {
             case .about: return "Would free about \(Format.bytes(b))"
@@ -861,8 +952,23 @@ extension Texts {
 
     /// Popover row subtitle: what this OrbStack mode removes.
     public static func subtitle(_ id: CleanerID, settings: Settings) -> String {
-        guard id == .orbstack else { return id.subtitle }
-        return settings.orbMode == .prune ? "Unused images and build cache" : "Everything: images, volumes, machines"
+        switch id {
+        case .orbstack:
+            return settings.orbMode == .prune ? "Unused images and build cache" : "Everything: images, volumes, machines"
+        case .trash:
+            return "Items trashed more than \(settings.trashMinAgeDays) days ago"
+        default:
+            return id.subtitle
+        }
+    }
+
+    /// The row subtitle, with what Mole takes from this cleaner in the same clean.
+    @MainActor
+    public static func subtitle(_ id: CleanerID, state: AppState) -> String {
+        let toMole = state.pilesLeftToMole(id)
+        guard !toMole.isEmpty else { return subtitle(id, settings: state.settings) }
+        if state.entirelyLeftToMole(id) { return moleHandlesThis }
+        return subtitle(id, settings: state.settings) + " · Mole handles " + pileNames(toMole)
     }
 
     /// The popover's inline confirmation for a single OrbStack run.

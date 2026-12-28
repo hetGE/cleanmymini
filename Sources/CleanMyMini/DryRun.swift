@@ -46,6 +46,12 @@ struct DryRunRunner: CleanerRunning {
     var estimates: [CleanerID: Int64] = [:]
     /// `--detect`: detection is faked, so the real runner is not asked whether Mole is installed.
     var fakeDetection = false
+    /// Whether Mole counts as installed in this dry run (it takes the piles it also removes).
+    var moleInstalled = true
+
+    func leftToMole(_ cleaner: CleanerID, _ settings: Settings) -> Bool {
+        cleaner != .mole && CleanerRegistry.entirelyLeftToMole(cleaner, settings: settings, moleInstalled: moleInstalled)
+    }
 
     static let fastRate: Double = 200
     /// Pause between lines of the normal output (20 to 30 lines, so 3 to 4 s per cleaner).
@@ -59,6 +65,7 @@ struct DryRunRunner: CleanerRunning {
 
     func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
         if unavailable.contains(cleaner) { return nil }
+        if leftToMole(cleaner, settings) { return 0 }
         if let fixed = estimates[cleaner] { return fixed }
         // The real Mole estimate edits Mole's whitelist for a moment (Trash protection); a dry run
         // never touches it, so it shows the canned figure.
@@ -78,6 +85,10 @@ struct DryRunRunner: CleanerRunning {
 
     func run(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerResult {
         let start = Date()
+        if leftToMole(cleaner, settings) {
+            onOutput(ScriptRunner.moleHandlesLineForDryRun(cleaner, settings: settings))
+            return CleanerResult(cleaner: cleaner, outcome: .skipped(ScriptRunner.moleHandlesThis), seconds: Date().timeIntervalSince(start))
+        }
         if let n = fastLines {
             // Paced against the clock so the rate holds even when sleeps overshoot.
             let lines = Self.fastLines(cleaner, count: n)
@@ -112,12 +123,17 @@ struct DryRunRunner: CleanerRunning {
     /// Canned figures when `--simulate-estimates` gives none (bytes).
     static let previewCannedBytes: [CleanerID: Int64] = [
         .powerlog: 2_040_109_465, .appleAI: 4_939_212_390, .pnpm: 3_758_096_384, .orbstack: 7_194_070_221, .mole: moleCannedBytes,
+        .xcode: 9_448_928_051, .homebrew: 1_288_490_188, .docker: 4_724_464_025, .trash: 1_503_238_553,
     ]
 
     /// The preview never touches the system in dry run: canned listings shaped like the real ones,
     /// one line every `lineDelay`, with the `--simulate-estimates` figure (or a canned one).
     func preview(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
         let start = Date()
+        if leftToMole(cleaner, settings) {
+            onOutput(ScriptRunner.moleHandlesLineForDryRun(cleaner, settings: settings))
+            return PreviewResult(cleaner: cleaner, outcome: .success, bytes: 0, seconds: Date().timeIntervalSince(start), leftToMole: true)
+        }
         let bytes = estimates[cleaner] ?? Self.previewCannedBytes[cleaner] ?? 0
         let bound: PreviewBound = cleaner == .mole ? .atLeast : .about
         for (i, line) in Self.previewLines(cleaner, settings: settings, bytes: bytes).enumerated() {
@@ -211,6 +227,40 @@ struct DryRunRunner: CleanerRunning {
                                             : "Leave the Trash alone is off in Settings: a clean empties the Trash."]
                 + moleCannedLines
                 + ["Mole's preview leaves out the npm, pnpm, pip and Docker caches a clean also clears, so a clean usually frees more."]
+        case .xcode:
+            return ["==> clean_xcode.sh --dry-run [dry run: canned]", "Xcode: /Users/me/Library/Developer",
+                    "Derived data: \(size(bytes / 2))  (~/Library/Developer/Xcode/DerivedData)",
+                    "Unavailable simulators: 3, 2.2 GB",
+                    "    iPhone 15 Pro (6A1F0C2E-1B7D-4C55-9E21-3F0B8E1C2D44) (Shutdown) (unavailable, runtime profile not found)",
+                    "Old device support: 1.9 GB (keeps the 2 newest OS versions and any used in the last 90 days)",
+                    "      1.9 GB  iOS DeviceSupport/iPhone15,2 17.4 (21E219)",
+                    "Simulator caches: 640.0 MB  (~/Library/Developer/CoreSimulator/Caches)",
+                    "Archives are never touched.", "",
+                    "A clean would run:", "  rm -rf ~/Library/Developer/Xcode/DerivedData/*", "  xcrun simctl delete unavailable",
+                    "  rm -rf <the old device support folders above>", "  rm -rf ~/Library/Developer/CoreSimulator/Caches/*",
+                    "Would free: about \(size(bytes)) (\(kb) KB)"]
+        case .homebrew:
+            return ["==> clean_brew.sh --dry-run [dry run: canned]", "Homebrew: /opt/homebrew/bin/brew (cache /Users/me/Library/Caches/Homebrew)",
+                    "  Would remove: /opt/homebrew/Cellar/python@3.13/3.13.9 (3,612 files, 66.0MB)",
+                    "  Would remove: /opt/homebrew/Cellar/node/25.1.0 (2,014 files, 81.2MB)",
+                    "  Would remove: /Users/me/Library/Caches/Homebrew/downloads/0b1f…--ffmpeg--8.0.arm64_tahoe.bottle.tar.gz (24.9MB)", "",
+                    "A clean would run: brew cleanup --prune=all", "Would free: about \(size(bytes)) (\(kb) KB)"]
+        case .docker:
+            return ["==> clean_docker.sh --dry-run [dry run: canned]",
+                    "Preview: nothing is deleted, and Docker Desktop is not started, stopped or quit.", "Docker Desktop is running.", "",
+                    "Docker data (docker system df):", "  TYPE            TOTAL       SIZE  RECLAIMABLE",
+                    "  Images              9      5.4GB  3.1GB (57%)", "  Containers          2      12MB   0B (0%)",
+                    "  Local Volumes       3      810MB  0B (0%)", "  Build Cache        41      1.6GB  1.6GB", "",
+                    "Volumes are kept.", "A clean would remove unused images, stopped containers and unused networks.",
+                    "A clean would remove the build cache (docker builder prune -af).",
+                    "Would free: about \(size(bytes)) (\(kb) KB)"]
+        case .trash:
+            return ["==> Trash: items trashed more than \(settings.trashMinAgeDays) days ago (~/.Trash) [dry run: canned]",
+                    "Would remove 12 items, oldest first:",
+                    "     1.1 GB  trashed 2026-10-02  Old project.zip", "   220.4 MB  trashed 2026-11-14  Screen Recording.mov",
+                    "Kept: 4 newer items (310 MB).", "Would free: about \(size(bytes)) (\(kb) KB)"]
+        default:
+            return ["[dry run] no canned listing for \(cleaner.rawValue)", "Would free: about 0 MB (0 KB)"]
         }
     }
 
@@ -222,6 +272,11 @@ struct DryRunRunner: CleanerRunning {
         case .pnpm: "clean_pnpm.sh exited with code 1 (dry run)"
         case .orbstack: "clean_orb.sh exited with code 2: orbctl did not stop in time (dry run)"
         case .mole: "exit code 1: Cannot read your whitelist: /Users/me/.config/mole/whitelist (dry run)"
+        case .xcode: "clean_xcode.sh exited with code 1: 'simctl delete unavailable' failed (dry run)"
+        case .homebrew: "clean_brew.sh exited with code 1: Another brew command is running (dry run)"
+        case .docker: "clean_docker.sh exited with code 1: 'docker builder prune' failed (dry run)"
+        case .trash: "1 item could not be removed (dry run)"
+        default: "failed (dry run)"
         }
     }
 
@@ -304,6 +359,26 @@ struct DryRunRunner: CleanerRunning {
             l += moleCannedLines
             l.append("Removed: 702.4MB · 151 items   [dry run: canned]")
             l.append("Mole reports 702.4MB removed (151 items).")
+        case .xcode:
+            l = ["==> clean_xcode.sh --yes", "[dry run] would remove ~/Library/Developer/Xcode/DerivedData/* (4 projects)",
+                 "[dry run] would run xcrun simctl delete unavailable (3 simulators)",
+                 "[dry run] would remove iOS DeviceSupport/iPhone15,2 17.4 (21E219)",
+                 "[dry run] would remove ~/Library/Developer/CoreSimulator/Caches/*", "[dry run] Archives are never touched"]
+        case .homebrew:
+            l = ["==> clean_brew.sh --yes", "==> brew cleanup --prune=all",
+                 "[dry run] would remove /opt/homebrew/Cellar/python@3.13/3.13.9 (3,612 files, 66.0MB)",
+                 "[dry run] would remove /opt/homebrew/Cellar/node/25.1.0 (2,014 files, 81.2MB)",
+                 "[dry run] would remove 14 cached downloads"]
+        case .docker:
+            l = ["==> clean_docker.sh --yes", "==> docker system prune -af (unused images, stopped containers, unused networks, build cache)",
+                 "[dry run] would remove 6 images (3.1 GB)", "==> docker builder prune -af", "[dry run] would remove build cache (1.6 GB)",
+                 "Volumes were kept."]
+        case .trash:
+            l = ["==> Trash: removing items trashed more than \(settings.trashMinAgeDays) days ago",
+                 "[dry run] would remove Old project.zip (1.1 GB)", "[dry run] would remove Screen Recording.mov (220 MB)",
+                 "[dry run] 4 newer items kept"]
+        default:
+            l = ["[dry run] \(cleaner.rawValue): nothing to do"]
         }
         l.append("[dry run] nothing was deleted")
         return l

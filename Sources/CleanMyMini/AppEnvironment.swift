@@ -61,11 +61,16 @@ final class AppEnvironment {
             historyStore = FileHistoryStore()
             logStore = FileLogStore()              // ~/Library/Application Support/CleanMyMini/logs
         }
-        if dryRun, options.firstPreview != nil || options.orbMode != nil {
-            // `--first-preview needed|seen`, `--orb-mode`: what a dry run starts with (dry-run suite only).
+        if dryRun, options.firstPreview != nil || options.orbMode != nil || options.cleaners != nil
+            || options.newCleanersNote != nil || options.moleLeaveTrash != nil {
+            // `--first-preview needed|seen`, `--orb-mode`, `--cleaners`, `--new-cleaners-note`,
+            // `--mole-leave-trash`: what a dry run starts with (dry-run suite only).
             var s = settingsStore.load()
             if let raw = options.firstPreview { s.cleaningReviewed = raw != "needed" }
             if let mode = options.orbMode { s.orbMode = mode }
+            if let set = options.cleaners { s.enabledCleaners = set }
+            if let note = options.newCleanersNote { s.newCleanersNotice = note }
+            if let leave = options.moleLeaveTrash { s.moleLeaveTrash = leave }
             settingsStore.save(s)
         }
         let threshold = ThresholdBox(settingsStore.load().thresholdGB)
@@ -94,7 +99,9 @@ final class AppEnvironment {
             ? DryRunRunner(real: realRunner, disk: simulated, currentEstimate: { state.estimates[$0] },
                            fastLines: options.dryRunLogLines, failing: options.dryRunFail,
                            unavailable: options.dryRunUnavailable, hold: options.dryRunHold, estimates: options.simulatedEstimates,
-                           fakeDetection: options.detect != nil)
+                           fakeDetection: options.detect != nil,
+                           moleInstalled: !options.dryRunUnavailable.contains(.mole)
+                               && (options.detect.map { $0.contains(.mole) } ?? (realRunner.moleExecutable() != nil)))
             : realRunner
 
         // Detection: what is on this Mac (read-only); faked in a dry run with --detect.
@@ -194,6 +201,10 @@ final class AppEnvironment {
             if let q = options.settingsSearch { msg += " Settings search: \(q)." }
             if let f = options.firstPreview { msg += " First preview: \(f)." }
             if let m = options.orbMode { msg += " OrbStack mode: \(m.rawValue)." }
+            if !options.simulatedEstimates.isEmpty {
+                msg += " Simulated estimates: \(options.simulatedEstimates.keys.sorted().map(\.rawValue).joined(separator: ","))."
+            }
+            if let c = options.cleaners { msg += " Cleaners on: \(c.sorted().map(\.rawValue).joined(separator: ","))." }
             if let p = options.openPreview { msg += " Opens a preview of \(p) after \(Int(options.openWindowAfter)) s." }
             if let c = options.showScript { msg += " Shows the script of \(c.rawValue)." }
             if let r = options.settingsReveal { msg += " Settings reveals \(r)." }
@@ -300,7 +311,7 @@ final class AppEnvironment {
         }
         if let raw = options.openPreview {
             let coordinator = self.coordinator
-            let cleaner = CleanerID(rawValue: raw)
+            let cleaner = CleanerID(known: raw)
             if cleaner == nil && raw != "all" { trace("--open-preview: unknown cleaner \(raw)") }
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { coordinator.preview(cleaner) }
         }

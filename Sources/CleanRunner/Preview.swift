@@ -8,15 +8,16 @@ import Foundation
 extension ScriptRunner {
     /// Arguments of a cleaner's script for its preview: the run's arguments with `--yes` and
     /// `--force` replaced by `--dry-run`. nil for cleaners without a user-level script.
-    static func previewArguments(_ cleaner: CleanerID, settings: Settings) -> [String]? {
-        switch cleaner {
-        case .appleAI:
+    static func previewArguments(_ cleaner: CleanerID, settings: Settings, moleActive: Bool = false) -> [String]? {
+        guard let kind = cleaner.descriptor?.kind else { return nil }
+        switch kind {
+        case .scriptAndRootHelper:
             // The root helper lists the model bundles itself (read-only dryRun call).
             return ["--dry-run", "--user-only"]
-        case .pnpm, .orbstack:
-            guard let run = userScriptArguments(cleaner, settings: settings) else { return nil }
+        case .script:
+            guard let run = userScriptArguments(cleaner, settings: settings, moleActive: moleActive) else { return nil }
             return run.filter { $0 != "--yes" && $0 != "--force" } + ["--dry-run"]
-        case .powerlog, .mole:
+        case .rootHelper, .mole, .trash:
             return nil
         }
     }
@@ -43,27 +44,38 @@ extension ScriptRunner {
         if isRunningAsRoot() {
             result = PreviewResult(cleaner: cleaner, outcome: .failed("refusing to run as root"), bytes: nil)
         } else {
-            switch cleaner {
-            case .pnpm, .orbstack:
-                result = await previewUserScript(cleaner, settings: settings, onOutput: onOutput)
-            case .appleAI:
-                result = await previewAppleAI(settings: settings, onOutput: onOutput)
-            case .powerlog:
-                result = await previewPowerlog(onOutput: onOutput)
-            case .mole:
-                result = await previewMole(settings: settings, onOutput: onOutput)
+            let kind = cleaner.descriptor?.kind
+            if kind != .mole, CleanerRegistry.entirelyLeftToMole(cleaner, settings: settings, moleInstalled: moleActive(settings)) {
+                onOutput(Self.moleHandlesLine(cleaner, settings: settings))
+                result = PreviewResult(cleaner: cleaner, outcome: .success, bytes: 0, leftToMole: true)
+            } else {
+                switch kind {
+                case .script:
+                    result = await previewUserScript(cleaner, settings: settings, timeout: configuration.previewTimeout, onOutput: onOutput)
+                case .scriptAndRootHelper:
+                    result = await previewAppleAI(settings: settings, onOutput: onOutput)
+                case .rootHelper:
+                    result = await previewPowerlog(onOutput: onOutput)
+                case .mole:
+                    result = await previewMole(settings: settings, onOutput: onOutput)
+                case .trash:
+                    result = previewTrash(settings: settings, onOutput: onOutput)
+                case nil:
+                    result = PreviewResult(cleaner: cleaner, outcome: .failed("unknown cleaner"), bytes: nil)
+                }
             }
         }
         result.seconds = Date().timeIntervalSince(start)
         return result
     }
 
-    private func previewUserScript(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+    func previewUserScript(_ cleaner: CleanerID, settings: Settings, timeout: TimeInterval,
+                           onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
         let script = scriptURL(cleaner)
         guard FileManager.default.fileExists(atPath: script.path) else {
             return PreviewResult(cleaner: cleaner, outcome: .failed("script missing"), bytes: nil)
         }
-        guard let args = Self.previewArguments(cleaner, settings: settings) else {
+        guard let args = Self.previewArguments(cleaner, settings: settings, moleActive: moleActive(settings)) else {
             return PreviewResult(cleaner: cleaner, outcome: .failed("no preview"), bytes: nil)
         }
         if cleaner == .pnpm, findExecutable("pnpm") == nil {
@@ -74,7 +86,7 @@ extension ScriptRunner {
         onOutput("==> \(Self.scriptNames[cleaner]!) \(args.joined(separator: " "))")
         let spec = ChildProcess.Spec(executable: exe, arguments: interpArgs + [script.path] + args,
                                      environment: childEnvironment, currentDirectory: home,
-                                     timeout: configuration.previewTimeout, killGrace: configuration.killGrace)
+                                     timeout: timeout, killGrace: configuration.killGrace)
         let box = LinesBox()
         let child = await ChildProcess.run(spec) { line in
             box.append(line)
@@ -97,7 +109,7 @@ extension ScriptRunner {
     }
 
     private func previewAppleAI(settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
-        let user = await previewUserScript(.appleAI, settings: settings, onOutput: onOutput)
+        let user = await previewUserScript(.appleAI, settings: settings, timeout: configuration.previewTimeout, onOutput: onOutput)
         guard settings.appleAIIncludeModelBundles else {
             onOutput("System model bundles are kept: their setting is off (Settings › Apple AI Data).")
             return user
@@ -164,6 +176,18 @@ extension ScriptRunner {
 
     static func script(_ cleaner: CleanerID, settings: Settings, scriptsDirectory: URL,
                        moleExecutable: String?, home: String) -> CleanerScript {
+        var s = baseScript(cleaner, settings: settings, scriptsDirectory: scriptsDirectory,
+                           moleExecutable: moleExecutable, home: home)
+        let toMole = CleanerRegistry.pilesLeftToMole(cleaner, settings: settings, moleInstalled: moleExecutable != nil)
+        if !toMole.isEmpty {
+            s.summary += " Mole is on, so this step leaves " + toMole.map { $0.title.lowercased() }.joined(separator: ", ")
+                + " to Mole (one owner per pile)."
+        }
+        return s
+    }
+
+    static func baseScript(_ cleaner: CleanerID, settings: Settings, scriptsDirectory: URL,
+                           moleExecutable: String?, home: String) -> CleanerScript {
         func text(_ name: String) -> String {
             (try? String(contentsOf: scriptsDirectory.appendingPathComponent(name), encoding: .utf8))
                 ?? "\(name) is missing from this copy of the app."
@@ -203,6 +227,48 @@ extension ScriptRunner {
                 : "Runs as you. Full reset: quits OrbStack, then deletes all its containers, images, build cache, volumes and Linux machines. OrbStack's settings are kept."
             return CleanerScript(cleaner: cleaner, summary: summary,
                                  command: "\(name) \(args.joined(separator: " "))", fileName: name, text: text(name))
+        case .xcode, .homebrew, .docker:
+            let name = scriptNames[cleaner]!
+            let args = userScriptArguments(cleaner, settings: settings, moleActive: moleExecutable != nil
+                                           && settings.enabledCleaners.contains(.mole)) ?? []
+            let summary: String
+            switch cleaner {
+            case .xcode:
+                summary = "Runs as you. Removes derived data, deletes unavailable simulators with xcrun simctl, removes device support for all but the two newest OS versions (and none used in the last 90 days), and clears simulator caches while no simulator runs. Archives are never touched."
+            case .homebrew:
+                summary = "Runs as you. Uses Homebrew's own brew cleanup --prune=all: old versions of formulae and casks, and every cached download. Installed versions are kept."
+            default:
+                summary = "Runs as you, only while Docker Desktop is already running (it is never started), and only against Docker Desktop's own engine. Removes unused images, stopped containers, unused networks and the build cache; volumes are never touched."
+            }
+            return CleanerScript(cleaner: cleaner, summary: summary,
+                                 command: "\(name) \(args.joined(separator: " "))", fileName: name, text: text(name))
+        case .trash:
+            let days = settings.trashMinAgeDays
+            let lines = [
+                "The Trash step is built into CleanMyMini and runs as you. It looks only at the",
+                "items directly inside ~/.Trash (not at Trash folders on other disks).",
+                "",
+                "An item is removed only when it went to the Trash more than \(days) days ago.",
+                "When it went there is read from the file system, never guessed:",
+                "",
+                "  - the date it was added to the Trash folder (APFS keeps it for every item",
+                "    moved into a folder: NSURLAddedToDirectoryDateKey), and",
+                "  - its status change time (ctime), which moving it to the Trash also sets.",
+                "",
+                "The later of the two counts, so an item touched since it was trashed waits",
+                "longer. An item with neither date is kept. Each item is checked again just",
+                "before it is removed; links are removed as links, never followed.",
+                "",
+                "Mole: with Leave the Trash alone off, Mole empties the whole Trash, so this step",
+                "leaves it to Mole. With it on (the default) Mole keeps out of the Trash and this",
+                "step removes only the old items.",
+                "",
+                "The preview lists the items that would go, oldest first, with their sizes.",
+            ]
+            return CleanerScript(cleaner: cleaner,
+                                 summary: "Built in, runs as you. Removes only items that went to the Trash more than \(days) days ago.",
+                                 command: "built in: remove items in ~/.Trash trashed more than \(days) days ago",
+                                 fileName: nil, text: lines.joined(separator: "\n") + "\n")
         case .mole:
             let exe = moleExecutable ?? "mo"
             let args = moleArguments(dryRun: false).joined(separator: " ")
@@ -239,6 +305,9 @@ extension ScriptRunner {
                 cleaner: cleaner,
                 summary: "Runs your installed Mole as you. The command line is fixed; only the Trash protection changes around it.",
                 command: "\(exe) \(args)", fileName: nil, text: lines.joined(separator: "\n") + "\n")
+        default:
+            return CleanerScript(cleaner: cleaner, summary: "This version of CleanMyMini does not know this cleaner, so it never runs.",
+                                 command: "", fileName: nil, text: "")
         }
     }
 }

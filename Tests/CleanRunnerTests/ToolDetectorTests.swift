@@ -40,7 +40,7 @@ final class ToolDetectorTests: XCTestCase {
         let d = detect(FixtureFS())
         XCTAssertEqual(d, Detected())
         XCTAssertEqual(d.installed, [])
-        XCTAssertEqual(d.proposedCleaners, [.powerlog, .appleAI])
+        XCTAssertEqual(d.proposedCleaners, [.powerlog, .appleAI, .trash])
         XCTAssertEqual(d.unavailableReason(.pnpm), "pnpm is not installed")
         XCTAssertNil(d.unavailableReason(.powerlog))
     }

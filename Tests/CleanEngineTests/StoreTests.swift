@@ -36,6 +36,7 @@ final class StoreTests: XCTestCase {
         d.set(Data(#"{"thresholdGB": 3, "orbMode": "bogus", "stopAtTargetGB": 9, "unknown": 1}"#.utf8),
               forKey: UserDefaultsSettingsStore.defaultKey)
         var expected = Settings(); expected.thresholdGB = 3; expected.stopAtTargetGB = 9
+        expected.applyUpgradeDefaults()          // a blob from before 0.4: its new cleaners stay off
         XCTAssertEqual(store.load(), expected)
     }
 

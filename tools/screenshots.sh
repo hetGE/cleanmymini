@@ -6,7 +6,7 @@
 #   tools/screenshots.sh ask log      capture only these images (names below)
 #
 # Images: popover-light popover-dark cleaning ask log preview script settings-general
-#         settings-cleaners settings-orbstack settings-permissions about welcome
+#         settings-cleaners settings-developer settings-orbstack settings-permissions about welcome
 #
 # Every instance runs with --dry-run (nothing is cleaned, the dry-run defaults suite is used).
 # Only that instance's own window is captured (screencapture -l <window id> -o, no shadow), found
@@ -55,7 +55,7 @@ xcrun swiftc -O "$WORK/winlist.swift" -o "$WORK/winlist"
 xcrun swiftc -O tools/quantize-png.swift -o "$WORK/quantize-png"
 
 # Realistic estimates instead of this Mac's own (GB, decimal); Mole keeps its canned 783.1 MB.
-ESTIMATES="powerlog=1.5,appleAI=2.3,pnpm=3.8,orbstack=7.2"
+ESTIMATES="powerlog=1.5,appleAI=2.3,xcode=9.4,homebrew=1.3,pnpm=3.8,orbstack=7.2,docker=4.7,trash=1.5"
 
 wanted() {
     [[ ${#ONLY[@]} == 0 ]] && return 0
@@ -91,10 +91,12 @@ shot() {
     echo "==> $OUT/$name.png ($(sips -g pixelWidth -g pixelHeight "$OUT/$name.png" | awk '/pixel/ {printf "%s ", $2}')px, $(($(stat -f %z "$OUT/$name.png") / 1024)) KB)"
 }
 
-# An install that has seen its first preview, with the default OrbStack mode (prune). Detection
-# is faked (--detect) so the images do not depend on what is installed on this Mac.
-DETECT="xcode,homebrew,pnpm,npm,orbstack,mole"
-COMMON=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune --detect "$DETECT")
+# An install that has seen its first preview, with the default OrbStack mode (prune) and a new
+# install's cleaners (the Trash is opt-in; Mole is on, so it takes the Xcode and Homebrew piles).
+# Detection is faked (--detect) so the images do not depend on what is installed on this Mac.
+DETECT="xcode,homebrew,pnpm,npm,orbstack,docker,mole"
+COMMON=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune --detect "$DETECT"
+        --cleaners defaults --new-cleaners-note none --mole-leave-trash on)
 
 # The menu bar panel, idle: 38.2 GB free of the disk.
 shot popover-light 4 "${COMMON[@]}" --appearance light --simulate-free-gb 38.2 --open-popover
@@ -115,14 +117,14 @@ shot ask 6 "${COMMON[@]}" --appearance dark --simulate-free-gb 1.9 --tick-second
 shot log "${LOG_WAIT:-17.5}" "${COMMON[@]}" --appearance dark --simulate-free-gb 2.4 \
     --tick-seconds 1 --open-window log --open-window-after 2
 
-# The Preview of every cleaner, finished (Mole's canned listing takes about 10 s), in the log window.
-shot preview 22 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --open-preview all --open-window-after 1
+# The Preview of every cleaner, finished (about 30 s: Mole's canned listing alone takes about 10 s), in the log window.
+shot preview 32 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --open-preview all --open-window-after 1
 
 # The read-only script viewer of the pnpm step, over Settings › Cleaners.
 PICK_WIDTH=640 shot script 6 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --show-script pnpm --open-window-after 1
 
 # Settings panes.
-for pane in general cleaners orbstack permissions about; do
+for pane in general cleaners developer orbstack permissions about; do
     file="settings-$pane"; [[ $pane == about ]] && file=about
     shot "$file" 5 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 \
         --open-window settings --open-window-after 1 --settings-tab "$pane"
@@ -130,4 +132,4 @@ done
 
 # The first-run welcome on its "Found on this Mac" step (a fresh install).
 PICK_WIDTH=620 shot welcome 5 --icon-device mini --show-in menubar --first-preview needed --orb-mode prune \
-    --detect "$DETECT" --appearance dark --simulate-free-gb 38.2 --welcome-step 2
+    --detect "$DETECT" --cleaners defaults --new-cleaners-note none --appearance dark --simulate-free-gb 38.2 --welcome-step 2

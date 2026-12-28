@@ -77,7 +77,8 @@ final class SettingsLayoutTests: XCTestCase {
             h.navigation.open(pane)
             spin(0.3)
             let drawn = Set(h.rows.ids)
-            let indexed = Set(SettingsCatalog.entries(in: pane).map(\.id))
+            // `cleanerOther` stands for cleaners this version has no row for (0.5's own cleaners).
+            let indexed = Set(SettingsCatalog.entries(in: pane).map(\.id)).subtracting([.cleanerOther])
             XCTAssertEqual(drawn, indexed, "\(pane): rows drawn vs search entries")
             XCTAssertEqual(h.rows.ids.count, drawn.count, "\(pane): a row id is drawn twice")
         }

@@ -81,6 +81,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             state: state, actions: actions,
             openSettings: { windows.show(.settings) },        // closes the popover first (beforeShow)
             openPermissions: { windows.showSettings(.permissions) },
+            openSettingsPane: { windows.showSettings($0) },
             openLog: { windows.showLog($0) },
             quit: quit,
             ui: popoverUI)
@@ -616,9 +617,10 @@ public final class AppWindows: NSObject, NSWindowDelegate {
 
     /// Opens Settings › Cleaners with the read-only script viewer of `cleaner`, as its Script… button does.
     public func showScript(_ cleaner: CleanerID) {
-        settingsNavigation.open(.cleaners)
+        let pane = SettingsCatalog.pane(of: cleaner)
+        settingsNavigation.open(pane)
         settingsNavigation.scriptRequest = cleaner
-        showSettings(.cleaners)
+        showSettings(pane)
     }
 
     /// Opens Settings on the pane of `id` and highlights that row, as choosing a search result does.
@@ -782,6 +784,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
                 state: state, actions: actions,
                 openSettings: { [weak self] in self?.show(.settings) },
                 openPermissions: { [weak self] in self?.showSettings(.permissions) },
+                openSettingsPane: { [weak self] in self?.showSettings($0) },
                 openLog: { [weak self] in self?.showLog($0) },
                 quit: quit,
                 ui: mainUI))

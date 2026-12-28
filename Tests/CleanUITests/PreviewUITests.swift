@@ -127,3 +127,31 @@ final class PreviewLogWindowTests: XCTestCase {
         XCTAssertNotNil(renderer.nsImage)
     }
 }
+
+/// With all nine cleaners the panel stays usable on a small display (1280×720: about 696 pt under
+/// the menu bar): rows drop their second line above six cleaners.
+@MainActor
+final class PopoverHeightTests: XCTestCase {
+    func height(_ state: AppState) -> CGFloat {
+        state.unavailable = [:]
+        state.detected = .everything
+        let view = NSHostingView(rootView: PopoverView(state: state, actions: MockActions(state: state)))
+        return view.fittingSize.height
+    }
+
+    func testNineCleanersFitASmallDisplay() {
+        let monitoring = PreviewFixtures.monitoring()
+        monitoring.settings.newCleanersNotice = [.trash]           // the upgrade note too
+        monitoring.settings.enabledCleaners.remove(.trash)
+        XCTAssertLessThanOrEqual(height(monitoring), 560)
+        XCTAssertLessThanOrEqual(height(PreviewFixtures.cleaning()), 600)
+        XCTAssertLessThanOrEqual(height(PreviewFixtures.askingThreeBusy()), 680)
+    }
+
+    func testUnavailableCleanersTakeNoRow() {
+        let s = PreviewFixtures.monitoring()
+        s.unavailable = [.docker: "Docker Desktop is not installed", .mole: "Mole is not installed"]
+        XCTAssertFalse(Texts.visibleCleaners(s.unavailable).contains(.docker))
+        XCTAssertEqual(Texts.visibleCleaners(s.unavailable).count, CleanerID.allCases.count - 2)
+    }
+}

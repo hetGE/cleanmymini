@@ -20,7 +20,7 @@ final class MoleCoordinatorTests: XCTestCase {
         let disk = FakeDisk(); disk.setGB(freeGB)
         let probe = FakeProbe()
         let runner = FakeRunner(disk: disk)
-        if moleInstalled { runner.unavailable.value = [:] }
+        if moleInstalled { runner.unavailable.value[.mole] = nil }
         let clock = FakeClock()
         let history = MemoryHistoryStore()
         let c = Coordinator(state: state, disk: disk, probe: probe, runner: runner, settingsStore: MemorySettingsStore(),
@@ -36,9 +36,9 @@ final class MoleCoordinatorTests: XCTestCase {
         s.c.cleanAllNow()
         await s.c.waitForActions()
         XCTAssertEqual(s.runner.calls.value, four + [.mole])
-        XCTAssertEqual(s.state.runCleaners, CleanerID.allCases)
+        XCTAssertEqual(s.state.runCleaners, four + [.mole])
         let record = s.history.records.value.last
-        XCTAssertEqual(record?.results.map(\.cleaner), CleanerID.allCases)
+        XCTAssertEqual(record?.results.map(\.cleaner), four + [.mole])
         XCTAssertEqual(record?.results.last?.freedBytes, 2 * GB)
     }
 
@@ -61,7 +61,7 @@ final class MoleCoordinatorTests: XCTestCase {
     func testNotInstalledIsNeverRunEstimatedOrListed() async {
         let s = makeSUT(moleInstalled: false)
         await s.c.refreshEstimatesNow()
-        XCTAssertEqual(s.state.unavailable, [.mole: "Mole is not installed"])
+        XCTAssertEqual(s.state.unavailable, FakeRunner.originalWorld)
         XCTAssertFalse(s.runner.estimateCalls.value.contains(.mole))
         s.c.cleanAllNow()
         await s.c.waitForActions()
@@ -77,12 +77,12 @@ final class MoleCoordinatorTests: XCTestCase {
     func testInstallingOrRemovingMoleIsNoticedAtTheNextRun() async {
         let s = makeSUT(moleInstalled: false)
         await s.c.refreshEstimatesNow()
-        s.runner.unavailable.value = [:]
+        s.runner.unavailable.value[.mole] = nil
         s.c.cleanAllNow()
         await s.c.waitForActions()
         XCTAssertEqual(s.runner.calls.value, four + [.mole])
-        XCTAssertEqual(s.state.unavailable, [:])
-        s.runner.unavailable.value = [.mole: "Mole is not installed"]
+        XCTAssertNil(s.state.unavailable[.mole])
+        s.runner.unavailable.value[.mole] = "Mole is not installed"
         s.runner.calls.value = []
         s.c.cleanAllNow()
         await s.c.waitForActions()
@@ -134,6 +134,33 @@ final class MoleCoordinatorTests: XCTestCase {
         XCTAssertEqual(s.runner.calls.value, four)
         XCTAssertEqual(s.history.records.value.last?.results.last, CleanerResult(cleaner: .mole, outcome: .skipped("in use")))
         XCTAssertEqual(s.state.logs[.mole]?.outcome, .skipped("in use"))
+    }
+
+    /// A build makes Xcode and Mole busy. With Mole on, the Xcode step leaves everything to Mole, so
+    /// only Mole is asked about; with Mole off, the Xcode step itself is held.
+    func testAStepLeftToMoleIsNotAskedAbout() async {
+        let s = makeSUT(moleInstalled: true)
+        s.runner.unavailable.value[.xcode] = nil
+        var settings = Settings.reviewed(); settings.enabledCleaners.insert(.xcode)
+        s.c.updateSettings(settings)
+        var r = ActivityReport()
+        r.busy = [.mole, .xcode]
+        r.reasons = [.mole: "xcodebuild is running.", .xcode: "xcodebuild is running."]
+        s.probe.report.value = r
+        s.c.cleanAllNow()
+        await s.c.waitForActions()
+        guard case .asking(let report) = s.state.phase else { return XCTFail("\(s.state.phase)") }
+        XCTAssertEqual(report.busy, [.mole])
+        XCTAssertEqual(s.state.steps[.xcode], .pending)
+        s.c.answer(.notNow)
+
+        settings.enabledCleaners.remove(.mole)
+        s.c.updateSettings(settings)
+        s.c.cleanAllNow()
+        await s.c.waitForActions()
+        guard case .asking(let alone) = s.state.phase else { return XCTFail("\(s.state.phase)") }
+        XCTAssertTrue(alone.busy.contains(.xcode))
+        XCTAssertEqual(s.state.steps[.xcode], .held("xcodebuild is running."))
     }
 
     func testStopAtTargetSkipsMole() async {
@@ -189,10 +216,15 @@ final class MoleSettingsTests: XCTestCase {
         XCTAssertEqual(store.load().enabledCleaners, [.pnpm, .mole])
     }
 
-    func testUnknownCleanerNamesAreDropped() throws {
+    /// Since 0.4 an unknown id (a newer version's cleaner, or a user-defined one) is kept, so
+    /// going back and forth between versions loses nothing; no registry entry means it never runs.
+    func testUnknownCleanerNamesAreKeptButNeverRun() throws {
         let json = #"{"enabledCleaners":["pnpm","future"],"knownCleaners":["powerlog","appleAI","pnpm","orbstack","mole","future"]}"#
         let s = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
-        XCTAssertEqual(s.enabledCleaners, [.pnpm])
+        XCTAssertEqual(s.enabledCleaners, [.pnpm, CleanerID("future")])
+        XCTAssertFalse(CleanerID.allCases.contains(CleanerID("future")))
+        let back = try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(back.enabledCleaners, s.enabledCleaners)
     }
 
     func testRoundTrip() throws {
@@ -258,8 +290,9 @@ final class MoleBusyTests: XCTestCase {
             113 111 /x/swift-frontend -frontend -c b.swift
             """)
         let r = k.classify(orbStackRunning: false, runningContainers: 0, processes: procs, secondsSinceUserInput: nil)
-        XCTAssertEqual(r.busy, [.mole])
+        XCTAssertEqual(r.busy, [.mole, .xcode])        // the Xcode cleaner waits for the build too
         XCTAssertEqual(r.reasons[.mole], "xcodebuild is running, started by Claude Code.")
+        XCTAssertEqual(r.reasons[.xcode], "xcodebuild is running, started by Claude Code.")
     }
 
     func testSeveralBuilds() {

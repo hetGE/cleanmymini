@@ -118,9 +118,19 @@ public struct StatusReport: Sendable {
 
         out.append("")
         out.append("Cleaners")
+        let moleInstalled = unavailable[.mole] == nil && detected.isInstalled(.mole)
         for c in CleanerID.allCases {
-            let state: String
+            var state: String
             if let why = unavailable[c] { state = "unavailable: \(why)" } else { state = Self.onOff(settings.enabledCleaners.contains(c)) }
+            if unavailable[c] == nil, settings.enabledCleaners.contains(c) {
+                let toMole = CleanerRegistry.pilesLeftToMole(c, settings: settings, moleInstalled: moleInstalled)
+                if !toMole.isEmpty {
+                    state += CleanerRegistry.entirelyLeftToMole(c, settings: settings, moleInstalled: moleInstalled)
+                        ? " (Mole handles this)"
+                        : " (Mole handles " + toMole.map { $0.title.lowercased() }.joined(separator: ", ") + ")"
+                }
+            }
+            if settings.newCleanersNotice.contains(c) { state += ", new in this version" }
             out.append("  " + Self.pad(c.title, 16) + state)
         }
 
@@ -131,6 +141,7 @@ public struct StatusReport: Sendable {
         out.append("  Cooldown \(Int(s.cooldownHours)) h, snooze \(Int(s.snoozeMinutes)) min")
         out.append("  Automatic cleaning \(Self.onOff(s.autoCleanEnabled)), launch at login \(Self.onOff(s.launchAtLogin))")
         out.append("  OrbStack mode \(s.orbMode.rawValue), Apple AI model bundles \(Self.onOff(s.appleAIIncludeModelBundles)), Mole leaves the Trash \(Self.onOff(s.moleLeaveTrash))")
+        out.append("  Trash: items older than \(s.trashMinAgeDays) days")
         out.append("  Cleaning reviewed \(s.cleaningReviewed ? "yes" : "no"), welcome done \(welcomeDone ? "yes" : "no"), history \(historyCount) clean\(historyCount == 1 ? "" : "s")")
         if !interface.isEmpty {
             out.append("  " + interface.map { "\($0.0) \($0.1)" }.joined(separator: ", "))

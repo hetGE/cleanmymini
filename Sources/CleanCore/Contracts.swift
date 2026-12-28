@@ -11,35 +11,60 @@ public enum AppIdentity {
 
 // MARK: - Cleaners
 
-/// The cleaners, in the order they always run (safest first). Mole, a third-party tool that
-/// overlaps the pnpm and OrbStack steps, runs last.
-public enum CleanerID: String, CaseIterable, Codable, Sendable, Identifiable {
-    case powerlog, appleAI, pnpm, orbstack, mole
+/// A cleaner's stable identity: a short string ("pnpm", "xcode") that is stored in settings,
+/// history and log file names. Built-in cleaners are described in `CleanerRegistry`; an id that
+/// no registry entry knows (a cleaner from a newer version, or a user-defined one later) still
+/// decodes and round-trips, so stored data written by any version loads.
+///
+/// Encoded as a plain string, exactly as the 0.1–0.3 enum was.
+public struct CleanerID: RawRepresentable, Hashable, Codable, Sendable, Identifiable, Comparable,
+                         CustomStringConvertible, ExpressibleByStringLiteral {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(_ rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { self.rawValue = value }
+    /// A registered cleaner's id, or nil (command-line flags, which accept only known names).
+    public init?(known rawValue: String) {
+        guard CleanerRegistry[CleanerID(rawValue)] != nil else { return nil }
+        self.rawValue = rawValue
+    }
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
     public var id: String { rawValue }
+    public var description: String { rawValue }
+
+    public static let powerlog = CleanerID("powerlog")
+    public static let appleAI = CleanerID("appleAI")
+    public static let xcode = CleanerID("xcode")
+    public static let homebrew = CleanerID("homebrew")
+    public static let pnpm = CleanerID("pnpm")
+    public static let orbstack = CleanerID("orbstack")
+    public static let docker = CleanerID("docker")
+    public static let trash = CleanerID("trash")
+    public static let mole = CleanerID("mole")
+
+    /// Every registered cleaner, in run order (the registry's order).
+    public static var allCases: [CleanerID] { CleanerRegistry.ids }
 
     /// The cleaners that existed before `knownCleaners` was saved (used to migrate old settings).
     public static let original: Set<CleanerID> = [.powerlog, .appleAI, .pnpm, .orbstack]
 
-    public var title: String {
-        switch self {
-        case .powerlog: "Power log"
-        case .appleAI: "Apple AI data"
-        case .pnpm: "pnpm store"
-        case .orbstack: "OrbStack"
-        case .mole: "Mole"
-        }
+    /// Run order; ids the registry does not know sort after the known ones, by name.
+    public static func < (a: CleanerID, b: CleanerID) -> Bool {
+        let ia = CleanerRegistry.index(of: a) ?? Int.max, ib = CleanerRegistry.index(of: b) ?? Int.max
+        return ia != ib ? ia < ib : a.rawValue < b.rawValue
     }
-    public var subtitle: String {
-        switch self {
-        case .powerlog: "macOS energy history database"
-        case .appleAI: "Siri and model caches, model bundles"
-        case .pnpm: "Package store and caches"
-        case .orbstack: "Docker images and build cache"
-        case .mole: "App, browser and developer caches"
-        }
-    }
+
+    public var descriptor: CleanerDescriptor? { CleanerRegistry[self] }
+    public var title: String { descriptor?.title ?? rawValue }
+    public var subtitle: String { descriptor?.subtitle ?? "" }
     /// True when part of the cleaner runs through the root daemon.
-    public var needsRoot: Bool { self == .powerlog || self == .appleAI }
+    public var needsRoot: Bool { descriptor?.runsAsRoot ?? false }
 }
 
 // MARK: - Settings
@@ -62,7 +87,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var warnGB: Double = 10              // menu bar turns amber below this; polling speeds up
     public var cooldownHours: Double = 6        // minimum gap between automatic cleans
     public var snoozeMinutes: Double = 30       // after "Not now"
-    public var enabledCleaners: Set<CleanerID> = Set(CleanerID.allCases)
+    /// New installs: every cleaner whose registry entry is on by default (the Trash is opt-in).
+    /// A cleaner whose tool is missing stays unavailable whatever this says.
+    public var enabledCleaners: Set<CleanerID> = CleanerRegistry.defaultEnabled
     /// New installs keep volumes and machines; a full reset is opt-in. A stored blob without this
     /// key decodes as `OrbMode.legacyDefault` (see `init(from:)`).
     public var orbMode: OrbMode = .prune
@@ -79,12 +106,17 @@ public struct Settings: Codable, Equatable, Sendable {
     /// from before 0.2 with history), or they allowed automatic cleaning without a preview.
     /// Until then a manual clean shows the preview first and automatic cleaning waits.
     public var cleaningReviewed: Bool = false
+    /// Trash cleaner: only items that went to the Trash more than this many days ago are removed.
+    public var trashMinAgeDays: Int = 30
+    /// Cleaners added by an update that were left off for this existing install. The panel and
+    /// Settings › Cleaners mention them once; dismissing the note (or switching one on) empties it.
+    public var newCleanersNotice: Set<CleanerID> = []
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case thresholdGB, warnGB, cooldownHours, snoozeMinutes, enabledCleaners, orbMode,
              appleAIIncludeModelBundles, stopAtTargetGB, launchAtLogin, autoCleanEnabled,
-             moleLeaveTrash, knownCleaners, cleaningReviewed
+             moleLeaveTrash, knownCleaners, cleaningReviewed, trashMinAgeDays, newCleanersNotice
     }
 
     /// Every key is optional: a missing key keeps its default, so settings saved by an older
@@ -104,16 +136,37 @@ public struct Settings: Codable, Equatable, Sendable {
         autoCleanEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoCleanEnabled) ?? d.autoCleanEnabled
         moleLeaveTrash = try c.decodeIfPresent(Bool.self, forKey: .moleLeaveTrash) ?? d.moleLeaveTrash
         cleaningReviewed = try c.decodeIfPresent(Bool.self, forKey: .cleaningReviewed) ?? d.cleaningReviewed
+        trashMinAgeDays = try c.decodeIfPresent(Int.self, forKey: .trashMinAgeDays) ?? d.trashMinAgeDays
         let enabled = try Self.cleanerSet(c, .enabledCleaners) ?? d.enabledCleaners
         // Saved before `knownCleaners` existed: it knew the original four.
         let known = try Self.cleanerSet(c, .knownCleaners) ?? CleanerID.original
-        enabledCleaners = enabled.union(Set(CleanerID.allCases).subtracting(known))
+        let added = CleanerRegistry.builtIn.filter { !known.contains($0.id) }
+        // A cleaner this blob has never seen: Mole (0.1) was turned on for existing installs; the
+        // cleaners of 0.4 and later stay off until the user turns them on, and are announced once.
+        // (A blob cannot have chosen a cleaner it did not know, so one found in its set came from
+        // the defaults of a partial blob: it is left out too.)
+        enabledCleaners = enabled.subtracting(added.filter { !$0.onForExistingInstalls }.map(\.id))
+            .union(added.filter(\.onForExistingInstalls).map(\.id))
+        var notice = try Self.cleanerSet(c, .newCleanersNotice) ?? []
+        notice.formUnion(added.filter { !$0.onForExistingInstalls && $0.announceToExistingInstalls }.map(\.id))
+        newCleanersNotice = notice
         knownCleaners = Set(CleanerID.allCases)
     }
 
+    /// Unknown names are kept (a newer version's or a user-defined cleaner); they simply never run
+    /// while no registry entry describes them.
     private static func cleanerSet(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) throws -> Set<CleanerID>? {
         guard let names = try c.decodeIfPresent([String].self, forKey: key) else { return nil }
-        return Set(names.compactMap(CleanerID.init(rawValue:)))
+        return Set(names.map(CleanerID.init(rawValue:)))
+    }
+
+    /// For an install that cleaned before but never saved settings (so nothing could be decoded):
+    /// what the decoder does to a blob from before 0.4 — the newer cleaners off, and announced.
+    public mutating func applyUpgradeDefaults(knownBefore known: Set<CleanerID> = CleanerID.original.union([.mole])) {
+        for d in CleanerRegistry.builtIn where !known.contains(d.id) && !d.onForExistingInstalls {
+            enabledCleaners.remove(d.id)
+            if d.announceToExistingInstalls { newCleanersNotice.insert(d.id) }
+        }
     }
 }
 

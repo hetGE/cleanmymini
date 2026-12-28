@@ -67,6 +67,9 @@ public struct SystemActivityProbe: ActivityProbing {
     public var orbctlCandidates: [String]
     public var dockerCandidates: [String]
     public var fileExists: @Sendable (String) -> Bool
+    /// Docker Desktop's docker command and its engine socket (asked only while its backend runs).
+    public var dockerDesktopCLI: String
+    public var dockerDesktopSocket: String
     public var idleSeconds: @Sendable () -> Double?
 
     public static func defaultOrbctlCandidates(home: String = NSHomeDirectory()) -> [String] {
@@ -87,7 +90,11 @@ public struct SystemActivityProbe: ActivityProbing {
                 orbctlCandidates: [String] = SystemActivityProbe.defaultOrbctlCandidates(),
                 dockerCandidates: [String] = SystemActivityProbe.defaultDockerCandidates(),
                 fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
-                idleSeconds: @escaping @Sendable () -> Double? = SystemActivityProbe.systemIdleSeconds) {
+                idleSeconds: @escaping @Sendable () -> Double? = SystemActivityProbe.systemIdleSeconds,
+                dockerDesktopCLI: String = "/Applications/Docker.app/Contents/Resources/bin/docker",
+                dockerDesktopSocket: String = NSHomeDirectory() + "/.docker/run/docker.sock") {
+        self.dockerDesktopCLI = dockerDesktopCLI
+        self.dockerDesktopSocket = dockerDesktopSocket
         self.classifier = ActivityClassifier(agents: agents)
         self.runner = runner
         self.orbctlCandidates = orbctlCandidates
@@ -113,7 +120,17 @@ public struct SystemActivityProbe: ActivityProbing {
             containers = r.output.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
         }
 
+        // Docker Desktop: only while its backend already runs, and always at its own socket, so
+        // this never starts it and never counts OrbStack's containers.
+        var desktopContainers = 0
+        if processes.contains(where: classifier.isDockerDesktopBackend), fileExists(dockerDesktopCLI),
+           let r = await runner.run(dockerDesktopCLI, ["--host", "unix://\(dockerDesktopSocket)", "ps", "-q"], timeout: 5),
+           !r.timedOut, r.status == 0 {
+            desktopContainers = r.output.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        }
+
         return classifier.classify(orbStackRunning: orbRunning, runningContainers: containers,
-                                   processes: processes, secondsSinceUserInput: idleSeconds())
+                                   processes: processes, secondsSinceUserInput: idleSeconds(),
+                                   dockerDesktopContainers: desktopContainers)
     }
 }

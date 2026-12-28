@@ -13,7 +13,8 @@ public enum PreviewFixtures {
         let s = AppState()
         s.disk = DiskReading(freeBytes: free, totalBytes: total)
         s.estimates = [.powerlog: 1_932 * mb, .appleAI: Int64(4.6 * Double(gb)), .pnpm: 240 * mb, .orbstack: Int64(8.1 * Double(gb)),
-                       .mole: 783_100_000]
+                       .mole: 783_100_000, .xcode: Int64(8.8 * Double(gb)), .homebrew: 1_229 * mb,
+                       .docker: Int64(4.4 * Double(gb)), .trash: 1_434 * mb]
         var a = ActivityReport()
         a.orbStackRunning = false
         a.agentSessions = ["Claude Code"]
@@ -75,6 +76,9 @@ public enum PreviewFixtures {
         s.settings.stopAtTargetGB = 20
         s.settings.moleLeaveTrash = false
         s.settings.enabledCleaners.remove(.orbstack)
+        s.settings.enabledCleaners.insert(.trash)             // shows the Trash age row
+        s.settings.enabledCleaners.remove(.docker)
+        s.settings.newCleanersNotice = [.docker]              // shows the new-cleaners note
         s.settings.cleaningReviewed = false                   // shows "Before the first clean" too
         s.rootDaemon = .requiresApproval
         s.permissions = permissionsAllMissing()
@@ -351,6 +355,22 @@ public enum PreviewFixtures {
                     "Volumes     kept"]
         case .mole:
             return ["➤ Developer tools", "  ○ uv cache · 8 items, 620.1MB dry", "Potential space: 783.1MB · 160 items"]
+        case .xcode:
+            return ["Derived data: 4.1 GB  (~/Library/Developer/Xcode/DerivedData)", "Unavailable simulators: 3, 2.2 GB",
+                    "Old device support: 1.9 GB (keeps the 2 newest OS versions and any used in the last 90 days)",
+                    "Simulator caches: 640.0 MB  (~/Library/Developer/CoreSimulator/Caches)", "Archives are never touched."]
+        case .homebrew:
+            return ["Would remove: ~/Library/Caches/Homebrew/downloads/…--node--25.2.1.arm64_tahoe.bottle.tar.gz (21.4MB)",
+                    "Would remove: /opt/homebrew/Cellar/python@3.13/3.13.9 (3,612 files, 66.0MB)",
+                    "==> This operation would free approximately 1.2GB of disk space."]
+        case .docker:
+            return ["Docker Desktop is running.", "  Images            9     5.4GB  3.1GB (57%)", "  Build Cache      41   1.6GB    1.6GB",
+                    "  Local Volumes     3   810MB  0B (0%)", "Volumes are kept."]
+        case .trash:
+            return ["Would remove 12 items, oldest first:", "    1.1 GB  trashed 2026-10-02  Old project.zip",
+                    "  220.4 MB  trashed 2026-11-14  Screen Recording.mov", "Kept: 4 newer items (310 MB)."]
+        default:
+            return []
         }
     }
 
