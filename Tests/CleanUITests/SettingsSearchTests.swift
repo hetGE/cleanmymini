@@ -50,6 +50,20 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(SettingsCatalog.search("launch").first?.id, .launchAtLogin)
     }
 
+    func testIconRowIsFoundByMacNames() {
+        XCTAssertEqual(SettingsCatalog[.iconDevice].pane, .general)
+        XCTAssertEqual(SettingsCatalog.entries(in: .general).map(\.id), [.launchAtLogin, .iconDevice, .permissionStatus])
+        XCTAssertEqual(SettingsCatalog.search("icon").first?.id, .iconDevice)
+        for query in ["macbook", "iMac", "studio", "mac mini", "menu bar", "status bar", "app icon"] {
+            XCTAssertTrue(SettingsCatalog.search(query).map(\.id).contains(.iconDevice), query)
+        }
+        let nav = SettingsNavigation()
+        nav.query = "macbook"
+        XCTAssertTrue(nav.activateSelection())
+        XCTAssertEqual(nav.pane, .general)
+        XCTAssertEqual(nav.highlighted, .iconDevice)
+    }
+
     func testEveryWordMustMatch() {
         let ids = SettingsCatalog.search("clean gb").map(\.id)
         XCTAssertTrue(ids.contains(.thresholdGB))

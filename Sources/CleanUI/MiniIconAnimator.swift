@@ -1,7 +1,7 @@
 import Foundation
 import CleanCore
 
-/// Decides which frame of the Mac mini icon to show, and when the next one is due.
+/// Decides which frame of the menu bar icon to show, and when the next one is due (the same for every Mac).
 ///
 /// A port of the mockup's state machine (`targetKey` / `retarget` / `enter` / `step` / `DUR`), fed
 /// from the app's state instead of buttons: the disk level gives the mood, the phase starts and

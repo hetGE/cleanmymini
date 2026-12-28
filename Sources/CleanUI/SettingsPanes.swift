@@ -185,11 +185,26 @@ struct GeneralPane: View {
     let state: AppState
     let actions: any AppActions
     let navigation: SettingsNavigation
+    @Bindable var iconPreference: IconPreference
 
     var body: some View {
         Form {
             Section("Startup") {
                 SettingToggle(id: .launchAtLogin, isOn: settingBinding(state, actions, \.launchAtLogin))
+            }
+            Section("Menu bar") {
+                SettingRow(.iconDevice) {
+                    Picker(selection: $iconPreference.choice) {
+                        Text(iconPreference.title(for: nil)).tag(MacKind?.none)
+                        Divider()
+                        ForEach(MacKind.allCases) { kind in
+                            Text(kind.name).tag(MacKind?.some(kind))
+                        }
+                    } label: {
+                        SettingLabel(.iconDevice)
+                    }
+                    .accessibilityLabel(SettingsCatalog[.iconDevice].title)
+                }
             }
             Section("Status") {
                 SettingRow(.permissionStatus) {

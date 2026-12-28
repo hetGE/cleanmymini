@@ -31,8 +31,11 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     /// click's action does not reopen it at once.
     private var closedByItemClick = false
 
-    /// The animated Mac mini icon and the timers that drive it (only while something moves).
+    /// The animated Mac icon and the timers that drive it (only while something moves).
     private let icon: MiniIconAnimator
+    /// Which Mac the icon draws (Settings > General > Icon).
+    public let iconPreference: IconPreference
+    private var lastIconDevice: MacKind?
     private var frameTimer: Timer?
     private var wakeTimer: Timer?
     private var appearanceObservation: NSKeyValueObservation?
@@ -43,13 +46,17 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var tour: MiniIconTour?
 
     /// - Parameter trace: if given, every popover size change is reported (dry run diagnostics).
+    /// - Parameter iconPreference: the Mac the icon draws; shared with the Settings window.
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
+                iconPreference: IconPreference? = nil,
                 quit: @escaping () -> Void, trace: ((String) -> Void)? = nil) {
         self.state = state
         self.actions = actions
         self.permissions = permissions
         self.trace = trace
-        self.windows = AppWindows(state: state, actions: actions, permissions: permissions)
+        let iconPreference = iconPreference ?? IconPreference()
+        self.iconPreference = iconPreference
+        self.windows = AppWindows(state: state, actions: actions, permissions: permissions, iconPreference: iconPreference)
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.icon = MiniIconAnimator(now: { ProcessInfo.processInfo.systemUptime },
                                      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -108,11 +115,22 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             }
         }
         updateStatusItem()
+        observeIconDevice()
     }
 
     // MARK: Status item
 
-    /// Mirrors what `MenuBarLabel` shows: the Mac mini icon (animated) and the free-space text.
+    /// Redraws the icon and swaps the in-app icon whenever the chosen Mac changes.
+    private func observeIconDevice() {
+        let device = withObservationTracking { iconPreference.device } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.observeIconDevice() } }
+        }
+        AppIconImages.apply(device)
+        if device != lastIconDevice, lastIconDevice != nil { trace?("icon: \(device.rawValue)") }
+        renderIcon()
+    }
+
+    /// Mirrors what `MenuBarLabel` shows: the Mac icon (animated) and the free-space text.
     private func updateStatusItem() {
         let content = withObservationTracking {
             MenuBarLabel.Content(state: state)
@@ -149,10 +167,13 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button else { return }
         let appearance = button.effectiveAppearance
         let frame = icon.frame
-        guard frame != lastIconFrame || appearance.name != lastIconAppearance || button.image == nil else { return }
+        let device = iconPreference.device
+        guard frame != lastIconFrame || appearance.name != lastIconAppearance || device != lastIconDevice
+                || button.image == nil else { return }
         lastIconFrame = frame
         lastIconAppearance = appearance.name
-        button.image = MiniIconRenderer.image(frame, appearance: appearance)
+        lastIconDevice = device
+        button.image = MiniIconRenderer.image(frame, device: device, appearance: appearance)
     }
 
     /// A ~30 fps timer only while something moves; otherwise at most one wake-up for the next change.
@@ -279,6 +300,8 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     private let actions: any AppActions
     private let permissions: any PermissionActions
     private var windows: [Kind: NSWindow] = [:]
+    /// Which Mac the icons show (Settings > General > Icon).
+    public let iconPreference: IconPreference
     /// Selection state of the log window; reset every time it is opened.
     public let logModel = LogWindowModel()
     /// Tool versions and paths shown in Settings; the app fills it in.
@@ -292,10 +315,11 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     var beforeShow: (() -> Void)?
     var trace: ((String) -> Void)?
 
-    init(state: AppState, actions: any AppActions, permissions: any PermissionActions) {
+    init(state: AppState, actions: any AppActions, permissions: any PermissionActions, iconPreference: IconPreference) {
         self.state = state
         self.actions = actions
         self.permissions = permissions
+        self.iconPreference = iconPreference
     }
 
     /// Opens the log window on `request` (nil cleaner: follow the current or last run).
@@ -431,7 +455,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             let open = OpenAppWindowAction { [weak self] kind in self?.show(kind) }
             return Self.settingsHostingController(
                 SettingsView(state: state, actions: actions, permissions: permissions,
-                             toolInfo: toolInfo, navigation: settingsNavigation)
+                             toolInfo: toolInfo, navigation: settingsNavigation, iconPreference: iconPreference)
                     .environment(\.openAppWindow, open))
         case .log:
             let controller = NSHostingController(rootView: LogWindowView(state: state, model: logModel))

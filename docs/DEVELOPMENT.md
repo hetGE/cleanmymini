@@ -1,0 +1,110 @@
+# CleanMyMini — development notes
+
+A macOS menu bar app (no Dock icon) that watches free disk space. When free space stays
+under the threshold (5 GB by default) for two readings, it runs its cleaners in order:
+power log, Apple AI data, pnpm store, OrbStack, and last Mole (if installed). If OrbStack, pnpm or
+Mole look busy (running containers, a docker command, a pnpm install, or for Mole any build:
+xcodebuild, swift-build, cargo, a pnpm/npm/yarn install or build, a Next/Vite dev server…, possibly
+started by an agent), it asks first and offers Clean everything / Skip busy / Not now. The popover
+shows each step as it runs.
+
+### Mole
+
+[Mole](https://mole.fit) (`brew install mole`) is a third-party cleaning CLI. When `mo` (or `mole`)
+is found in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin, it runs as the fifth step:
+`mo clean`, as you, without a terminal, so it skips its sudo-only section. Its output is shown live
+and the size it reports ("Removed: …") is kept next to the app's own free-space measurement. Not
+installed: the row is hidden. The estimate is `mo clean --dry-run` (at most every 30 min, and after
+a run); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a lower bound ("747 MB+").
+
+Mole empties the Trash. With "Leave the Trash alone" on (Settings > Mole, the default),
+the app adds `~/.Trash` to `~/.config/mole/whitelist` just before each Mole process and removes
+exactly that entry right after (Mole has no per-run option for it). Your own lines are never
+changed. If you have no whitelist file, the app creates one for the run with Mole's default entries
+and deletes it afterwards. If the entry cannot be written and verified, Mole is not run.
+
+Power log and the Apple AI model bundles need root. They go through a signed launch daemon
+(`CleanMyMiniDaemon`) that you install from the app's settings.
+
+## Build
+
+Needs Xcode and an "Apple Development" or "Developer ID Application" signing certificate.
+
+```
+tools/build-app.sh            # release build -> build/CleanMyMini.app (signed, verified)
+tools/build-app.sh --debug    # debug build
+SIGN_IDENTITY="Apple Development: …" tools/build-app.sh   # choose an identity
+```
+
+Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
+
+App icon: `Resources/AppIcon.icns` is generated and checked in. Regenerate it with
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview.png]`.
+The same run writes `Resources/DeviceIcons/AppIcon-<mini|studio|macbook|imac>.png` (512 px), which
+`build-app.sh` copies into the bundle: the app shows the one for the Mac chosen in Settings > General >
+Icon inside itself (the About pane, and as the application icon any system alert would use). The Finder icon stays the Mac mini (changing a signed bundle's
+icon would break its signature). The Mac artwork is Apple's system icons, read from CoreTypes.bundle
+at run time. That is fine for personal use; do not redistribute the app or the icon.
+
+Menu bar icon: it draws the Mac the app runs on (Automatic: the `product-name` of
+IODeviceTree:/product, e.g. "Mac mini (2024)", then `hw.model`; a Mac Pro or unknown model gets
+the Mac mini), or the one chosen under Settings > General > Icon. Contact sheets of its frames:
+`CLEANUI_ICON_SHEET=/tmp/icon/contact.png CLEANUI_ICON_DEVICES=all swift test --filter MiniIconContactSheet`
+(`contact.png` is the Mac mini, `contact-studio.png` etc. the others).
+
+## Install
+
+```
+tools/build-app.sh --install  # copies to /Applications/CleanMyMini.app, quitting a running copy
+```
+
+Open it from /Applications, then in Settings install the root helper and approve it in
+System Settings > General > Login Items.
+
+## Launch flags
+
+Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Nothing is cleaned. Each step prints fake output for about 2 s (Mole: canned lines of a real `mo clean --dry-run`, about 11 s, and a canned 783.1MB estimate; Mole is never started). The root helper and launch at login are not changed. Settings use the `com.hetge.CleanMyMini.dryrun` defaults suite; history goes to `$TMPDIR/CleanMyMini-dryrun/`. |
+| `--simulate-free-gb N` | Pretend N GB are free. With `--dry-run`, the figure rises by each cleaner's estimate (or 1 GB) after every step. **Without `--dry-run` this triggers REAL cleaning.** |
+| `--probe-busy orbstack,pnpm` | Dry run only: report these cleaners busy so the app asks. |
+| `--tick-seconds N` | Dry run only: check every N seconds instead of 60/15. |
+| `--icon-device auto\|mini\|studio\|macbook\|imac` | Dry run only: the Icon setting starts on that choice (kept in the dry-run defaults suite). |
+| `--icon-tour` | Dry run only: the menu bar icon plays every state in a loop (clean, happy ending, worried, sad, failed clean with dust, stopped clean); the free-space text follows the tour. |
+| `--open-popover` | Dry run only: show the popover about 1 s after launch (screenshots). |
+| `--reopen-popover-after N` | Dry run only: N s after launch, close the popover and open it again 1 s later. |
+| `--open-window settings,permissions,log` | Dry run only: open these windows 3 s after launch, 2 s apart, as the popover's buttons do. `permissions` (or any pane name) opens Settings on that pane; `log` opens the cleaning log following the current run. |
+| `--open-window-after N` | Dry run only: open the first `--open-window` window after N s instead of 3. |
+| `--open-log <cleaner>` | Dry run only: at the `--open-window-after` time, open the log window on that cleaner, as its row's log button does. |
+| `--run-single <cleaner>` | Dry run only: run that cleaner alone 3 s after launch (`--run-single-after N` to change). |
+| `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
+| `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
+| `--dry-run-unavailable mole` | Dry run only: these cleaners report "not installed" and are hidden. |
+| `--settings-tab cleaners` | Dry run only: the Settings window opens on that pane: `general`, `disk`, `automatic`, `cleaners`, `appleAI`, `orbstack`, `mole`, `permissions`, `history`, `about` (case-insensitive). |
+| `--settings-search trash` | Dry run only: the Settings sidebar search starts with this text. |
+| `--settings-reveal moleLeaveTrash` | Dry run only: shortly after the first `--open-window`, open that setting's pane and highlight its row (held 30 s for screenshots). Names are the `SettingID` cases in `Sources/CleanUI/SettingsCatalog.swift`. |
+| `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. |
+| `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |
+
+In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), and
+every 5 s the worst main-thread delay (`main thread: worst stall …`). Dry-run cleaner logs are kept in memory only.
+
+Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-free-gb 3 --tick-seconds 2`
+
+## Where things live
+
+- Settings: user defaults of `com.hetge.CleanMyMini`, key `CleanMyMini.settings.v1`; the menu bar
+  icon's Mac: key `iconDevice` (`auto`, `mini`, `studio`, `macbook`, `imac`)
+- History: `~/Library/Application Support/CleanMyMini/history.jsonl`
+- Last log of each cleaner (shown in the Cleaning log window): `~/Library/Application Support/CleanMyMini/logs/<cleaner>.json`
+- Logs: `log stream --predicate 'subsystem BEGINSWITH "com.hetge.CleanMyMini"'`
+
+## Uninstall
+
+1. In CleanMyMini Settings, remove the root helper first (this unregisters the daemon).
+2. Turn off Launch at login, or remove it in System Settings > General > Login Items.
+3. Quit the app and delete `/Applications/CleanMyMini.app`.
+4. Optionally: `rm -rf ~/Library/Application\ Support/CleanMyMini` and
+   `defaults delete com.hetge.CleanMyMini`.

@@ -89,7 +89,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
 /// label text comes from `SettingsCatalog`), so a row cannot exist without a search entry.
 public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // General
-    case launchAtLogin, permissionStatus
+    case launchAtLogin, iconDevice, permissionStatus
     // Disk space
     case warnGB, thresholdGB, stopAtTarget, targetGB
     // Automatic cleaning
@@ -162,10 +162,14 @@ public enum SettingsCatalog {
         case .launchAtLogin:
             return e(.general, "Launch at login", "Watches free space from the moment you log in.",
                      ["startup", "start", "login items", "boot", "open at login"])
+        case .iconDevice:
+            return e(.general, "Icon", "The Mac in the menu bar and in CleanMyMini’s windows.",
+                     ["icon", "mac", "mac mini", "mac studio", "macbook", "imac", "menu bar", "status bar",
+                      "device", "model", "computer", "laptop", "desktop", "app icon", "appearance", "automatic"])
         case .permissionStatus:
             return e(.general, "Permissions", "", ["status", "access", "setup", "privacy"])
         case .warnGB:
-            return e(.disk, "Warn when free space is under", "The menu bar Mac mini turns orange and space is checked more often.",
+            return e(.disk, "Warn when free space is under", "The menu bar icon turns orange and space is checked more often.",
                      ["warning", "low space", "amber", "orange", "alert", "gb", "threshold", "level"])
         case .thresholdGB:
             return e(.disk, "Clean when free space is under", "Automatic cleaning starts below this level.",

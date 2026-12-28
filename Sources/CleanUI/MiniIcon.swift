@@ -1,12 +1,15 @@
 import AppKit
 import CoreGraphics
 
-// The menu bar icon: a Mac mini with a mood, a broom while cleaning, red dust after a failed clean.
+// The menu bar icon: a Mac (mini, Studio, MacBook or iMac) with a mood, a broom while cleaning, red
+// dust after a failed clean.
 //
-// A port of the approved mockup (`draw(v)` in sweep4/index.html): same 22×18 canvas (y down),
-// same numbers. `MiniIconDrawing.items(for:)` turns a frame into a list of filled paths, and
+// A port of the approved mockups (`draw(v)` in sweep4/index.html for the Mac mini, `draw(v, kind)`
+// with its `DEVICES` table in sweep5/index.html for the others): same 22×18 canvas (y down), same
+// numbers. The Mac mini is drawn exactly as before the other Macs were added.
+// `MiniIconDrawing.items(for:device:)` turns a frame into a list of filled paths, and
 // `MiniIconRenderer` paints that list into a vector `NSImage` (sharp at any scale). The animator
-// (`MiniIconAnimator`) decides which frame to show.
+// (`MiniIconAnimator`) decides which frame to show; it is the same for every Mac.
 
 // MARK: - Face parameters
 
@@ -112,6 +115,54 @@ public struct MiniGestures: Equatable, Sendable {
     }
 }
 
+// MARK: - The four Macs
+
+/// Each Mac's numbers (`DEVICES` in sweep5/index.html), in its own coordinates: x centred on 0,
+/// y = 0 at its bottom, negative upwards.
+struct MacGeometry {
+    /// Width and height (the Mac mini and Mac Studio grow a little when a face shows).
+    var W: Double, H: Double
+    /// Centre of the face.
+    var fy: Double
+    /// Where the dot rests before it becomes the right eye, and its radius.
+    var led: (x: Double, y: Double, r: Double)
+    /// Size and bottom edge while the broom works.
+    var cleanScale: Double, cleanBottom: Double
+    /// Broom handle length and the sweep's half-width.
+    var handle: Double, amp: Double
+    /// The worried sweat drop falls above the Mac (mini) or beside it.
+    var sweatAbove: Bool
+    /// Where the swept dust starts, from the centre.
+    var reach: Double
+
+    init(_ kind: MacKind, face f: Double) {
+        switch kind {
+        case .mini:
+            let H = 5 + 1.5 * f
+            self.init(W: 16, H: H, fy: -H / 2, led: (5.4, -H / 2, 0.55), cleanScale: 1, cleanBottom: 16.6,
+                      handle: 8, amp: 5, sweatAbove: true, reach: 6.6)
+        case .studio:
+            let H = 8.2 + 0.4 * f
+            self.init(W: 13, H: H, fy: -H / 2 - 0.1, led: (4.2, -1.9, 0.55), cleanScale: 1, cleanBottom: 16.6,
+                      handle: 5.5, amp: 3.8, sweatAbove: false)
+        case .macbook:
+            self.init(W: 14, H: 10.35, fy: -5.85, led: (0, -8.95, 0.45), cleanScale: 0.84, cleanBottom: 16.9,
+                      handle: 5.5, amp: 3.9, sweatAbove: false)
+        case .imac:
+            self.init(W: 15, H: 11.7, fy: -8.0, led: (0, -3.65, 0.45), cleanScale: 0.8, cleanBottom: 16.9,
+                      handle: 5, amp: 4, sweatAbove: false)
+        }
+    }
+
+    init(W: Double, H: Double, fy: Double, led: (Double, Double, Double), cleanScale: Double, cleanBottom: Double,
+         handle: Double, amp: Double, sweatAbove: Bool, reach: Double? = nil) {
+        self.W = W; self.H = H; self.fy = fy; self.led = led
+        self.cleanScale = cleanScale; self.cleanBottom = cleanBottom
+        self.handle = handle; self.amp = amp; self.sweatAbove = sweatAbove
+        self.reach = reach ?? amp + 1.6
+    }
+}
+
 // MARK: - Drawing (display list)
 
 /// Ported from the mockup's `draw(v)`. Every stroke is converted to a filled outline, so the list is
@@ -137,7 +188,8 @@ public enum MiniIconDrawing {
         (true, 13.6, 0, 0.12, 1), (false, 9.2, 0.75, 0.80, -1), (false, 6.9, 0.95, 0.90, -1),
     ]
 
-    public static func items(for v: MiniIconFrame) -> [Item] {
+    /// The frame `v` drawn as `device` (the Mac mini by default).
+    public static func items(for v: MiniIconFrame, device: MacKind = .mini) -> [Item] {
         let P = v.face, st = v.stage, ts = v.ts, g = v.gestures
         let resting = st == .idle
         let d: Double
@@ -147,21 +199,75 @@ public enum MiniIconDrawing {
         case .cleaning: d = 1
         case .finishing, .stopping, .failing: d = 1 - ease((ts - 0.35) / 0.4)
         }
+        let geo = MacGeometry(device, face: P.face)
 
-        // the mini
-        let full = 5 + 1.5 * P.face
+        // where the Mac sits
         let sigh = resting && P.sigh > 0.95 ? g.sigh : 0
-        let h = full * (1 - 0.09 * sigh)
-        var bottom = lerp(9 + full / 2, 16.6, d)
+        var bottom = lerp(9 + geo.H / 2, geo.cleanBottom, d)
         if st == .finishing { bottom -= 1.1 * sin(.pi * clamp((ts - 0.75) / 0.35)) }
-        let top = bottom - h, cy = top + h / 2
         let tremble = resting && P.sweat > 0.95 ? g.tremble : 0
         let xo = 0.5 * g.shake * tremble
-
-        // the face
-        let f = P.face, ey = cy - 0.95 * f
         let glance = g.glance * P.sweat * (resting ? 1 : 0)
-        let blink = f > 0.9 && g.blink ? 0.25 : 1
+        let blink = P.face > 0.9 && g.blink ? 0.25 : 1
+
+        let (mac, top) = device == .mini
+            ? miniBody(P, bottom: bottom, sigh: sigh, xo: xo, glance: glance, blink: blink)
+            : deviceBody(device, geo, P, bottom: bottom, s: lerp(1, geo.cleanScale, d), sigh: sigh, xo: xo,
+                         glance: glance, blink: blink)
+        var mini = mac
+        if resting && P.sweat > 0.05, let q = g.sweatQ {
+            let s = CGMutablePath()
+            s.move(to: pt(0, -1.2))
+            s.addQuadCurve(to: pt(0, 0.75), control: pt(1, 0.2))
+            s.addQuadCurve(to: pt(0, -1.2), control: pt(-1, 0.2))
+            s.closeSubpath()
+            let (sx, sy) = geo.sweatAbove ? (18.4, top - 3.0) : (11 + geo.W / 2 + 1.75, top + 1.4)
+            var t = CGAffineTransform(translationX: sx, y: sy + 1.5 * q)
+            mini.append(.fill(s.copy(using: &t)!, .mood(o: P.o, r: P.r), alpha: P.sweat * sin(.pi * q)))
+        }
+
+        // what happens on top of it
+        var over: [Item] = []
+        let a = geo.amp / 5
+        func pose(_ w: Double) -> (x: Double, ang: Double) { (11 + geo.amp * sin(w), -22 * cos(w)) }
+        func broomAt(_ p: (x: Double, ang: Double), _ lift: Double, _ op: Double) {
+            over.append(broom(p.x, top - 0.5 - 3.6 * cos(p.ang * .pi / 180) - lift, p.ang, op, handle: geo.handle))
+        }
+        switch st {
+        case .idle:
+            if v.dusty { over += redDust(top, nil, nil, a) }
+        case .starting:
+            if v.fromError { over += redDust(top, nil, nil, a) }
+            let u = (ts - 0.15) / 0.45
+            broomAt(pose(0), 9 * (1 - easeOut(u)), u * 3)
+        case .cleaning:
+            let w = tau * ts / period
+            if v.fromError { over += redDust(top, ts, nil, a) }
+            over += particles(w, top, reach: geo.reach)
+            broomAt(pose(w), 0, 1)
+        case .finishing, .stopping, .failing:
+            let w = tau * (v.cleanT + min(ts, 0.25)) / period
+            let k = ease(ts / 0.25), p = pose(w), up = ease((ts - 0.25) / 0.3)
+            if v.fromError { over += redDust(top, v.cleanT + ts, nil, a) }
+            if ts < 0.45 { over += particles(tau * (v.cleanT + ts) / period, top, reach: geo.reach) }
+            if up < 1 { broomAt((lerp(p.x, 11, k), p.ang * (1 - k)), 10 * up, 1 - up) }
+            if st == .failing { over += redDust(top, nil, clamp((ts - 0.3) / 0.75), a) }
+            // The Mac mini keeps its original spot; the taller Macs keep the sparkle inside the canvas.
+            let (sparkleX, sparkleY) = device == .mini ? (18.9, top - 2.4) : (min(19.3, 11 + geo.W / 2 + 0.9), max(3.2, top - 2.4))
+            if st == .finishing, let s = sparkle(sparkleX, sparkleY, 2.7 * sin(.pi * clamp((ts - 0.6) / 0.5))) {
+                over.append(s)
+            }
+        }
+        return mini + over
+    }
+
+    /// The Mac mini, drawn directly in the 22×18 canvas (the original port; kept as it was).
+    private static func miniBody(_ P: MiniFace, bottom: Double, sigh: Double, xo: Double, glance: Double,
+                                 blink: Double) -> ([Item], Double) {
+        let full = 5 + 1.5 * P.face
+        let h = full * (1 - 0.09 * sigh)
+        let top = bottom - h, cy = top + h / 2
+        let f = P.face, ey = cy - 0.95 * f
         let open = 1 - clamp(P.arc + P.shut), leftIn = clamp(f * 1.4 - 0.2)
         let moodPaint = Paint.mood(o: P.o, r: P.r)
 
@@ -202,51 +308,85 @@ public enum MiniIconDrawing {
                 mini.append(.fill(stroke(w, 0.9), moodPaint, alpha: mo * P.wavy))
             }
         }
-        if resting && P.sweat > 0.05, let q = g.sweatQ {
-            let s = CGMutablePath()
-            s.move(to: pt(0, -1.2))
-            s.addQuadCurve(to: pt(0, 0.75), control: pt(1, 0.2))
-            s.addQuadCurve(to: pt(0, -1.2), control: pt(-1, 0.2))
-            s.closeSubpath()
-            var t = CGAffineTransform(translationX: 18.4, y: top - 3.0 + 1.5 * q)
-            mini.append(.fill(s.copy(using: &t)!, moodPaint, alpha: P.sweat * sin(.pi * q)))
-        }
-
-        // what happens on top of it
-        var over: [Item] = []
-        func pose(_ w: Double) -> (x: Double, ang: Double) { (11 + 5 * sin(w), -22 * cos(w)) }
-        func broomAt(_ p: (x: Double, ang: Double), _ lift: Double, _ op: Double) {
-            over.append(broom(p.x, top - 0.5 - 3.6 * cos(p.ang * .pi / 180) - lift, p.ang, op))
-        }
-        switch st {
-        case .idle:
-            if v.dusty { over += redDust(top, nil, nil) }
-        case .starting:
-            if v.fromError { over += redDust(top, nil, nil) }
-            let u = (ts - 0.15) / 0.45
-            broomAt(pose(0), 9 * (1 - easeOut(u)), u * 3)
-        case .cleaning:
-            let w = tau * ts / period
-            if v.fromError { over += redDust(top, ts, nil) }
-            over += particles(w, top)
-            broomAt(pose(w), 0, 1)
-        case .finishing, .stopping, .failing:
-            let w = tau * (v.cleanT + min(ts, 0.25)) / period
-            let k = ease(ts / 0.25), p = pose(w), up = ease((ts - 0.25) / 0.3)
-            if v.fromError { over += redDust(top, v.cleanT + ts, nil) }
-            if ts < 0.45 { over += particles(tau * (v.cleanT + ts) / period, top) }
-            if up < 1 { broomAt((lerp(p.x, 11, k), p.ang * (1 - k)), 10 * up, 1 - up) }
-            if st == .failing { over += redDust(top, nil, clamp((ts - 0.3) / 0.75)) }
-            if st == .finishing, let s = sparkle(18.9, top - 2.4, 2.7 * sin(.pi * clamp((ts - 0.6) / 0.5))) {
-                over.append(s)
-            }
-        }
-        return mini + over
+        return (mini, top)
     }
 
-    static func broom(_ x: Double, _ y: Double, _ deg: Double, _ opacity: Double) -> Item {
+    /// Mac Studio, MacBook and iMac (`.mini` here is the mockup's generic Mac mini, not used: the app
+    /// draws the original `miniBody`): drawn in the Mac's own coordinates (x centred on 0, y = 0 at
+    /// its bottom, negative upwards), then placed with translate(11 + xo, bottom) scale(s, s × sigh),
+    /// strokes included, as the mockup's SVG group does.
+    private static func deviceBody(_ kind: MacKind, _ geo: MacGeometry, _ P: MiniFace, bottom: Double, s: Double,
+                                   sigh: Double, xo: Double, glance: Double, blink: Double) -> ([Item], Double) {
+        let f = P.face
+        let sy = s * (1 - 0.09 * sigh)
+        let top = bottom - sy * geo.H
+        let paint = Paint.mood(o: P.o, r: P.r)
+        var local: [(CGPath, Double)] = []
+
+        // body
+        func outline(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ r: Double) {
+            local.append((stroke(CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerWidth: r, cornerHeight: r,
+                                        transform: nil), 1.3), 1))
+        }
+        switch kind {
+        case .mini:
+            outline(-8, -geo.H, 16, geo.H, 1.7)
+        case .studio:
+            outline(-6.5, -geo.H, 13, geo.H, 2.2)
+            local.append((stroke(line(-4.6, -1.9, -2.5, -1.9), 0.9), clamp(1 - f * 1.6)))       // front slot
+        case .macbook:
+            outline(-7, -10.35, 14, 8.6, 1.3)
+            local.append((stroke(line(-9.2, -0.65, 9.2, -0.65), 1.3), 1))                         // base
+        case .imac:
+            outline(-7.5, -11.7, 15, 9, 1.4)
+            local.append((stroke(line(-6.85, -4.6, 6.85, -4.6), 0.7, cap: .butt), 1))              // chin line
+            local.append((CGPath(rect: CGRect(x: -1.1, y: -2.75, width: 2.2, height: 2.1), transform: nil), 1))   // stand
+            local.append((stroke(line(-3.2, -0.65, 3.2, -0.65), 1.3), 1))                         // foot
+        }
+
+        // face: the dot (power light, camera, chin dot) moves into place as the right eye
+        let ey = geo.fy - 0.95
+        let open = 1 - clamp(P.arc + P.shut), leftIn = clamp(f * 1.4 - 0.2)
+        func eye(_ x: Double, _ y: Double, _ r: Double, _ vis: Double) {
+            let ex = x + glance * f
+            local.append((CGPath(ellipseIn: CGRect(x: ex - r, y: y - r * blink, width: 2 * r, height: 2 * r * blink),
+                                 transform: nil), open * vis))
+            if P.arc > 0.02 {
+                let p = CGMutablePath()
+                p.move(to: pt(ex - 0.8, y + 0.35))
+                p.addQuadCurve(to: pt(ex + 0.8, y + 0.35), control: pt(ex, y - 1.0))
+                local.append((stroke(p, 0.9), P.arc * vis))
+            }
+            if P.shut > 0.02 {
+                local.append((stroke(line(ex - 0.75, y, ex + 0.75, y), 0.9), P.shut * vis))
+            }
+        }
+        eye(lerp(geo.led.x, 2.4, f), lerp(geo.led.y, ey, f), lerp(geo.led.r, 0.62, f), 1)
+        if f > 0.02 {
+            eye(-2.4, ey, 0.62, leftIn)
+            let my = geo.fy + 1.25, mo = clamp(f * 1.6 - 0.4)
+            let m = CGMutablePath()
+            m.move(to: pt(-1.6, my + 0.35 * P.c))
+            m.addQuadCurve(to: pt(1.6, my + 0.35 * P.c), control: pt(0, my - 0.95 * P.c))
+            local.append((stroke(m, 0.95), mo * (1 - P.wavy)))
+            if P.wavy > 0.02 {
+                let sx = -1.65, sy0 = my + 0.1
+                let w = CGMutablePath()
+                w.move(to: pt(sx, sy0))
+                w.addQuadCurve(to: pt(sx + 1.1, sy0), control: pt(sx + 0.55, sy0 - 0.8))
+                w.addQuadCurve(to: pt(sx + 2.2, sy0), control: pt(sx + 1.65, sy0 + 0.8))
+                w.addQuadCurve(to: pt(sx + 3.3, sy0), control: pt(sx + 2.75, sy0 - 0.8))
+                local.append((stroke(w, 0.9), mo * P.wavy))
+            }
+        }
+
+        var t = CGAffineTransform(translationX: 11 + xo, y: bottom).scaledBy(x: s, y: sy)
+        return (local.map { .fill($0.0.copy(using: &t)!, paint, alpha: $0.1) }, top)
+    }
+
+    static func broom(_ x: Double, _ y: Double, _ deg: Double, _ opacity: Double, handle: Double = 8) -> Item {
         var t = CGAffineTransform(translationX: x, y: y).rotated(by: deg * .pi / 180).scaledBy(x: 0.8, y: 0.8)
-        let stick = stroke(line(0, -8, 0, -0.2), 1.5)
+        let stick = stroke(line(0, -handle, 0, -0.2), 1.5)
         let ferrule = CGPath(roundedRect: CGRect(x: -2, y: -0.7, width: 4, height: 1.5), cornerWidth: 0.5, cornerHeight: 0.5, transform: nil)
         let bristles = CGMutablePath()
         bristles.move(to: pt(-2.1, 1.3))
@@ -261,20 +401,22 @@ public enum MiniIconDrawing {
         .fill(CGPath(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r), transform: nil), paint, alpha: clamp(o))
     }
 
-    static func heap(_ x: Double, _ y: Double, _ o: Double) -> Item {
+    /// `a` narrows the heap on smaller Macs (1 on the Mac mini).
+    static func heap(_ x: Double, _ y: Double, _ o: Double, _ a: Double = 1) -> Item {
         let p = CGMutablePath()
-        p.move(to: pt(x - 2.9, y))
-        p.addQuadCurve(to: pt(x, y - 2.6), control: pt(x - 1.6, y - 2.9))
-        p.addQuadCurve(to: pt(x + 2.9, y), control: pt(x + 1.9, y - 2.4))
+        p.move(to: pt(x - 2.9 * a, y))
+        p.addQuadCurve(to: pt(x, y - 2.6), control: pt(x - 1.6 * a, y - 2.9))
+        p.addQuadCurve(to: pt(x + 2.9 * a, y), control: pt(x + 1.9 * a, y - 2.4))
         p.closeSubpath()
         return .fill(p, .red, alpha: clamp(o))
     }
 
     /// tc: nil = resting, else seconds since cleaning began. drop: nil, or 0…1 while falling in.
-    static func redDust(_ top: Double, _ tc: Double?, _ drop: Double?) -> [Item] {
+    /// a: the Mac's sweep width over the Mac mini's; the dust is drawn that much closer to the centre.
+    static func redDust(_ top: Double, _ tc: Double?, _ drop: Double?, _ a: Double = 1) -> [Item] {
         var out: [Item] = []
         for (i, it) in dust.enumerated() {
-            var x = it.x, lift = 0.0, o = 1.0
+            var x = a == 1 ? it.x : 11 + (it.x - 11) * a, lift = 0.0, o = 1.0
             if let drop {
                 let u = clamp((drop - Double(i) * 0.18) / 0.6)
                 lift = 4.5 * (1 - easeOut(u)); o = u * 2
@@ -285,12 +427,13 @@ public enum MiniIconDrawing {
                 x += it.dir * 4.5 * u; lift = 4.5 * u - 5.5 * u * u; o = 1 - u
             }
             let base = top - 0.65
-            out.append(it.heap ? heap(x, base - lift, o) : dot(x, base - it.r - lift, it.r, o, .red))
+            out.append(it.heap ? heap(x, base - lift, o, a) : dot(x, base - it.r - lift, it.r, o, .red))
         }
         return out
     }
 
-    static func particles(_ w: Double, _ top: Double) -> [Item] {
+    /// reach: how far from the centre the dust starts (the sweep's half-width + 1.6).
+    static func particles(_ w: Double, _ top: Double, reach: Double = 6.6) -> [Item] {
         var out: [Item] = []
         for (dir, at) in [(1.0, Double.pi / 2), (-1.0, 3 * Double.pi / 2)] {
             let a = frac((w - at) / tau)
@@ -298,7 +441,7 @@ public enum MiniIconDrawing {
             let u = a / 0.5
             for j in 0..<3 {
                 let jd = Double(j)
-                out.append(dot(11 + dir * (6.6 + (1.3 + jd * 0.9) * u * 2),
+                out.append(dot(11 + dir * (reach + (1.3 + jd * 0.9) * u * 2),
                                top - 1.4 - (2.2 + jd * 1.6) * u + 5.5 * u * u, 0.7 - jd * 0.08, 1 - u))
             }
         }
@@ -335,8 +478,8 @@ public enum MiniIconDrawing {
         }
     }
 
-    private static func stroke(_ path: CGPath, _ width: Double) -> CGPath {
-        path.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .miter, miterLimit: 4)
+    private static func stroke(_ path: CGPath, _ width: Double, cap: CGLineCap = .round) -> CGPath {
+        path.copy(strokingWithWidth: width, lineCap: cap, lineJoin: .miter, miterLimit: 4)
     }
 
     private static func line(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) -> CGPath {
@@ -349,7 +492,7 @@ public enum MiniIconDrawing {
 
 // MARK: - Renderer
 
-/// Paints a frame into a 22×18 pt vector `NSImage`.
+/// Paints a frame of one Mac into a 22×18 pt vector `NSImage`.
 ///
 /// When nothing orange or red is visible the image is a template (macOS tints it like any menu bar
 /// icon). Otherwise it is drawn in colour, with the ink in the menu bar's text colour for `appearance`
@@ -380,8 +523,8 @@ public enum MiniIconRenderer {
         }
     }
 
-    public static func image(_ frame: MiniIconFrame, appearance: NSAppearance) -> NSImage {
-        let items = MiniIconDrawing.items(for: frame)
+    public static func image(_ frame: MiniIconFrame, device: MacKind = .mini, appearance: NSAppearance) -> NSImage {
+        let items = MiniIconDrawing.items(for: frame, device: device)
         let template = !MiniIconDrawing.hasColour(items)
         return image(items, palette: template ? .template : .resolved(for: appearance), template: template)
     }

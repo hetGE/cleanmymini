@@ -159,6 +159,7 @@ final class AppEnvironment {
             if let f = options.fakePermissions { msg += " Fake permissions missing: \(f.map(\.rawValue).sorted().joined(separator: ","))." }
             if options.openPopover { msg += " Popover opens after 1 s." }
             if options.iconTour { msg += " Menu bar icon tour." }
+            if let d = options.iconDevice { msg += " Icon: \(d)." }
             if let r = options.reopenPopoverAfter { msg += " Popover reopens after \(r) s." }
             if !options.openWindows.isEmpty { msg += " Opens windows: \(options.openWindows.joined(separator: ","))." }
             if let n = options.dryRunLogLines { msg += " \(n) log lines per cleaner at \(Int(DryRunRunner.fastRate)) lines/s." }
@@ -190,7 +191,16 @@ final class AppEnvironment {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: break
         }
+        // The Icon setting is a UI preference outside CleanCore's Settings; a dry run keeps it in
+        // the dry-run suite so it never changes the real app's choice.
+        let iconPreference = IconPreference(defaults: options.dryRun
+            ? (UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard) : .standard)
+        if let raw = options.iconDevice {
+            if let choice = IconPreference.parse(raw) { iconPreference.choice = choice } else { trace("--icon-device: unknown Mac \(raw)") }
+        }
+        trace("icon: \(iconPreference.device.rawValue) (\(iconPreference.choice?.rawValue ?? "automatic"); this Mac: \(MacKind.current.rawValue), product \(SystemModel.productName() ?? "?"), model \(SystemModel.hardwareModel() ?? "?"))")
         let menuBar = MenuBarController(state: state, actions: coordinator, permissions: permissions,
+                                        iconPreference: iconPreference,
                                         quit: { NSApp.terminate(nil) },
                                         trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
         self.menuBar = menuBar

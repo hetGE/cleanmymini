@@ -47,6 +47,14 @@ if [[ ! -f "$ROOT/Resources/AppIcon.icns" ]]; then
     exit 1
 fi
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+# The app icon around each Mac, shown inside the app (Settings > General > Icon). Optional: without
+# them the app shows the bundle's icon.
+if compgen -G "$ROOT/Resources/DeviceIcons/AppIcon-*.png" >/dev/null; then
+    mkdir -p "$APP/Contents/Resources/DeviceIcons"
+    cp "$ROOT"/Resources/DeviceIcons/AppIcon-*.png "$APP/Contents/Resources/DeviceIcons/"
+else
+    echo "warning: Resources/DeviceIcons is missing; run: swift tools/make-icon.swift" >&2
+fi
 cp "$ROOT/Resources/$DAEMON_ID.plist" "$APP/Contents/Library/LaunchDaemons/$DAEMON_ID.plist"
 for s in "$ROOT"/Scripts/embedded/*.sh; do
     install -m 755 "$s" "$APP/Contents/Resources/scripts/"

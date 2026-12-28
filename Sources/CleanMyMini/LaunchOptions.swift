@@ -51,6 +51,8 @@ struct LaunchOptions {
     var openLog: CleanerID? = nil
     /// `--icon-tour` (dry run only): the menu bar icon plays every state in a loop (the mockup's tour).
     var iconTour = false
+    /// `--icon-device auto|mini|studio|macbook|imac` (dry run only): the Icon setting starts on that choice.
+    var iconDevice: String? = nil
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -76,6 +78,9 @@ struct LaunchOptions {
         }
         if arguments.contains("--icon-tour") {
             if dryRun { iconTour = true } else { ignored.append("--icon-tour") }
+        }
+        if let raw = Self.value(after: "--icon-device", in: arguments) {
+            if dryRun { iconDevice = raw } else { ignored.append("--icon-device") }
         }
         if arguments.contains("--open-popover") {
             if dryRun { openPopover = true } else { ignored.append("--open-popover") }

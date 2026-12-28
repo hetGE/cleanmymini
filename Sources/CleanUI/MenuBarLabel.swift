@@ -14,11 +14,12 @@ extension DiskLevel {
     }
 }
 
-/// The menu bar item: the Mac mini icon + free space. Used for snapshots; the live item is drawn by
+/// The menu bar item: the Mac icon + free space. Used for snapshots; the live item is drawn by
 /// `MenuBarController`, which animates the icon with `MiniIconAnimator`. This view shows the still
 /// picture for the state (`MiniIconAnimator.still`).
 struct MenuBarLabel: View {
     let state: AppState
+    var device: MacKind = .mini
 
     /// What the item shows; `MenuBarController` draws the same thing in the real status item.
     struct Content: Equatable {
@@ -49,7 +50,7 @@ struct MenuBarLabel: View {
         let content = Content(state: state)
         let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
         HStack(spacing: 4) {
-            Image(nsImage: MiniIconRenderer.image(MiniIconAnimator.still(content.icon), appearance: appearance))
+            Image(nsImage: MiniIconRenderer.image(MiniIconAnimator.still(content.icon), device: device, appearance: appearance))
             Text(content.title).monospacedDigit().fixedSize()
         }
         .accessibilityLabel(content.accessibilityLabel)

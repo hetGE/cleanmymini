@@ -6,6 +6,9 @@ import CleanCore
 /// Writes a contact sheet of the menu bar icon's key frames for a human to review. Runs only when
 /// CLEANUI_ICON_SHEET is set to the PNG path, e.g.
 /// `CLEANUI_ICON_SHEET=/tmp/icon/contact.png swift test --filter MiniIconContactSheet`.
+/// CLEANUI_ICON_DEVICES picks the Macs: `all`, or a list such as `studio,imac` (default `mini`).
+/// The Mac mini's sheet keeps the given name; the others get `-<kind>` before the extension
+/// (contact-studio.png), and their single frames a `<kind>-` prefix.
 ///
 /// Each column: the frame at 8x on a light and a dark stage, then at real size (1x and 2x pixels)
 /// on a light and a dark menu bar strip. Template frames are tinted the way the menu bar tints them.
@@ -15,20 +18,30 @@ final class MiniIconContactSheet: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["CLEANUI_ICON_SHEET"] else {
             throw XCTSkip("set CLEANUI_ICON_SHEET to write the icon contact sheet")
         }
-        let url = URL(fileURLWithPath: path)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let base = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: base.deletingLastPathComponent(), withIntermediateDirectories: true)
         let frames = Self.frames()
-        let data = try Self.sheet(frames)
-        try data.write(to: url)
-        // Each frame at 8x on its own, for side-by-side comparisons.
-        let dir = url.deletingLastPathComponent()
-        for (i, (name, frame)) in frames.enumerated() {
-            let file = dir.appendingPathComponent(String(format: "frame-%02d-%@.png", i + 1,
-                                                         name.split(separator: "\n")[0].lowercased()
-                                                            .replacingOccurrences(of: " ", with: "-")
-                                                            .replacingOccurrences(of: ",", with: "")))
-            try Self.single(frame, scale: 8).write(to: file)
+        let dir = base.deletingLastPathComponent()
+        for device in Self.devices(ProcessInfo.processInfo.environment["CLEANUI_ICON_DEVICES"]) {
+            let url = device == .mini ? base : dir.appendingPathComponent(
+                base.deletingPathExtension().lastPathComponent + "-\(device.rawValue)." + base.pathExtension)
+            try Self.sheet(frames, device: device).write(to: url)
+            // Each frame at 8x on its own, for side-by-side comparisons.
+            let prefix = device == .mini ? "" : "\(device.rawValue)-"
+            for (i, (name, frame)) in frames.enumerated() {
+                let file = dir.appendingPathComponent(prefix + String(format: "frame-%02d-%@.png", i + 1,
+                                                                      name.split(separator: "\n")[0].lowercased()
+                                                                         .replacingOccurrences(of: " ", with: "-")
+                                                                         .replacingOccurrences(of: ",", with: "")))
+                try Self.single(frame, device: device, scale: 8).write(to: file)
+            }
         }
+    }
+
+    static func devices(_ raw: String?) -> [MacKind] {
+        guard let raw, !raw.isEmpty else { return [.mini] }
+        if raw.lowercased() == "all" { return MacKind.allCases }
+        return raw.split(separator: ",").compactMap { MacKind(rawValue: $0.trimmingCharacters(in: .whitespaces).lowercased()) }
     }
 
     // MARK: Frames
@@ -111,8 +124,8 @@ final class MiniIconContactSheet: XCTestCase {
     static let darkBar = NSColor(srgbRed: 0x2b / 255.0, green: 0x2c / 255.0, blue: 0x30 / 255.0, alpha: 1)
 
     /// The icon as the menu bar shows it on `appearance`: template frames tinted with the ink.
-    static func draw(_ frame: MiniIconFrame, in rect: NSRect, appearance: NSAppearance) {
-        let image = MiniIconRenderer.image(frame, appearance: appearance)
+    static func draw(_ frame: MiniIconFrame, device: MacKind = .mini, in rect: NSRect, appearance: NSAppearance) {
+        let image = MiniIconRenderer.image(frame, device: device, appearance: appearance)
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         cg.saveGState()
         cg.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -142,17 +155,17 @@ final class MiniIconContactSheet: XCTestCase {
         return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
     }
 
-    static func single(_ frame: MiniIconFrame, scale: Int) throws -> Data {
+    static func single(_ frame: MiniIconFrame, device: MacKind = .mini, scale: Int) throws -> Data {
         let w = 22 * scale, h = 18 * scale
         return try render(width: w * 2, height: h) {
             lightStage.setFill(); NSRect(x: 0, y: 0, width: w, height: h).fill()
             darkStage.setFill(); NSRect(x: w, y: 0, width: w, height: h).fill()
-            draw(frame, in: NSRect(x: 0, y: 0, width: w, height: h), appearance: NSAppearance(named: .aqua)!)
-            draw(frame, in: NSRect(x: w, y: 0, width: w, height: h), appearance: NSAppearance(named: .darkAqua)!)
+            draw(frame, device: device, in: NSRect(x: 0, y: 0, width: w, height: h), appearance: NSAppearance(named: .aqua)!)
+            draw(frame, device: device, in: NSRect(x: w, y: 0, width: w, height: h), appearance: NSAppearance(named: .darkAqua)!)
         }
     }
 
-    static func sheet(_ frames: [(String, MiniIconFrame)]) throws -> Data {
+    static func sheet(_ frames: [(String, MiniIconFrame)], device: MacKind = .mini) throws -> Data {
         let big = NSSize(width: 176, height: 144), pad: CGFloat = 12
         let colW = big.width + pad, titleH: CGFloat = 36, stripH: CGFloat = 48
         let perRow = 7
@@ -173,14 +186,14 @@ final class MiniIconContactSheet: XCTestCase {
                 for (bg, app) in [(lightStage, light), (darkStage, dark)] {
                     let r = NSRect(origin: NSPoint(x: x, y: y), size: big)
                     bg.setFill(); r.fill()
-                    draw(frame, in: r, appearance: app)
+                    draw(frame, device: device, in: r, appearance: app)
                     y += big.height + 4
                 }
                 y += 4
                 for (bg, app) in [(lightBar, light), (darkBar, dark)] {
                     bg.setFill(); NSRect(x: x, y: y, width: big.width, height: stripH - 4).fill()
-                    draw(frame, in: NSRect(x: x + 14, y: y + 13, width: 22, height: 18), appearance: app)       // 1x
-                    draw(frame, in: NSRect(x: x + 64, y: y + 4, width: 44, height: 36), appearance: app)        // 2x
+                    draw(frame, device: device, in: NSRect(x: x + 14, y: y + 13, width: 22, height: 18), appearance: app)       // 1x
+                    draw(frame, device: device, in: NSRect(x: x + 64, y: y + 4, width: 44, height: 36), appearance: app)        // 2x
                     y += stripH
                 }
             }

@@ -1,99 +1,90 @@
 # CleanMyMini
 
-A macOS menu bar app (no Dock icon) that watches free disk space. When free space stays
-under the threshold (5 GB by default) for two readings, it runs its cleaners in order:
-power log, Apple AI data, pnpm store, OrbStack, and last Mole (if installed). If OrbStack, pnpm or
-Mole look busy (running containers, a docker command, a pnpm install, or for Mole any build:
-xcodebuild, swift-build, cargo, a pnpm/npm/yarn install or build, a Next/Vite dev server…, possibly
-started by an agent), it asks first and offers Clean everything / Skip busy / Not now. The popover
-shows each step as it runs.
+A macOS menu bar app by hetGE that watches free disk space and wins it back before your Mac runs out.
 
-### Mole
+When free space stays under a threshold (5 GB by default), CleanMyMini runs its cleaners one after
+another and shows each step as it happens. If a cleaner's target looks busy — running containers, a
+package install, a build, possibly started by a coding agent — it asks before touching anything.
 
-[Mole](https://mole.fit) (`brew install mole`) is a third-party cleaning CLI. When `mo` (or `mole`)
-is found in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin, it runs as the fifth step:
-`mo clean`, as you, without a terminal, so it skips its sudo-only section. Its output is shown live
-and the size it reports ("Removed: …") is kept next to the app's own free-space measurement. Not
-installed: the row is hidden. The estimate is `mo clean --dry-run` (at most every 30 min, and after
-a run); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a lower bound ("747 MB+").
+## What it cleans
 
-Mole empties the Trash. With "Leave the Trash alone" on (Settings > Mole, the default),
-the app adds `~/.Trash` to `~/.config/mole/whitelist` just before each Mole process and removes
-exactly that entry right after (Mole has no per-run option for it). Your own lines are never
-changed. If you have no whitelist file, the app creates one for the run with Mole's default entries
-and deletes it afterwards. If the entry cannot be written and verified, Mole is not run.
+| Step | What is removed | Needs |
+|---|---|---|
+| Power log | macOS power log databases | Root helper |
+| Apple AI data | Apple Intelligence caches and, optionally, downloaded model bundles | Root helper for model bundles |
+| pnpm store | Unreferenced packages in the pnpm store (`pnpm store prune`) | pnpm |
+| OrbStack | By default a full reset: images, build cache, containers and volumes. Can be set to keep volumes and machines, or to always ask first | OrbStack |
+| Mole | Whatever `mo clean` removes; the Trash is left alone by default | [Mole](https://mole.fit) (`brew install mole`) |
 
-Power log and the Apple AI model bundles need root. They go through a signed launch daemon
-(`CleanMyMiniDaemon`) that you install from the app's settings.
+Steps whose tool is not installed are skipped. Each cleaner can be switched off in Settings.
 
-## Build
+## Features
 
-Needs Xcode and an "Apple Development" or "Developer ID Application" signing certificate.
+- **Menu bar monitor.** Free space next to a small animated Mac: calm when all is well, worried
+  when space is low, sad when it is critical, sweeping while a clean runs, happy when it worked.
+  The icon follows your Mac (Mac mini, Mac Studio, MacBook or iMac) or the one you pick.
+- **Automatic cleaning.** Cleans when free space falls under your threshold, with a waiting time
+  between cleans and an optional target to stop at.
+- **Asks when it should.** If OrbStack, pnpm or a build looks active, you choose: clean everything,
+  skip the busy ones, or not now.
+- **Live log.** A log window follows every cleaner's output, for the whole run or one step.
+- **History.** Every clean is recorded with how much each step freed.
+- **Settings with search.** Thresholds, cleaners, OrbStack mode, Mole options, permissions and
+  history, all in one window.
 
-```
-tools/build-app.sh            # release build -> build/CleanMyMini.app (signed, verified)
-tools/build-app.sh --debug    # debug build
-SIGN_IDENTITY="Apple Development: …" tools/build-app.sh   # choose an identity
-```
+## Requirements
 
-Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
-
-App icon: `Resources/AppIcon.icns` is generated and checked in. Regenerate it with
-`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview.png]`.
-The Mac mini artwork is Apple's system icon, read from CoreTypes.bundle at run time. That is
-fine for personal use; do not redistribute the app or the icon.
+- macOS 14 or later
+- Xcode, and an "Apple Development" or "Developer ID Application" signing certificate, to build
+- Optional: OrbStack, pnpm, Mole — each enables its own cleaner
 
 ## Install
 
+There is no packaged download yet; build it from source.
+
 ```
-tools/build-app.sh --install  # copies to /Applications/CleanMyMini.app, quitting a running copy
+git clone git@github.com:hetGE/cleanmymini.git
+cd cleanmymini
+tools/build-app.sh --install    # builds, signs and copies to /Applications/CleanMyMini.app
 ```
 
-Open it from /Applications, then in Settings install the root helper and approve it in
-System Settings > General > Login Items.
+Then:
 
-## Launch flags
+1. Open CleanMyMini from `/Applications`. It appears in the menu bar; there is no Dock icon.
+2. Open Settings > Permissions and follow each row. The root helper is approved in
+   System Settings > General > Login Items.
+3. Optionally turn on Launch at login in Settings > General.
 
-Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
+## Permissions
 
-| Flag | Effect |
-|---|---|
-| `--dry-run` | Nothing is cleaned. Each step prints fake output for about 2 s (Mole: canned lines of a real `mo clean --dry-run`, about 11 s, and a canned 783.1MB estimate; Mole is never started). The root helper and launch at login are not changed. Settings use the `com.hetge.CleanMyMini.dryrun` defaults suite; history goes to `$TMPDIR/CleanMyMini-dryrun/`. |
-| `--simulate-free-gb N` | Pretend N GB are free. With `--dry-run`, the figure rises by each cleaner's estimate (or 1 GB) after every step. **Without `--dry-run` this triggers REAL cleaning.** |
-| `--probe-busy orbstack,pnpm` | Dry run only: report these cleaners busy so the app asks. |
-| `--tick-seconds N` | Dry run only: check every N seconds instead of 60/15. |
-| `--icon-tour` | Dry run only: the menu bar icon plays every state in a loop (clean, happy ending, worried, sad, failed clean with dust, stopped clean); the free-space text follows the tour. |
-| `--open-popover` | Dry run only: show the popover about 1 s after launch (screenshots). |
-| `--reopen-popover-after N` | Dry run only: N s after launch, close the popover and open it again 1 s later. |
-| `--open-window settings,permissions,log` | Dry run only: open these windows 3 s after launch, 2 s apart, as the popover's buttons do. `permissions` (or any pane name) opens Settings on that pane; `log` opens the cleaning log following the current run. |
-| `--open-window-after N` | Dry run only: open the first `--open-window` window after N s instead of 3. |
-| `--open-log <cleaner>` | Dry run only: at the `--open-window-after` time, open the log window on that cleaner, as its row's log button does. |
-| `--run-single <cleaner>` | Dry run only: run that cleaner alone 3 s after launch (`--run-single-after N` to change). |
-| `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
-| `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
-| `--dry-run-unavailable mole` | Dry run only: these cleaners report "not installed" and are hidden. |
-| `--settings-tab cleaners` | Dry run only: the Settings window opens on that pane: `general`, `disk`, `automatic`, `cleaners`, `appleAI`, `orbstack`, `mole`, `permissions`, `history`, `about` (case-insensitive). |
-| `--settings-search trash` | Dry run only: the Settings sidebar search starts with this text. |
-| `--settings-reveal moleLeaveTrash` | Dry run only: shortly after the first `--open-window`, open that setting's pane and highlight its row (held 30 s for screenshots). Names are the `SettingID` cases in `Sources/CleanUI/SettingsCatalog.swift`. |
-| `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. |
-| `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |
+The power log and the Apple AI model bundles are owned by the system, so those two steps go through
+a small signed launch daemon (`CleanMyMiniDaemon`) that the app registers with macOS. It accepts
+requests only from the app, only for a fixed list of paths, and can be turned off in
+Settings > Permissions. Everything else runs as you.
 
-In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), and
-every 5 s the worst main-thread delay (`main thread: worst stall …`). Dry-run cleaner logs are kept in memory only.
+## Mole
 
-Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-free-gb 3 --tick-seconds 2`
-
-## Where things live
-
-- Settings: user defaults of `com.hetge.CleanMyMini`, key `CleanMyMini.settings.v1`
-- History: `~/Library/Application Support/CleanMyMini/history.jsonl`
-- Last log of each cleaner (shown in the Cleaning log window): `~/Library/Application Support/CleanMyMini/logs/<cleaner>.json`
-- Logs: `log stream --predicate 'subsystem BEGINSWITH "com.hetge.CleanMyMini"'`
+Mole is a third-party tool and is not bundled; CleanMyMini runs the copy you installed. Mole
+normally empties the Trash. With "Leave the Trash alone" on (the default), the app adds `~/.Trash`
+to Mole's whitelist for the duration of each run and removes exactly that entry afterwards.
 
 ## Uninstall
 
-1. In CleanMyMini Settings, remove the root helper first (this unregisters the daemon).
-2. Turn off Launch at login, or remove it in System Settings > General > Login Items.
+1. In Settings > Permissions, turn off the root helper.
+2. Turn off Launch at login.
 3. Quit the app and delete `/Applications/CleanMyMini.app`.
 4. Optionally: `rm -rf ~/Library/Application\ Support/CleanMyMini` and
    `defaults delete com.hetge.CleanMyMini`.
+
+## Development
+
+Building, tests, dry-run flags and file locations are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Status
+
+Private pre-release. The app icons currently use Apple's device artwork read from macOS; they must
+be replaced with original artwork before any public distribution. Builds are not notarised yet.
+
+## License
+
+© 2026 hetGE. All rights reserved.
