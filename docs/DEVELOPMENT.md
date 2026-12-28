@@ -84,27 +84,42 @@ tools/release.sh --dry-run                    # print every step; changes nothin
 tools/release.sh                              # build the zip; print the gh command it would run
 tools/release.sh --version 0.2.0 --build 2    # set the version in Resources/Info.plist first
 tools/release.sh --publish                    # build and create the GitHub release
+tools/release.sh --unnotarized                # skip notarisation (zip named -unnotarized)
 ```
 
 The version is `CFBundleShortVersionString` (and `CFBundleVersion`) in `Resources/Info.plist`. `--publish`
 refuses to run with uncommitted changes, with HEAD not pushed to origin, with a new `--version`/`--build`
 (commit and push the bump first), or when the tag or release already exists.
 
-Notarisation needs a "Developer ID Application" identity (preferred automatically; `SIGN_IDENTITY`
-overrides) and a notarytool keychain profile (`NOTARY_PROFILE`, default `cleanmymini-notary`). The app
-and its daemon are then signed with the hardened runtime and a secure timestamp, submitted with
-`notarytool submit --wait`, stapled and checked with `spctl` and `stapler validate` before zipping.
-Without either, the script warns, skips notarisation, names the zip `-unnotarized` and publishes it as a
-pre-release whose notes explain how to get past Gatekeeper (Privacy & Security > Open Anyway).
+Release builds are notarised in one of two ways, chosen automatically:
 
-One-time setup for notarised releases:
+- **Xcode account (default).** Needs only the Apple account of team 7T4C477WWF signed in to Xcode >
+  Settings > Accounts, with a role that may use Developer ID (Account Holder or Admin). After
+  `tools/build-app.sh` signs the app with the local identity, the script wraps it in a minimal
+  `build/release/xcode/CleanMyMini.xcarchive` and runs `xcodebuild -exportArchive -allowProvisioningUpdates`
+  with method `developer-id`, destination `upload` and automatic signing: Xcode re-signs the app and the
+  daemon with a cloud-managed "Developer ID Application" certificate (hardened runtime, secure timestamp)
+  and uploads it to the notary service. The script then retries `xcodebuild -exportNotarizedApp` every
+  20 s (up to `NOTARY_TIMEOUT`, default 1800 s) until Apple returns the notarised, stapled app, puts it in
+  `build/CleanMyMini.app`, and checks it with `stapler validate`, `spctl` and `codesign` (Developer ID
+  authority, identifiers, team, runtime, timestamp) before zipping. No local Developer ID certificate or
+  notarytool credentials are needed. A rejected or slow submission shows up in Xcode > Window > Organizer.
+- **notarytool.** Used instead when a local "Developer ID Application" identity is in the keychain
+  (`SIGN_IDENTITY` overrides) and the notarytool keychain profile `NOTARY_PROFILE` (default
+  `cleanmymini-notary`) exists: build-app.sh signs with Developer ID, then `notarytool submit --wait`,
+  `stapler staple`, `stapler validate` and `spctl`. Setup: create the certificate (Xcode > Settings >
+  Accounts > Manage Certificates > + > Developer ID Application), then store an app-specific password:
+  `xcrun notarytool store-credentials cleanmymini-notary --apple-id <your Apple ID> --team-id 7T4C477WWF --password <app-specific password>`.
 
-1. Create a "Developer ID Application" certificate (Xcode > Settings > Accounts > Manage Certificates >
-   +, or developer.apple.com > Certificates; needs the Account Holder role) and check it shows up in
-   `security find-identity -v -p codesigning`.
-2. Create an app-specific password at account.apple.com > Sign-In and Security, then store it:
-   `xcrun notarytool store-credentials cleanmymini-notary --apple-id <your Apple ID> --team-id 7T4C477WWF --password <app-specific password>`
-3. `gh auth login` with access to the repository.
+`--unnotarized` skips notarisation: the zip is named `-unnotarized` and published as a pre-release whose
+notes explain how to get past Gatekeeper (Privacy & Security > Open Anyway).
+
+The daemon accepts the app by identifier, an Apple anchor and the team ID (not the certificate type),
+so a Developer ID-signed app keeps talking to its Developer ID-signed daemon. Builds from
+`tools/build-app.sh --install` stay "Apple Development"-signed; an installed copy should come from one
+source at a time, since the registered daemon is the one inside the installed app.
+
+Publishing also needs `gh auth login` with access to the repository.
 
 Then `tools/release.sh --publish`.
 

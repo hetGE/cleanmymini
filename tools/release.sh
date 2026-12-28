@@ -5,12 +5,16 @@
 #   tools/release.sh --version 0.2.0      set CFBundleShortVersionString first (--build N sets CFBundleVersion)
 #   tools/release.sh --publish            also create the GitHub release v<version>
 #   tools/release.sh --dry-run            print every step; build and publish nothing
+#   tools/release.sh --unnotarized        skip notarisation (zip named -unnotarized, pre-release)
 #
 # Env: SIGN_IDENTITY   signing identity (name or SHA-1); default: a "Developer ID Application"
 #                      identity, else "Apple Development" (passed on to tools/build-app.sh).
 #      NOTARY_PROFILE  notarytool keychain profile (default: cleanmymini-notary).
-# Notarised only with a Developer ID identity and that profile; otherwise the zip is named
-# -unnotarized and the release is a pre-release. See docs/DEVELOPMENT.md > Releasing.
+#      NOTARY_TIMEOUT  seconds to wait for Apple's notary service in Xcode mode (default: 1800).
+# Notarisation: with a local Developer ID identity and that profile, notarytool; otherwise through the
+# Apple account signed in to Xcode (xcodebuild -exportArchive, method developer-id, which re-signs with
+# a cloud-managed Developer ID certificate and uploads to the notary service). See
+# docs/DEVELOPMENT.md > Releasing.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,14 +27,17 @@ OUT="$ROOT/build/release"
 NOTARY_PROFILE="${NOTARY_PROFILE:-cleanmymini-notary}"
 PLISTBUDDY=/usr/libexec/PlistBuddy
 
-NEW_VERSION="" NEW_BUILD="" PUBLISH=0 DRY_RUN=0
+NOTARY_TIMEOUT="${NOTARY_TIMEOUT:-1800}"
+
+NEW_VERSION="" NEW_BUILD="" PUBLISH=0 DRY_RUN=0 UNNOTARIZED=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --version) NEW_VERSION="${2:?--version needs a value}"; shift ;;
         --build) NEW_BUILD="${2:?--build needs a value}"; shift ;;
         --publish) PUBLISH=1 ;;
         --dry-run) DRY_RUN=1 ;;
-        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+        --unnotarized) UNNOTARIZED=1 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         *) echo "error: unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -107,9 +114,15 @@ if xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1
     HAVE_PROFILE=1
 fi
 
-NOTARIZE=0
-if [[ "$DEVELOPER_ID" == 1 && "$HAVE_PROFILE" == 1 ]]; then
+# NOTARIZE: 0 none, 1 notarytool (local Developer ID + profile), 2 Xcode account (xcodebuild).
+if [[ "$UNNOTARIZED" == 1 ]]; then
+    NOTARIZE=0
+elif [[ "$DEVELOPER_ID" == 1 && "$HAVE_PROFILE" == 1 ]]; then
     NOTARIZE=1
+else
+    NOTARIZE=2
+fi
+if [[ "$NOTARIZE" != 0 ]]; then
     NAME="CleanMyMini-$VERSION"
 else
     NAME="CleanMyMini-$VERSION-unnotarized"
@@ -121,11 +134,11 @@ NOTES="$OUT/$NAME-notes.md"
 step "CleanMyMini $VERSION (build $BUILD), tag $TAG, repo $REPO"
 echo "    signing identity: $IDENTITY_NAME"
 if [[ "$NOTARIZE" == 1 ]]; then
-    echo "    notarisation:     yes (keychain profile $NOTARY_PROFILE)"
+    echo "    notarisation:     notarytool (keychain profile $NOTARY_PROFILE)"
+elif [[ "$NOTARIZE" == 2 ]]; then
+    echo "    notarisation:     Xcode account (re-signed with a cloud-managed Developer ID certificate)"
 else
-    echo "warning: this build will NOT be notarised:" >&2
-    [[ "$DEVELOPER_ID" == 1 ]] || echo "         - the identity is not a \"Developer ID Application\" certificate" >&2
-    [[ "$HAVE_PROFILE" == 1 ]] || echo "         - no notarytool keychain profile \"$NOTARY_PROFILE\" (xcrun notarytool store-credentials)" >&2
+    echo "warning: this build will NOT be notarised (--unnotarized)." >&2
     echo "         Gatekeeper blocks its first launch on other Macs; it is named -unnotarized and released as a pre-release." >&2
 fi
 [[ "$DRY_RUN" == 1 ]] && echo "    (dry run: nothing is changed, built or published)"
@@ -176,6 +189,88 @@ if [[ "$NOTARIZE" == 1 ]]; then
     run xcrun stapler staple "$APP"
     run xcrun stapler validate "$APP"
     run spctl -a -vv -t exec "$APP"
+elif [[ "$NOTARIZE" == 2 ]]; then
+    # A minimal .xcarchive around the built app lets xcodebuild re-sign it for Developer ID and
+    # notarise it with the Apple account in Xcode > Settings > Accounts (no local certificate or
+    # notarytool credentials). Signing style automatic makes Xcode use (or create, if the account's
+    # role allows) a cloud-managed "Developer ID Application" certificate.
+    XC="$OUT/xcode"
+    ARCHIVE="$XC/CleanMyMini.xcarchive"
+    TEAM="7T4C477WWF"
+    if [[ "$DRY_RUN" == 0 ]]; then
+        TEAM="$(codesign -dvv "$APP" 2>&1 | sed -n 's/^TeamIdentifier=//p' | head -n1)"
+        [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || die "cannot read the team identifier of $APP"
+    fi
+    step "archiving for Xcode distribution: $ARCHIVE"
+    run rm -rf "$XC"
+    run mkdir -p "$ARCHIVE/Products/Applications"
+    run ditto "$APP" "$ARCHIVE/Products/Applications/CleanMyMini.app"
+    if [[ "$DRY_RUN" == 0 ]]; then
+        cat >"$ARCHIVE/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>ApplicationProperties</key><dict>
+        <key>ApplicationPath</key><string>Applications/CleanMyMini.app</string>
+        <key>Architectures</key><array>$(for a in $(lipo -archs "$APP/Contents/MacOS/CleanMyMini"); do printf '<string>%s</string>' "$a"; done)</array>
+        <key>CFBundleIdentifier</key><string>com.hetge.CleanMyMini</string>
+        <key>CFBundleShortVersionString</key><string>$VERSION</string>
+        <key>CFBundleVersion</key><string>$BUILD</string>
+        <key>SigningIdentity</key><string>$IDENTITY_NAME</string>
+        <key>Team</key><string>$TEAM</string>
+    </dict>
+    <key>ArchiveVersion</key><integer>2</integer>
+    <key>CreationDate</key><date>$(date -u +%Y-%m-%dT%H:%M:%SZ)</date>
+    <key>Name</key><string>CleanMyMini</string>
+    <key>SchemeName</key><string>CleanMyMini</string>
+</dict></plist>
+EOF
+        cat >"$XC/ExportOptions.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>method</key><string>developer-id</string>
+    <key>destination</key><string>upload</string>
+    <key>signingStyle</key><string>automatic</string>
+    <key>teamID</key><string>$TEAM</string>
+</dict></plist>
+EOF
+        plutil -lint "$ARCHIVE/Info.plist" "$XC/ExportOptions.plist" >/dev/null
+    fi
+    step "uploading to Apple's notary service through Xcode (team $TEAM)"
+    run xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$XC/upload" \
+        -exportOptionsPlist "$XC/ExportOptions.plist" -allowProvisioningUpdates
+    step "waiting for notarisation (up to $NOTARY_TIMEOUT s; usually a few minutes)"
+    printf '    $ xcodebuild -exportNotarizedApp -archivePath %q -exportPath %q   (retried every 20 s)\n' "$ARCHIVE" "$XC/notarized"
+    if [[ "$DRY_RUN" == 0 ]]; then
+        START=$SECONDS
+        until xcodebuild -exportNotarizedApp -archivePath "$ARCHIVE" -exportPath "$XC/notarized" >"$XC/notarized.log" 2>&1; do
+            if (( SECONDS - START > NOTARY_TIMEOUT )); then
+                sed 's/^/    /' "$XC/notarized.log" | tail -n 20 >&2
+                die "no notarised app after $NOTARY_TIMEOUT s (rejected, or Apple is slow). Check Xcode > Window > Organizer for this archive, or retry: xcodebuild -exportNotarizedApp -archivePath $ARCHIVE -exportPath $XC/notarized"
+            fi
+            sleep 20
+        done
+        echo "    notarised after $((SECONDS - START)) s"
+    fi
+    run rm -rf "$APP"
+    run ditto "$XC/notarized/CleanMyMini.app" "$APP"
+    run xcrun stapler validate "$APP"
+    run spctl -a -vv -t exec "$APP"
+    run codesign --verify --deep --strict "$APP"
+    if [[ "$DRY_RUN" == 0 ]]; then
+        # Same checks build-app.sh makes, now for the Developer ID signature: the daemon accepts the
+        # app only with identifier com.hetge.CleanMyMini and the same team.
+        for pair in "$APP:com.hetge.CleanMyMini" "$APP/Contents/MacOS/CleanMyMiniDaemon:com.hetge.CleanMyMini.daemon"; do
+            code="${pair%:*}" ident="${pair##*:}"
+            info="$(codesign -dvv "$code" 2>&1)"
+            grep -q "^Identifier=$ident\$" <<<"$info" || die "$code: unexpected identifier"
+            grep -q "^TeamIdentifier=$TEAM\$" <<<"$info" || die "$code: unexpected team"
+            grep -q '^Authority=Developer ID Application:' <<<"$info" || die "$code: not signed with Developer ID"
+            grep -q 'flags=.*runtime' <<<"$info" || die "$code: no hardened runtime"
+            grep -q '^Timestamp=' <<<"$info" || die "$code: no secure timestamp"
+        done
+    fi
 fi
 
 # --- 6. zip and checksum ---------------------------------------------------
@@ -194,7 +289,7 @@ write_notes() {
     echo
     echo "## Install"
     echo
-    if [[ "$NOTARIZE" == 1 ]]; then
+    if [[ "$NOTARIZE" != 0 ]]; then
         cat <<EOF
 1. Download \`$NAME.zip\` and unzip it.
 2. Move \`CleanMyMini.app\` to \`/Applications\`.
@@ -230,7 +325,7 @@ fi
 # --- 8. publish ------------------------------------------------------------
 GH=(gh release create "$TAG" "$ZIP" "$SHA" --repo "$REPO" --target "$(git rev-parse HEAD)"
     --title "CleanMyMini $VERSION" --notes-file "$NOTES" --generate-notes)
-[[ "$NOTARIZE" == 1 ]] || GH+=(--prerelease)
+[[ "$NOTARIZE" != 0 ]] || GH+=(--prerelease)
 
 if [[ "$PUBLISH" == 1 ]]; then
     step "publishing $TAG to $REPO"

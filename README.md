@@ -47,9 +47,9 @@ Steps whose tool is not installed are skipped. Each cleaner can be switched off 
 
 Download the latest zip from the repository's
 [Releases page](https://github.com/hetGE/cleanmymini/releases), unzip it and move `CleanMyMini.app` to
-`/Applications`. Each release lists its install steps; builds marked `-unnotarized` (pre-releases) are
-not notarised yet, so macOS blocks their first launch until you click Open Anyway in
-System Settings > Privacy & Security.
+`/Applications`. Releases are signed with Developer ID and notarised by Apple. Each release lists its
+install steps; builds marked `-unnotarized` (pre-releases) are not notarised, so macOS blocks their first
+launch until you click Open Anyway in System Settings > Privacy & Security.
 
 ### Build from source
 
@@ -94,8 +94,8 @@ Building, tests, dry-run flags and file locations are in [docs/DEVELOPMENT.md](d
 ## Status
 
 Private pre-release. Release builds are made with `tools/release.sh` (see
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#releasing)); they are not notarised until a Developer ID
-certificate is set up.
+[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#releasing)); they are signed with Developer ID and notarised
+through the Apple account in Xcode.
 
 ## License
 
