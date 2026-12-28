@@ -36,6 +36,43 @@ public enum LogLines {
         }
     }
 
+    /// "Preview 27 Dec 2026 at 14:35:03: nothing is deleted."
+    public static func previewStarted(_ date: Date, timeZone: TimeZone = .current) -> String {
+        "Preview \(stamp(date, timeZone: timeZone)): nothing is deleted."
+    }
+
+    /// "In use: 2 containers are running. A clean would ask before this step."
+    public static func previewBusy(_ reason: String) -> String {
+        var r = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = r.last, !".!?".contains(last) { r += "." }
+        return "In use: \(r) A clean would ask before this step."
+    }
+
+    /// Last line of a cleaner's preview: "Preview finished in 3.1 s: would free about 3.5 GB",
+    /// "… would free at least 783 MB", "… up to 6.7 GB", "… a clean would skip this step (root daemon not enabled)",
+    /// "Preview failed after 1.0 s: exit code 1".
+    public static func previewFinished(_ r: PreviewResult, seconds: Double) -> String {
+        let d = duration(seconds)
+        switch r.outcome {
+        case .success:
+            guard let b = r.bytes else { return "Preview finished in \(d): could not measure what a clean would free" }
+            return "Preview finished in \(d): would free \(previewAmount(b, r.bound))"
+        case .skipped(let why):
+            return why.isEmpty ? "Preview finished in \(d): a clean would skip this step"
+                               : "Preview finished in \(d): a clean would skip this step (\(why))"
+        case .failed(let why): return why.isEmpty ? "Preview failed after \(d)" : "Preview failed after \(d): \(why)"
+        }
+    }
+
+    /// "about 3.5 GB", "at least 783 MB", "up to 6.7 GB".
+    public static func previewAmount(_ bytes: Int64, _ bound: PreviewBound) -> String {
+        switch bound {
+        case .about: "about \(Self.bytes(bytes))"
+        case .atLeast: "at least \(Self.bytes(bytes))"
+        case .atMost: "up to \(Self.bytes(bytes))"
+        }
+    }
+
     public static func runName(_ trigger: RunTrigger) -> String {
         trigger == .automatic ? "automatic run" : "manual run"
     }

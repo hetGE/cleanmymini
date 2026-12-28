@@ -18,6 +18,8 @@ public final class SettingsNavigation {
     public private(set) var highlighted: SettingID?
     /// Bumped to ask the sidebar search field for keyboard focus (⌘F).
     public private(set) var searchFocusRequest = 0
+    /// A cleaner whose script the Cleaners pane should show (the viewer opens and clears it).
+    public var scriptRequest: CleanerID?
     /// How long a revealed row stays highlighted.
     public var highlightSeconds: Double = 1.6
 

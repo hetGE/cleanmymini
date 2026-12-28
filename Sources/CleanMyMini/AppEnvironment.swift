@@ -47,13 +47,26 @@ final class AppEnvironment {
         if dryRun {
             let suite = UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard
             settingsStore = UserDefaultsSettingsStore(defaults: suite)
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true)
+            var dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true)
+            if options.firstPreview == "needed" {
+                // A fresh install has no history: start from an empty one (an install with history
+                // counts as reviewed).
+                dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun-fresh", isDirectory: true)
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent("history.jsonl"))
+            }
             historyStore = FileHistoryStore(directory: dir)
             logStore = InMemoryLogStore()          // dry runs never overwrite the real logs
         } else {
             settingsStore = UserDefaultsSettingsStore()
             historyStore = FileHistoryStore()
             logStore = FileLogStore()              // ~/Library/Application Support/CleanMyMini/logs
+        }
+        if dryRun, options.firstPreview != nil || options.orbMode != nil {
+            // `--first-preview needed|seen`, `--orb-mode`: what a dry run starts with (dry-run suite only).
+            var s = settingsStore.load()
+            if let raw = options.firstPreview { s.cleaningReviewed = raw != "needed" }
+            if let mode = options.orbMode { s.orbMode = mode }
+            settingsStore.save(s)
         }
         let threshold = ThresholdBox(settingsStore.load().thresholdGB)
         self.threshold = threshold
@@ -172,6 +185,10 @@ final class AppEnvironment {
             if let c = options.openLog { msg += " Opens the log of \(c.rawValue) after \(Int(options.openWindowAfter)) s." }
             if let c = options.runSingle { msg += " Runs \(c.rawValue) alone after \(Int(options.runSingleAfter)) s." }
             if let q = options.settingsSearch { msg += " Settings search: \(q)." }
+            if let f = options.firstPreview { msg += " First preview: \(f)." }
+            if let m = options.orbMode { msg += " OrbStack mode: \(m.rawValue)." }
+            if let p = options.openPreview { msg += " Opens a preview of \(p) after \(Int(options.openWindowAfter)) s." }
+            if let c = options.showScript { msg += " Shows the script of \(c.rawValue)." }
             if let r = options.settingsReveal { msg += " Settings reveals \(r)." }
             if options.settingsCheck { msg += " Settings self-check." }
             trace(msg)
@@ -220,9 +237,10 @@ final class AppEnvironment {
             if let pane = SettingsPane(argument: tab) { menuBar.windows.settingsNavigation.open(pane) } else { trace("--settings-tab: unknown pane \(tab)") }
         }
         if let query = options.settingsSearch { menuBar.windows.settingsNavigation.query = query }
+        let scriptInfo = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
+        menuBar.windows.toolInfo.script = { cleaner, settings in scriptInfo.script(cleaner, settings: settings) }
         if !options.dryRunUnavailable.contains(.mole) {
-            let runner = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
-            Task { menuBar.windows.toolInfo.moleDescription = await runner.moleDescription() }
+            Task { menuBar.windows.toolInfo.moleDescription = await scriptInfo.moleDescription() }
         }
         if options.iconTour { menuBar.startIconTour() }
         // "Dock only": nothing in the menu bar, so the window opens at launch.
@@ -269,6 +287,15 @@ final class AppEnvironment {
                 menuBar.windows.showLog(LogWindowRequest(cleaner: cleaner))
             }
         }
+        if let raw = options.openPreview {
+            let coordinator = self.coordinator
+            let cleaner = CleanerID(rawValue: raw)
+            if cleaner == nil && raw != "all" { trace("--open-preview: unknown cleaner \(raw)") }
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { coordinator.preview(cleaner) }
+        }
+        if let cleaner = options.showScript {
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { menuBar.windows.showScript(cleaner) }
+        }
         if let after = options.reopenPopoverAfter {
             DispatchQueue.main.asyncAfter(deadline: .now() + after) {
                 menuBar.closePopover()
@@ -284,6 +311,7 @@ final class AppEnvironment {
 
         observePhase()
         observeSettings()
+        if options.dryRun { observePreview() }
         coordinator.start()
         permissions.start()
     }
@@ -372,6 +400,23 @@ final class AppEnvironment {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.observePhase() } }
         }
         trace("phase: \(Self.describe(phase))")
+    }
+
+    /// Dry run: "preview: …" lines when a Preview starts and ends.
+    private var lastPreviewTrace: String?
+    private func observePreview() {
+        let p = withObservationTracking { state.preview } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.observePreview() } }
+        }
+        guard let p else { return }
+        let line: String
+        if p.isRunning {
+            line = "preview: running \(p.cleaners.map(\.rawValue).joined(separator: ",")) (\(p.results.count) done)"
+        } else {
+            let figures = p.cleaners.map { c in "\(c.rawValue)=\(p.results[c].map { Texts.previewAmount($0) } ?? "-")" }
+            line = "preview: finished, \(Texts.previewTotal(p)) [\(figures.joined(separator: ", "))]; reviewed \(state.settings.cleaningReviewed)"
+        }
+        if line != lastPreviewTrace { lastPreviewTrace = line; trace(line) }
     }
 
     private func observeSettings() {

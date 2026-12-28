@@ -4,13 +4,14 @@
 #   ~/Apps/clean-appleai.sh --dry-run
 #   ~/Apps/clean-appleai.sh --force                 # user logs and caches
 #   ~/Apps/clean-appleai.sh --force --assets        # also remove model bundles
+#   ~/Apps/clean-appleai.sh --dry-run --user-only   # preview of user data only
 # macOS may recreate streams or download assets again. Removing CodeLM and
 # Siri voices can affect coding assistance and speech in other applications.
 
 emulate -LR zsh
 set -eu
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-force=0 dry=0 assets=0 failed=0 confirm=0
+force=0 dry=0 assets=0 failed=0 confirm=0 useronly=0
 if (( $# == 0 )); then
   force=1 assets=1 confirm=1
 fi
@@ -19,6 +20,7 @@ for arg in "$@"; do
     --dry-run) dry=1 ;;
     --force) force=1 ;;
     --assets) assets=1 ;;
+    --user-only) useronly=1 ;;
     -h|--help) head -8 "$0"; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; exit 2 ;;
   esac
@@ -61,7 +63,11 @@ collect user "$lib/Logs/DiagnosticReports"/(assistantd|Siri|siriactionsd|siritts
 
 # Keep MobileAsset manifests, shared speech recognition, translation and
 # accessibility resources. Only remove downloaded .asset directories.
+# --user-only leaves the system model bundles out (CleanMyMini's root helper lists
+# and removes those itself).
+(( useronly )) && assets=0
 for dir in "$root"/com_apple_MobileAsset_UAF_(Siri_*|FM_*|IF_Planner*|Photos_MagicCleanup|SafariBrowsingAssistant|SummarizationKitConfiguration|TKModelMessages)(N/); do
+  (( useronly )) && break
   collect system "$dir"/*.asset(N/) "$dir"/purpose_*/*.asset(N/)
 done
 
@@ -74,9 +80,15 @@ report() {
   fi
 }
 report "User history and caches" "${personal[@]}"
-report "System model bundles" "${bundles[@]}"
+(( useronly )) || report "System model bundles" "${bundles[@]}"
 if (( ! force )); then
+  # One summary line: what --force (plus --assets for the bundles) would remove, in KB.
+  kb=0
+  if (( $#personal + $#bundles )); then
+    kb=$( { du -sk -- "${personal[@]}" "${bundles[@]}" 2>/dev/null || true; } | awk '{ s += $1 } END { print s + 0 }')
+  fi
   echo "Preview only. Use --force for user data or --force --assets for both."
+  echo "Would free: about $(awk -v kb=$kb 'BEGIN { if (kb >= 1048576) printf "%.1f GB", kb/1048576; else printf "%.1f MB", kb/1024 }') ($kb KB)"
   exit $failed
 fi
 if (( confirm )); then

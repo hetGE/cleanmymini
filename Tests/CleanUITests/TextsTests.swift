@@ -91,8 +91,12 @@ final class TextsTests: XCTestCase {
     func testBanner() {
         let a = orbBusy()
         XCTAssertEqual(Texts.bannerTitle(a), "OrbStack is in use")
+        XCTAssertEqual(Texts.bannerLines(a, orbMode: .fullReset),
+                       ["3 containers are running, started by Claude Code. Cleaning quits OrbStack and deletes all its data, volumes included."])
+        XCTAssertEqual(Texts.bannerLines(a, orbMode: .confirmFirst), Texts.bannerLines(a, orbMode: .fullReset))
+        // The default (new installs) keeps volumes, and the prompt says so.
         XCTAssertEqual(Texts.bannerLines(a),
-                       ["3 containers are running, started by Claude Code. Cleaning quits OrbStack and deletes all its data."])
+                       ["3 containers are running, started by Claude Code. Cleaning removes unused images, stopped containers and the build cache; running containers and volumes are kept."])
         var b = a
         b.busy.insert(.pnpm)
         b.reasons[.pnpm] = "pnpm install is running"

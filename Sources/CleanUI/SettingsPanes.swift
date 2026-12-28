@@ -11,6 +11,7 @@ public enum SettingsVisibility {
         switch id {
         case .targetGB: state.settings.stopAtTargetGB != nil
         case .turnOffRootHelper: state.rootDaemon != .notRegistered
+        case .firstPreview: !state.settings.cleaningReviewed
         default: true
         }
     }
@@ -176,7 +177,13 @@ extension View {
 public final class ToolInfo {
     /// "Mole 1.78.0 · /opt/homebrew/bin/mo"; nil when unknown or not installed.
     public var moleDescription: String?
-    public init(moleDescription: String? = nil) { self.moleDescription = moleDescription }
+    /// What each built-in step runs (the read-only Show script viewer); nil hides the buttons.
+    public var script: (@MainActor (CleanerID, CleanCore.Settings) -> CleanerScript)?
+    public init(moleDescription: String? = nil,
+                script: (@MainActor (CleanerID, CleanCore.Settings) -> CleanerScript)? = nil) {
+        self.moleDescription = moleDescription
+        self.script = script
+    }
 }
 
 // MARK: - General
@@ -304,6 +311,21 @@ struct AutomaticPane: View {
             Section {
                 SettingToggle(id: .autoCleanEnabled, isOn: settingBinding(state, actions, \.autoCleanEnabled),
                               extraDetail: "Clean level: \(Format.gbSetting(state.settings.thresholdGB)).")
+                if SettingsVisibility.isVisible(.firstPreview, state: state) {
+                    SettingRow(.firstPreview) {
+                        LabeledContent {
+                            HStack(spacing: 8) {
+                                Button(Texts.previewButton) { actions.preview(nil) }
+                                    .disabled(state.previewInProgress)
+                                    .help(Texts.previewHelp)
+                                Button("Allow now") { actions.allowAutomaticCleaning() }
+                                    .help("Let automatic cleaning start without a preview")
+                            }
+                        } label: {
+                            SettingLabel(.firstPreview)
+                        }
+                    }
+                }
             }
             Section("Timing") {
                 SettingStepper(id: .cooldownHours, value: settingBinding(state, actions, \.cooldownHours),
@@ -321,6 +343,9 @@ struct AutomaticPane: View {
 struct CleanersPane: View {
     let state: AppState
     let actions: any AppActions
+    var toolInfo: ToolInfo? = nil
+    var navigation: SettingsNavigation? = nil
+    @State private var scriptFor: CleanerID?
 
     var body: some View {
         Form {
@@ -328,25 +353,52 @@ struct CleanersPane: View {
                 ForEach(CleanerID.allCases) { id in
                     let unavailable = state.unavailable[id]
                     let notes = [id.needsRoot ? "needs root helper" : nil,
+                                 id == .orbstack ? (state.settings.orbMode == .prune ? "keeps volumes" : "full reset, deletes volumes") : nil,
                                  unavailable.map { $0.lowercased().hasPrefix("mole") ? "not installed" : $0 }]
                         .compactMap { $0 }.joined(separator: " · ")
-                    SettingToggle(id: .cleaner(id), isOn: Binding(
+                    let isOn = Binding(
                         get: { state.settings.enabledCleaners.contains(id) },
                         set: { on in
                             var s = state.settings
                             if on { s.enabledCleaners.insert(id) } else { s.enabledCleaners.remove(id) }
                             actions.updateSettings(SettingsRules.validated(s))
-                        }),
-                        extraDetail: notes.isEmpty ? nil : notes)
-                    .disabled(unavailable != nil)
+                        })
+                    SettingRow(.cleaner(id)) {
+                        LabeledContent {
+                            HStack(spacing: 10) {
+                                if toolInfo?.script != nil {
+                                    Button(Texts.showScriptButton) { scriptFor = id }
+                                        .controlSize(.small)
+                                        .help(Texts.showScriptHelp(id))
+                                        .accessibilityLabel(Texts.showScriptHelp(id))
+                                }
+                                Toggle(SettingsCatalog[.cleaner(id)].title, isOn: isOn)
+                                    .toggleStyle(.switch)
+                                    .labelsHidden()
+                                    .disabled(unavailable != nil)
+                            }
+                        } label: {
+                            SettingLabel(.cleaner(id), extraDetail: notes.isEmpty ? nil : notes)
+                        }
+                    }
                 }
             } header: {
                 Text("Included in every clean")
             } footer: {
-                FormFooter("Cleaners run in this order, safest first.")
+                FormFooter("Cleaners run in this order, safest first. Script… shows what each one runs.")
             }
         }
         .settingsFormStyle()
+        .sheet(item: $scriptFor) { id in
+            if let script = toolInfo?.script?(id, state.settings) {
+                ScriptViewer(script: script) { scriptFor = nil }
+            }
+        }
+        .onChange(of: navigation?.scriptRequest, initial: true) { _, request in
+            guard let request else { return }
+            scriptFor = request
+            navigation?.scriptRequest = nil
+        }
     }
 }
 
@@ -407,7 +459,7 @@ struct OrbStackPane: View {
             Section {
                 SettingRow(.orbMode) {
                     Picker(selection: settingBinding(state, actions, \.orbMode)) {
-                        ForEach(OrbMode.allCases, id: \.self) { mode in
+                        ForEach(Texts.orbModesInMenu, id: \.self) { mode in
                             Text(Texts.orbModeTitle(mode)).tag(mode)
                         }
                     } label: {
@@ -416,7 +468,19 @@ struct OrbStackPane: View {
                     .accessibilityLabel(SettingsCatalog[.orbMode].title)
                 }
             } footer: {
-                CleanerOffFooter(state: state, cleaner: .orbstack, navigation: navigation)
+                VStack(alignment: .leading, spacing: 4) {
+                    if state.settings.orbMode.deletesVolumes {
+                        Label("Volumes hold local dev databases. Preview shows what OrbStack holds before anything goes.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        FormFooter("New installs use this mode. A full reset frees more but deletes volumes and Linux machines.")
+                    }
+                    CleanerOffFooter(state: state, cleaner: .orbstack, navigation: navigation)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .settingsFormStyle()

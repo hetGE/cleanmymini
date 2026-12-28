@@ -6,7 +6,8 @@
 # Usage:
 #   sudo ~/Apps/clean-powerlog.sh            # delete if larger than threshold (default 1 GB)
 #   sudo ~/Apps/clean-powerlog.sh --force    # delete regardless of size
-#   ~/Apps/clean-powerlog.sh --dry-run       # just show sizes
+#   ~/Apps/clean-powerlog.sh --dry-run       # just show sizes and what a run would remove
+#                                            # (the folder is only readable by root: use sudo for sizes)
 #   MIN_GB=5 sudo -E ~/Apps/clean-powerlog.sh
 
 set -euo pipefail
@@ -26,6 +27,12 @@ for arg in "$@"; do
 done
 
 echo "powerlog total: $(du -sh /private/var/db/powerlog 2>/dev/null | cut -f1)"
+if (( dry )) && [[ ! -r "$DIR" ]]; then
+  # Not readable without root: say so rather than "not found". Nothing is changed.
+  echo "Cannot read $DIR without root; run the preview with sudo to see the size."
+  echo "Would free: unknown"
+  exit 0
+fi
 if [[ ! -f "$DB" ]]; then
   echo "DB not found: $DB (nothing to do)"
   exit 0
@@ -35,7 +42,18 @@ size_bytes=$(stat -f %z "$DB")
 size_gb=$(( size_bytes / 1024 / 1024 / 1024 ))
 echo "DB size: $(du -h "$DB" | cut -f1)  ($DB)"
 
-(( dry )) && exit 0
+if (( dry )); then
+  # Same rule as a run: delete only when larger than MIN_GB (or with --force).
+  if (( force || size_gb >= MIN_GB )); then
+    kb=$( { du -sk "$DB" "$DB-wal" "$DB-shm" 2>/dev/null || true; } | awk '{ s += $1 } END { print s + 0 }')
+    echo "A run would remove the DB and its WAL/SHM files and restart PerfPowerServices."
+    echo "Would free: about $(awk -v kb="$kb" 'BEGIN { if (kb >= 1048576) printf "%.1f GB", kb/1048576; else printf "%.1f MB", kb/1024 }') ($kb KB)"
+  else
+    echo "Below threshold (${MIN_GB} GB): a run would not delete it."
+    echo "Would free: about 0 MB (0 KB)"
+  fi
+  exit 0
+fi
 
 if [[ $EUID -ne 0 ]]; then
   echo "Run with sudo: sudo $0 $*" >&2

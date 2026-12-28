@@ -103,6 +103,113 @@ struct DryRunRunner: CleanerRunning {
                              toolReportedBytes: cleaner == .mole ? Self.moleCannedRemovedBytes : nil)
     }
 
+    // MARK: Preview (the user-facing "what would be removed", canned in dry run)
+
+    /// Canned figures when `--simulate-estimates` gives none (bytes).
+    static let previewCannedBytes: [CleanerID: Int64] = [
+        .powerlog: 2_040_109_465, .appleAI: 4_939_212_390, .pnpm: 3_758_096_384, .orbstack: 7_194_070_221, .mole: moleCannedBytes,
+    ]
+
+    /// The preview never touches the system in dry run: canned listings shaped like the real ones,
+    /// one line every `lineDelay`, with the `--simulate-estimates` figure (or a canned one).
+    func preview(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        let start = Date()
+        let bytes = estimates[cleaner] ?? Self.previewCannedBytes[cleaner] ?? 0
+        let bound: PreviewBound = cleaner == .mole ? .atLeast : .about
+        for (i, line) in Self.previewLines(cleaner, settings: settings, bytes: bytes).enumerated() {
+            try? await Task.sleep(nanoseconds: UInt64(Self.lineDelay * 1e9))
+            onOutput(line)
+            if i == 0, hold == cleaner { try? await Task.sleep(nanoseconds: UInt64(Self.holdSeconds * 1e9)) }
+        }
+        if failing.contains(cleaner) {
+            onOutput("[dry run] pretending this preview failed (--dry-run-fail)")
+            return PreviewResult(cleaner: cleaner, outcome: .failed(Self.failureReason(cleaner)), bytes: nil,
+                                 seconds: Date().timeIntervalSince(start))
+        }
+        return PreviewResult(cleaner: cleaner, outcome: .success, bytes: bytes, bound: bound,
+                             seconds: Date().timeIntervalSince(start))
+    }
+
+    /// "3.5 GB" for canned lines.
+    static func size(_ bytes: Int64) -> String {
+        let b = Double(bytes)
+        return b >= 1_073_741_824 ? String(format: "%.1f GB", b / 1_073_741_824) : String(format: "%.0f MB", b / 1_048_576)
+    }
+
+    static func previewLines(_ cleaner: CleanerID, settings: Settings, bytes: Int64) -> [String] {
+        let kb = bytes / 1024
+        switch cleaner {
+        case .powerlog:
+            return ["==> Power log (root helper, size only) [dry run: canned]",
+                    "powerlog total: \(size(bytes + 104_857_600))",
+                    "DB size: \(size(bytes - 220_200_960))  (/private/var/db/powerlog/Library/PerfPowerTelemetry/BackgroundProcessing/CurrentBackgroundProcessingDB.BGSQL)",
+                    "A clean would remove the database and its WAL/SHM files, then restart PerfPowerServices."]
+        case .appleAI:
+            var l = ["==> clean-appleai.sh --dry-run --user-only [dry run: canned]",
+                     "User history and caches (6)"]
+            for (size, dir) in [("412M", "Caches/com.apple.siri.embeddings"), ("188M", "Caches/com.apple.siri.inference"),
+                                ("96M", "Biome/streams/restricted/Siri.Remembers"), ("41M", "Caches/com.apple.assistantd"),
+                                ("12M", "Logs/com.apple.siri"), ("2.1M", "Biome/databases/IntelligenceFlow.db")] {
+                l.append("\(size)\t/Users/me/Library/\(dir)")
+            }
+            l += ["751M\ttotal", "Preview only. Use --force for user data or --force --assets for both."]
+            if settings.appleAIIncludeModelBundles {
+                l += ["", "==> System model bundles (root helper, size only)"]
+                for g in ["UAF_FM_GenerativeModels", "UAF_Siri_Understanding", "UAF_IF_Planner", "UAF_SummarizationKitConfiguration"] {
+                    l.append("would remove /System/Library/AssetsV2/com_apple_MobileAsset_\(g)/purpose_auto/\(String(repeating: "0f3a9c", count: 4)).asset")
+                }
+                l.append("Model bundles a clean would remove: \(size(bytes - 787_480_576))")
+            } else {
+                l.append("System model bundles are kept: their setting is off (Settings › Apple AI Data).")
+            }
+            return l
+        case .pnpm:
+            return ["==> clean_pnpm.sh --all --dry-run [dry run: canned]",
+                    "pnpm store: /Users/me/Library/pnpm/store/v10", "  \(size(bytes - 251_658_240)) on disk",
+                    "        \(size(bytes - 461_373_440))  files", "      200 MB  index",
+                    "pnpm cache: /Users/me/Library/Caches/pnpm", "  240 MB on disk",
+                    "      198 MB  metadata-v1.3", "       42 MB  dlx", "",
+                    "A clean would run:", "  pnpm store prune        (packages no project uses)",
+                    "  pnpm cache delete '*'   (registry metadata)", "  rm -rf /Users/me/Library/Caches/pnpm",
+                    "  rm -rf /Users/me/Library/pnpm/store/v10",
+                    "Packages are downloaded again by the next pnpm install. Files still linked into a",
+                    "project's node_modules keep their space, so the disk can gain less than this.",
+                    "Would free: about \(size(bytes)) (\(kb) KB)"]
+        case .orbstack:
+            let prune = settings.orbMode == .prune
+            var l = ["==> clean_orb.sh \(prune ? "--prune " : "")--dry-run [dry run: canned]",
+                     "Preview: nothing is deleted, and OrbStack is not started, stopped or quit.",
+                     "OrbStack is running.", "",
+                     "OrbStack's files:",
+                     "    \(size(bytes + 4_617_089_843))  /Users/me/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data",
+                     "      18 MB  /Users/me/.orbstack/log", "",
+                     "Docker data (docker system df):",
+                     "  TYPE            TOTAL       SIZE  RECLAIMABLE",
+                     "  Images             14     8.41GB  5.62GB (66%)",
+                     "  Containers          5     212MB   96.4MB (45%)",
+                     "  Local Volumes       3     3.1GB   0B (0%)",
+                     "  Build Cache        61     1.53GB  1.53GB", ""]
+            if prune {
+                l += ["Mode: prune. Volumes, Kubernetes data and Linux machines are kept.",
+                      "A clean would run: docker system prune -af, then docker builder prune -af",
+                      "(unused images, stopped containers, unused networks, build cache).",
+                      "OrbStack's disk image can take a while to give the space back to macOS."]
+            } else {
+                l += ["Mode: full reset. All containers, images, build cache, volumes, Kubernetes data",
+                      "and Linux machines are deleted; OrbStack's settings are kept.",
+                      "A clean would quit OrbStack, run orbctl reset --yes, then remove the files above."]
+            }
+            l.append("Would free: about \(size(bytes)) (\(kb) KB)")
+            return l
+        case .mole:
+            return ["==> /opt/homebrew/bin/mo clean --dry-run (Mole 1.78.0) [dry run: canned output]",
+                    settings.moleLeaveTrash ? "The Trash is left alone, as in a clean (Settings › Mole)."
+                                            : "Leave the Trash alone is off in Settings: a clean empties the Trash."]
+                + moleCannedLines
+                + ["Mole's preview leaves out the npm, pnpm, pip and Docker caches a clean also clears, so a clean usually frees more."]
+        }
+    }
+
     static func failureReason(_ cleaner: CleanerID) -> String {
         switch cleaner {
         case .appleAI:

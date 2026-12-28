@@ -86,7 +86,9 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             ui: popoverUI)
         hosting.sizingOptions = .preferredContentSize
         windows.beforeShow = { [weak self] in self?.closePopover() }
+        windows.showPanel = { [weak self] in self?.showMainInterfaceFromWindow() }
         windows.trace = trace
+        windows.observePreviews()
 
         popover.contentViewController = hosting
         popover.behavior = .transient
@@ -223,7 +225,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     public func dockMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for entry in DockMenuModel.items(phase: state.phase, disk: state.disk) {
+        for entry in DockMenuModel.items(phase: state.phase, disk: state.disk, previewing: state.previewInProgress) {
             let item: NSMenuItem
             switch entry {
             case .freeSpace(let text):
@@ -403,6 +405,12 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         trace?("popover: shown \(Self.describe(popover.contentSize))")
     }
 
+    /// The log window's "Show panel" (a clean started from the preview is asking): the popover,
+    /// shown after the window gives way, or the main window without a status item.
+    private func showMainInterfaceFromWindow() {
+        DispatchQueue.main.async { [weak self] in self?.showPopover() }
+    }
+
     public func closePopover() {
         guard popover.isShown else { return }
         popover.performClose(nil)
@@ -463,9 +471,10 @@ public enum DockMenuModel {
         PopoverMode.of(phase) == .monitoring
     }
 
-    public static func items(phase: Phase, disk: DiskReading?) -> [Item] {
+    /// - Parameter previewing: a Preview is listing; Clean Now waits for it.
+    public static func items(phase: Phase, disk: DiskReading?, previewing: Bool = false) -> [Item] {
         [.freeSpace(disk.map { "\(Format.bytes($0.freeBytes)) free" } ?? "Reading disk…"),
-         .cleanNow(enabled: canCleanNow(phase)),
+         .cleanNow(enabled: canCleanNow(phase) && !previewing),
          .separator,
          .settings]
     }
@@ -516,6 +525,22 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     static let logAutosaveName = "CleanMyMini.LogWindow"
     /// Called before a window is brought forward (the menu bar controller closes the popover).
     var beforeShow: (() -> Void)?
+    /// Shows the popover (or the main window); the preview's footer uses it while the app asks.
+    var showPanel: (() -> Void)?
+    private var lastPreviewID: UUID?
+
+    /// Every new Preview opens the log window on it, wherever it was started (popover, Dock
+    /// menu, Settings, or a first clean that shows the preview first).
+    func observePreviews() {
+        let id = withObservationTracking { state.preview?.id } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.observePreviews() } }
+        }
+        guard let id, id != lastPreviewID else { return }
+        let first = lastPreviewID == nil && state.preview?.isRunning == false
+        lastPreviewID = id
+        if first { return }               // a finished preview from before the observation started
+        showLog(LogWindowRequest(preview: true))
+    }
     var trace: ((String) -> Void)?
 
     init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
@@ -532,7 +557,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     public func showLog(_ request: LogWindowRequest) {
         logModel.open(request, logs: state.logs)
         present(.log)
-        trace?("window: log on \(request.cleaner?.rawValue ?? "current run")")
+        trace?("window: log on \(request.preview ? "preview" : request.cleaner?.rawValue ?? "current run")")
     }
 
     /// Brings the window to the front and makes it key, creating it the first time.
@@ -555,6 +580,13 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         if !isVisible(.settings) { settingsNavigation.clearSearch() }
         present(.settings)
         trace?("window: settings on \(settingsNavigation.pane.rawValue)")
+    }
+
+    /// Opens Settings › Cleaners with the read-only script viewer of `cleaner`, as its Script… button does.
+    public func showScript(_ cleaner: CleanerID) {
+        settingsNavigation.open(.cleaners)
+        settingsNavigation.scriptRequest = cleaner
+        showSettings(.cleaners)
     }
 
     /// Opens Settings on the pane of `id` and highlights that row, as choosing a search result does.
@@ -706,7 +738,9 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             controller.sizingOptions = .preferredContentSize
             return controller
         case .log:
-            let controller = NSHostingController(rootView: LogWindowView(state: state, model: logModel))
+            let controller = NSHostingController(rootView: LogWindowView(
+                state: state, model: logModel, actions: actions, toolInfo: toolInfo,
+                showPanel: { [weak self] in self?.showPanel?() }))
             controller.sizingOptions = []        // the user sizes this window
             return controller
         }

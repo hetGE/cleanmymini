@@ -67,6 +67,17 @@ struct LaunchOptions {
     /// `--dry-run-hold appleAI` (dry run only): that cleaner pauses 60 s after its first output line
     /// (screenshots of a step in progress).
     var dryRunHold: CleanerID? = nil
+    /// `--first-preview needed|seen` (dry run only): start as a fresh install (the first clean shows
+    /// a preview, automatic cleaning waits) or as an app that has been reviewed. Kept in the dry-run suite.
+    var firstPreview: String? = nil
+    /// `--open-preview all|<cleaner>` (dry run only): at the `--open-window-after` time, start a Preview
+    /// of every enabled cleaner or of one, as the popover's Preview and eye buttons do.
+    var openPreview: String? = nil
+    /// `--show-script <cleaner>` (dry run only): at the `--open-window-after` time, open Settings ›
+    /// Cleaners with that cleaner's read-only script viewer.
+    var showScript: CleanerID? = nil
+    /// `--orb-mode prune|fullReset|confirmFirst` (dry run only): the OrbStack mode a dry run starts with.
+    var orbMode: OrbMode? = nil
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -188,6 +199,18 @@ struct LaunchOptions {
             } else {
                 ignored.append("--simulate-estimates")
             }
+        }
+        if let raw = Self.value(after: "--first-preview", in: arguments) {
+            if dryRun { firstPreview = raw } else { ignored.append("--first-preview") }
+        }
+        if let raw = Self.value(after: "--open-preview", in: arguments) {
+            if dryRun { openPreview = raw } else { ignored.append("--open-preview") }
+        }
+        if let raw = Self.value(after: "--orb-mode", in: arguments) {
+            if dryRun { orbMode = OrbMode(rawValue: raw) } else { ignored.append("--orb-mode") }
+        }
+        if let raw = Self.value(after: "--show-script", in: arguments) {
+            if dryRun { showScript = CleanerID(rawValue: raw) } else { ignored.append("--show-script") }
         }
         if let raw = Self.value(after: "--fake-permissions", in: arguments) {
             if dryRun {

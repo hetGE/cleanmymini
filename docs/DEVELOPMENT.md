@@ -8,6 +8,43 @@ xcodebuild, swift-build, cargo, a pnpm/npm/yarn install or build, a Next/Vite de
 started by an agent), it asks first and offers Clean everything / Skip busy / Not now. The popover
 shows each step as it runs.
 
+### Preview and the first clean
+
+Preview (the panel's Preview button, the eye on each row, Settings › Automatic Cleaning) lists what a
+clean would remove, deleting nothing, and streams into the Cleaning log in preview mode (banner
+"Preview — nothing is deleted", a "would free" figure per cleaner, a total, and a "Clean all now" /
+"Clean <cleaner> now" button that starts the real run through the normal path, busy check included).
+It is not the app-wide `--dry-run` test mode: in code it is `preview` / `PreviewRun` /
+`PreviewResult` (CleanCore `Preview.swift`, `ScriptRunner.preview` in CleanRunner `Preview.swift`).
+A preview is kept in memory only: never in the history, never replacing a cleaner's last log.
+
+| Cleaner | Preview path (read-only) | Figure |
+|---|---|---|
+| Power log | root helper `cleanPowerlog(dryRun: true)` (size only; skipped when the helper is off) | about |
+| Apple AI data | `clean-appleai.sh --dry-run --user-only`, plus the root helper's `cleanAppleAIAssets(dryRun: true)` for the bundles | about |
+| pnpm store | `clean_pnpm.sh --all --dry-run` (`pnpm store path`, `pnpm cache path`, `du`) | about |
+| OrbStack | `clean_orb.sh [--prune] --dry-run`: OrbStack's files with sizes; while it runs, `docker system df` and `orbctl list` | about; "up to" in prune mode while OrbStack is stopped |
+| Mole | `mo clean --dry-run`, with the same Trash protection as a run | at least |
+
+The scripts' `--dry-run` never starts, stops or quits anything and runs while a tool is busy (the busy
+reason is noted in the log). Each ends with one line `Would free: about|at least|up to <size> (<n> KB)`,
+which the app parses. The root helper's verbs and allow-list are unchanged (protocol version 3).
+
+First clean: `Settings.cleaningReviewed` is false on a new install. Until a preview has finished (with
+at least one cleaner) or the user clicks Allow now (Settings › Automatic Cleaning), "Clean all now",
+a row's run button and the Dock menu's Clean Now show the preview instead, and an automatic clean does
+not start: a `previewFirst` notification is posted once per launch and the panel says why. An
+install from 0.1 that has history is marked reviewed at launch (it already knows what a clean does), so
+its automatic cleaning goes on unchanged.
+
+OrbStack mode: new installs default to prune (`Settings().orbMode`). A stored settings blob without
+`orbMode` decodes as the full reset (0.1's default), and a 0.1 install with history that never saved
+settings is given the full reset explicitly once, so existing users keep what they had.
+
+Show script (Settings › Cleaners › Script…, and the Cleaning log's header): a read-only sheet with the
+step's command line and the embedded script (`ScriptRunner.script`), or for Mole its fixed command
+line and how the Trash is protected. Copy puts the text on the clipboard; nothing can be edited.
+
 ### Mole
 
 [Mole](https://mole.fit) (`brew install mole`) is a third-party cleaning CLI. When `mo` (or `mole`)
@@ -15,7 +52,8 @@ is found in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin, it runs as the fi
 `mo clean`, as you, without a terminal, so it skips its sudo-only section. Its output is shown live
 and the size it reports ("Removed: …") is kept next to the app's own free-space measurement. Not
 installed: the row is hidden. The estimate is `mo clean --dry-run` (at most every 30 min, and after
-a run); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a lower bound ("747 MB+").
+a run, and after a Preview); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a
+lower bound ("747 MB+").
 
 Mole empties the Trash. With "Leave the Trash alone" on (Settings > Mole, the default),
 the app adds `~/.Trash` to `~/.config/mole/whitelist` just before each Mole process and removes
@@ -36,7 +74,10 @@ tools/build-app.sh --debug    # debug build
 SIGN_IDENTITY="Apple Development: …" tools/build-app.sh   # choose an identity
 ```
 
-Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
+Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`. The shipped scripts' previews also run there,
+in a sandbox (temporary HOME, fake `orbctl`/`docker`/`pnpm` that answer only read-only questions).
+`CLEANMYMINI_REAL_PREVIEW=1 swift test --filter RealPreviewTests` runs the real previews of pnpm,
+OrbStack (both modes) and Mole on this Mac; they only read.
 
 App icon: `Resources/AppIcon.icns` is generated and checked in. Regenerate it with
 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview-dir]`.
@@ -136,7 +177,7 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 
 | Flag | Effect |
 |---|---|
-| `--dry-run` | Nothing is cleaned. Each step prints fake output for about 2 s (Mole: canned lines of a real `mo clean --dry-run`, about 11 s, and a canned 783.1MB estimate; Mole is never started). The root helper and launch at login are not changed. Settings use the `com.hetge.CleanMyMini.dryrun` defaults suite; history goes to `$TMPDIR/CleanMyMini-dryrun/`. |
+| `--dry-run` | Nothing is cleaned. Each step prints fake output for about 2 s (Mole: canned lines of a real `mo clean --dry-run`, about 11 s, and a canned 783.1MB estimate; Mole is never started). A Preview prints canned listings shaped like the real ones, with the `--simulate-estimates` figures (or canned ones); nothing on the Mac is read. The root helper and launch at login are not changed. Settings use the `com.hetge.CleanMyMini.dryrun` defaults suite; history goes to `$TMPDIR/CleanMyMini-dryrun/`. |
 | `--simulate-free-gb N` | Pretend N GB are free. With `--dry-run`, the figure rises by each cleaner's estimate (or 1 GB) after every step. **Without `--dry-run` this triggers REAL cleaning.** |
 | `--probe-busy orbstack,pnpm` | Dry run only: report these cleaners busy so the app asks. |
 | `--tick-seconds N` | Dry run only: check every N seconds instead of 60/15. |
@@ -151,6 +192,10 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--open-window-after N` | Dry run only: open the first `--open-window` window after N s instead of 3. |
 | `--open-log <cleaner>` | Dry run only: at the `--open-window-after` time, open the log window on that cleaner, as its row's log button does. |
 | `--run-single <cleaner>` | Dry run only: run that cleaner alone 3 s after launch (`--run-single-after N` to change). |
+| `--first-preview needed\|seen` | Dry run only: start as a new install (the first clean shows a preview, automatic cleaning waits; the history starts empty, in `$TMPDIR/CleanMyMini-dryrun-fresh/`) or as one that has been reviewed. Kept in the dry-run suite. |
+| `--open-preview all\|<cleaner>` | Dry run only: at the `--open-window-after` time, start a Preview of every enabled cleaner or of one, as the panel's Preview and eye buttons do (the log window opens on it). |
+| `--show-script <cleaner>` | Dry run only: at the `--open-window-after` time, open Settings › Cleaners with that cleaner's script viewer. |
+| `--orb-mode prune\|fullReset\|confirmFirst` | Dry run only: the OrbStack mode the dry run starts with (kept in the dry-run suite). |
 | `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
 | `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
 | `--dry-run-unavailable mole` | Dry run only: these cleaners report "not installed" and are hidden. |
@@ -169,7 +214,8 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 
 ## Where things live
 
-- Settings: user defaults of `com.hetge.CleanMyMini`, key `CleanMyMini.settings.v1`; the menu bar
+- Settings: user defaults of `com.hetge.CleanMyMini`, key `CleanMyMini.settings.v1` (JSON; 0.2 added
+  `cleaningReviewed`; a missing `orbMode` means the full reset); the menu bar
   icon's Mac: key `iconDevice` (`auto`, `mini`, `studio`, `macbook`, `imac`); App icon style: key
   `iconStyle` (`auto`, `light`, `dark`); Show app in: key `showIn` (`both`, `menubar`, `dock`). Unknown
   values read as the default (Automatic; Menu bar only). Dry runs keep all three in `com.hetge.CleanMyMini.dryrun`.
@@ -188,12 +234,13 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 ## Screenshots
 
 The README images in `docs/images/` (`popover-light`, `popover-dark`, `cleaning`, `ask`, `log`,
-`settings-general`, `settings-cleaners`, `settings-permissions`, `about`; not the `icon-*.gif`) come from
+`preview`, `script`, `settings-general`, `settings-cleaners`, `settings-orbstack`, `settings-permissions`,
+`about`; not the `icon-*.gif`) come from
 dry-run instances of the debug build, one window each, captured by window id (`screencapture -l -o`, no
 shadow) and rewritten as 256-colour sRGB PNGs by `tools/quantize-png.swift`:
 
 ```
-tools/screenshots.sh                 # build (debug), then capture all nine
+tools/screenshots.sh                 # build (debug), then capture all twelve
 tools/screenshots.sh --no-build ask  # recapture some, by name
 ```
 

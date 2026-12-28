@@ -15,6 +15,8 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         public var moleEstimateTimeout: TimeInterval = 60
         /// Where to look for Mole. nil = `MoleLocator.defaultCandidates(home:)`.
         public var moleCandidates: [String]? = nil
+        /// A cleaner's Preview (script --dry-run, `mo clean --dry-run`): du over a large store can be slow.
+        public var previewTimeout: TimeInterval = 180
         public init() {}
     }
 
@@ -27,7 +29,7 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
 
     public let scriptsDirectory: URL
     public let configuration: Configuration
-    private let root: RootClient
+    let root: RootClient
     /// Test hook; production checks geteuid().
     var isRunningAsRoot: @Sendable () -> Bool = { geteuid() == 0 }
     /// Test hook: the check made just before a real Mole run that the Trash is protected.

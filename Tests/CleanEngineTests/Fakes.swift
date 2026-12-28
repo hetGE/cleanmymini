@@ -80,6 +80,16 @@ final class FakeRunner: CleanerRunning, @unchecked Sendable {
 
     func rootDaemonStatus() async -> RootDaemonStatus { daemonStatus.value }
     func availability(_ cleaner: CleanerID) async -> String? { unavailable.value[cleaner] }
+
+    let previewCalls = Locked<[CleanerID]>([])
+    /// Preview figures; falls back to `estimates`.
+    let previews = Locked<[CleanerID: PreviewResult]>([:])
+    func preview(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        previewCalls.mutate { $0.append(cleaner) }
+        onOutput("would remove \(cleaner.rawValue) things")
+        return previews.value[cleaner]
+            ?? PreviewResult(cleaner: cleaner, outcome: .success, bytes: estimates.value[cleaner], bound: .about, seconds: 1)
+    }
 }
 
 final class FakeNotifier: Notifying, @unchecked Sendable {
@@ -102,9 +112,17 @@ final class FakeClock: CleanCore.Clock, @unchecked Sendable {
 }
 
 final class MemorySettingsStore: SettingsStoring, @unchecked Sendable {
-    let stored = Locked(Settings())
+    /// An app that has been reviewed already (the first-preview rule has its own tests).
+    let stored = Locked(Settings.reviewed())
+    let saved = Locked(true)
+    var hasSavedSettings: Bool { saved.value }
     func load() -> Settings { stored.value }
-    func save(_ settings: Settings) { stored.value = settings }
+    func save(_ settings: Settings) { stored.value = settings; saved.value = true }
+}
+
+extension Settings {
+    /// Defaults, with the first preview already seen.
+    static func reviewed() -> Settings { var s = Settings(); s.cleaningReviewed = true; return s }
 }
 
 final class MemoryHistoryStore: HistoryStoring, @unchecked Sendable {

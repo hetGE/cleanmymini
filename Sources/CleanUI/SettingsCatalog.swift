@@ -93,7 +93,7 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // Disk space
     case warnGB, thresholdGB, stopAtTarget, targetGB
     // Automatic cleaning
-    case autoCleanEnabled, cooldownHours, snoozeMinutes
+    case autoCleanEnabled, firstPreview, cooldownHours, snoozeMinutes
     // Cleaners
     case cleanerPowerlog, cleanerAppleAI, cleanerPnpm, cleanerOrbstack, cleanerMole
     // Apple AI
@@ -190,6 +190,10 @@ public enum SettingsCatalog {
         case .autoCleanEnabled:
             return e(.automatic, "Clean automatically when space runs low", "Runs the enabled cleaners when free space drops under the clean level.",
                      ["auto", "automatic", "background", "schedule", "on", "off"])
+        case .firstPreview:
+            return e(.automatic, "Before the first clean", "Automatic cleaning starts after you have seen a preview, or once you allow it here.",
+                     ["preview", "first", "dry run", "what would be removed", "allow", "start", "review", "fresh"],
+                     fallback: .autoCleanEnabled)
         case .cooldownHours:
             return e(.automatic, "Wait between automatic cleans", "Automatic cleans never run closer together than this.",
                      ["cooldown", "pause", "interval", "hours", "frequency"])
@@ -198,25 +202,26 @@ public enum SettingsCatalog {
                      ["snooze", "not now", "remind", "busy", "ask", "minutes", "postpone"])
         case .cleanerPowerlog:
             return e(.cleaners, CleanerID.powerlog.title, CleanerID.powerlog.subtitle,
-                     ["energy", "battery", "powerlog", "database", "root"])
+                     ["energy", "battery", "powerlog", "database", "root", "script", "show script", "command"])
         case .cleanerAppleAI:
             return e(.cleaners, CleanerID.appleAI.title, CleanerID.appleAI.subtitle,
-                     ["siri", "apple intelligence", "models", "biome", "caches"])
+                     ["siri", "apple intelligence", "models", "biome", "caches", "script", "show script", "command"])
         case .cleanerPnpm:
             return e(.cleaners, CleanerID.pnpm.title, CleanerID.pnpm.subtitle,
-                     ["node", "npm", "javascript", "packages", "cache"])
+                     ["node", "npm", "javascript", "packages", "cache", "script", "show script", "command"])
         case .cleanerOrbstack:
             return e(.cleaners, CleanerID.orbstack.title, CleanerID.orbstack.subtitle,
-                     ["docker", "containers", "images", "volumes", "linux"])
+                     ["docker", "containers", "images", "volumes", "linux", "script", "show script", "command"])
         case .cleanerMole:
             return e(.cleaners, CleanerID.mole.title, CleanerID.mole.subtitle,
-                     ["mo", "browser", "caches", "developer"])
+                     ["mo", "browser", "caches", "developer", "script", "show script", "command"])
         case .appleAIModelBundles:
             return e(.appleAI, "Remove Apple AI model bundles",
                      "Coding assistance and Siri voices may be limited until macOS downloads them again.",
                      ["models", "assets", "siri", "apple intelligence", "bundles", "root helper"])
         case .orbMode:
-            return e(.orbstack, "Cleaning mode", "", ["docker", "prune", "reset", "volumes", "confirm", "containers", "images"])
+            return e(.orbstack, "Cleaning mode", "", ["docker", "prune", "reset", "full reset", "volumes", "machines", "keep",
+                                                      "confirm", "containers", "images", "databases"])
         case .moleLeaveTrash:
             return e(.mole, Texts.moleTrashToggle, "Mole empties the Trash when it cleans. While this is on, CleanMyMini keeps it out of Mole’s runs.",
                      ["trash", "bin", "whitelist", "empty", "keep", "protect"])

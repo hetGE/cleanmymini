@@ -5,8 +5,8 @@
 #   tools/screenshots.sh --no-build   reuse build/CleanMyMini.app (must be a build with --simulate-estimates)
 #   tools/screenshots.sh ask log      capture only these images (names below)
 #
-# Images: popover-light popover-dark cleaning ask log settings-general settings-cleaners
-#         settings-permissions about
+# Images: popover-light popover-dark cleaning ask log preview script settings-general
+#         settings-cleaners settings-orbstack settings-permissions about
 #
 # Every instance runs with --dry-run (nothing is cleaned, the dry-run defaults suite is used).
 # Only that instance's own window is captured (screencapture -l <window id> -o, no shadow), found
@@ -25,7 +25,7 @@ ONLY=()
 for arg in "$@"; do
     case "$arg" in
         --no-build) BUILD=0 ;;
-        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
         -*) echo "error: unknown option $arg" >&2; exit 2 ;;
         *) ONLY+=("$arg") ;;
     esac
@@ -63,7 +63,8 @@ wanted() {
     return 1
 }
 
-# shot <name> <seconds to wait> <app flags…>: captures the instance's largest on-screen window.
+# shot <name> <seconds to wait> <app flags…>: captures the instance's largest on-screen window,
+# or with PICK_WIDTH=<points> set, its window of that width (a sheet).
 shot() {
     local name="$1" wait="$2"; shift 2
     wanted "$name" || return 0
@@ -72,7 +73,11 @@ shot() {
     local pid=$!
     sleep "$wait"
     local id
-    id=$("$WORK/winlist" "$pid" | awk '$3 * $4 > best { best = $3 * $4; id = $1 } END { print id }')
+    if [[ -n ${PICK_WIDTH:-} ]]; then
+        id=$("$WORK/winlist" "$pid" | awk -v w="$PICK_WIDTH" '$3 == w { print $1; exit }')
+    else
+        id=$("$WORK/winlist" "$pid" | awk '$3 * $4 > best { best = $3 * $4; id = $1 } END { print id }')
+    fi
     if [[ -z $id ]]; then
         echo "error: $name: no window found" >&2
         "$WORK/winlist" "$pid" >&2 || true
@@ -86,7 +91,8 @@ shot() {
     echo "==> $OUT/$name.png ($(sips -g pixelWidth -g pixelHeight "$OUT/$name.png" | awk '/pixel/ {printf "%s ", $2}')px, $(($(stat -f %z "$OUT/$name.png") / 1024)) KB)"
 }
 
-COMMON=(--icon-device mini --show-in menubar)
+# An install that has seen its first preview, with the default OrbStack mode (prune).
+COMMON=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune)
 
 # The menu bar panel, idle: 38.2 GB free of the disk.
 shot popover-light 4 "${COMMON[@]}" --appearance light --simulate-free-gb 38.2 --open-popover
@@ -107,8 +113,14 @@ shot ask 6 "${COMMON[@]}" --appearance dark --simulate-free-gb 1.9 --tick-second
 shot log "${LOG_WAIT:-17.5}" "${COMMON[@]}" --appearance dark --simulate-free-gb 2.4 \
     --tick-seconds 1 --open-window log --open-window-after 2
 
+# The Preview of every cleaner, finished (Mole's canned listing takes about 10 s), in the log window.
+shot preview 22 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --open-preview all --open-window-after 1
+
+# The read-only script viewer of the pnpm step, over Settings › Cleaners.
+PICK_WIDTH=640 shot script 6 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --show-script pnpm --open-window-after 1
+
 # Settings panes.
-for pane in general cleaners permissions about; do
+for pane in general cleaners orbstack permissions about; do
     file="settings-$pane"; [[ $pane == about ]] && file=about
     shot "$file" 5 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 \
         --open-window settings --open-window-after 1 --settings-tab "$pane"

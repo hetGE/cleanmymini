@@ -21,6 +21,7 @@ public enum PreviewFixtures {
         s.rootDaemon = .enabled
         s.history = [sampleRecord()]
         s.permissions = permissionsAllGranted()
+        s.settings.cleaningReviewed = true          // an app that has cleaned before
         return s
     }
 
@@ -74,6 +75,7 @@ public enum PreviewFixtures {
         s.settings.stopAtTargetGB = 20
         s.settings.moleLeaveTrash = false
         s.settings.enabledCleaners.remove(.orbstack)
+        s.settings.cleaningReviewed = false                   // shows "Before the first clean" too
         s.rootDaemon = .requiresApproval
         s.permissions = permissionsAllMissing()
         s.lastError = "Could not enable the root helper: Operation not permitted"
@@ -330,6 +332,69 @@ public enum PreviewFixtures {
         return s
     }
 
+    // MARK: Preview
+
+    /// Sample preview output per cleaner, shaped like the real listings.
+    static func previewLines(_ c: CleanerID) -> [String] {
+        switch c {
+        case .powerlog:
+            return ["powerlog total: 2.1 GB", "DB size: 1.9 GB  (/private/var/db/powerlog/Library/BatteryLife/CurrentPowerlog.PLSQL)",
+                    "Would remove the database and its WAL/SHM files (larger than 1 GB)."]
+        case .appleAI:
+            return ["User history and caches (4)", "412M\t~/Library/Caches/com.apple.siri.embeddings",
+                    "System model bundles (root helper): 6", "4.2G\t/System/Library/AssetsV2/com_apple_MobileAsset_UAF_FM_GenerativeModels"]
+        case .pnpm:
+            return ["pnpm store: ~/Library/pnpm/store/v10  3.5 GB", "pnpm cache: ~/Library/Caches/pnpm  240 MB",
+                    "A clean deletes both (they are downloaded again when needed)."]
+        case .orbstack:
+            return ["Mode: prune (volumes and machines are kept)", "Images      6.7 GB reclaimable", "Build cache 1.2 GB reclaimable",
+                    "Volumes     kept"]
+        case .mole:
+            return ["➤ Developer tools", "  ○ uv cache · 8 items, 620.1MB dry", "Potential space: 783.1MB · 160 items"]
+        }
+    }
+
+    /// A preview of `cleaners` with the given estimates as figures; running on the last one unless `finished`.
+    public static func previewRun(cleaners: [CleanerID], scope: PreviewScope, estimates: [CleanerID: Int64],
+                                  finished: Bool, busy: [CleanerID: String] = [:]) -> PreviewRun {
+        let start = Date(timeIntervalSince1970: 1_798_200_000)
+        var run = PreviewRun(scope: scope, cleaners: cleaners, startedAt: start, busy: busy)
+        for (i, c) in cleaners.enumerated() {
+            let t = start.addingTimeInterval(Double(i) * 2)
+            let last = i == cleaners.count - 1
+            var log = CleanerLog(cleaner: c, runID: run.id, trigger: .manual, startedAt: t,
+                                 lines: ["Preview 28 Dec 2026 at 10:40:00: nothing is deleted."] + previewLines(c))
+            if finished || !last {
+                let bound: PreviewBound = c == .mole ? .atLeast : .about
+                let r = PreviewResult(cleaner: c, outcome: .success, bytes: estimates[c] ?? 0, bound: bound, seconds: 2)
+                log.finishedAt = t.addingTimeInterval(2)
+                log.outcome = .success
+                log.freedBytes = r.bytes ?? 0
+                log.lines.append("Preview finished in 2.0 s: would free \(bound == .atLeast ? "at least" : "about") \(Format.bytes(r.bytes ?? 0))")
+                run.results[c] = r
+            }
+            run.logs[c] = log
+        }
+        if finished { run.finishedAt = start.addingTimeInterval(Double(cleaners.count) * 2) }
+        return run
+    }
+
+    /// Fresh install: never cleaned, automatic cleaning waits for a first preview.
+    public static func freshInstall() -> AppState {
+        let s = base(free: Int64(38.2 * Double(gb)))
+        s.history = []
+        s.settings.cleaningReviewed = false
+        return s
+    }
+
+    /// The preview of every cleaner, finished, in the log window.
+    public static func previewFinished() -> AppState {
+        let s = freshInstall()
+        s.preview = previewRun(cleaners: CleanerID.allCases, scope: .all, estimates: s.estimates, finished: true)
+        s.settings.cleaningReviewed = true
+        return s
+    }
+
     /// A log window model opened as the given request.
     public static func logModel(_ state: AppState, cleaner: CleanerID?) -> LogWindowModel {
         let m = LogWindowModel()
@@ -396,6 +461,15 @@ public final class MockActions: AppActions {
     public func registerRootDaemon() { state.rootDaemon = .requiresApproval }
 
     public func unregisterRootDaemon() { state.rootDaemon = .notRegistered }
+
+    public func preview(_ cleaner: CleanerID?) {
+        let cleaners = cleaner.map { [$0] } ?? CleanerID.allCases.filter(state.settings.enabledCleaners.contains)
+        state.preview = PreviewFixtures.previewRun(cleaners: cleaners, scope: cleaner.map { .single($0) } ?? .all,
+                                                   estimates: state.estimates, finished: true)
+        state.settings.cleaningReviewed = true
+    }
+
+    public func allowAutomaticCleaning() { state.settings.cleaningReviewed = true }
 
     private func start(_ run: Set<CleanerID>, trigger: RunTrigger, skipped: Set<CleanerID> = []) {
         task?.cancel()

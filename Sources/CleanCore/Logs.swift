@@ -47,5 +47,7 @@ public protocol LogStoring: Sendable {
 /// Which cleaner the log window should show. nil = follow the one that is running, else the first of the last run.
 public struct LogWindowRequest: Equatable, Sendable {
     public var cleaner: CleanerID?
-    public init(cleaner: CleanerID? = nil) { self.cleaner = cleaner }
+    /// Show the current or last Preview (`AppState.preview`) instead of the cleaning runs.
+    public var preview: Bool
+    public init(cleaner: CleanerID? = nil, preview: Bool = false) { self.cleaner = cleaner; self.preview = preview }
 }

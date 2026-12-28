@@ -44,7 +44,17 @@ public final class AppState {
     public var lastError: String? = nil
     /// Written by the app's permission centre (not the coordinator). nil until the first check.
     public var permissions: PermissionReport? = nil
+    /// The current or last Preview (in memory only). Written by the coordinator.
+    public var preview: PreviewRun? = nil
     public init() {}
+
+    /// A Preview is listing right now.
+    public var previewInProgress: Bool { preview?.isRunning ?? false }
+
+    /// Automatic cleaning is on but waits for the user's first look (fresh install).
+    public var automaticCleaningWaitsForPreview: Bool {
+        settings.autoCleanEnabled && !settings.cleaningReviewed
+    }
 }
 
 /// Everything the interface can ask the engine to do. Implemented by the coordinator.
@@ -58,4 +68,9 @@ public protocol AppActions: AnyObject {
     func refreshEstimates()
     func registerRootDaemon()
     func unregisterRootDaemon()
+    /// Lists what a clean would remove, deleting nothing: every enabled cleaner (nil) or one.
+    /// Read-only, so it runs even when a tool is busy; not while a clean runs or asks.
+    func preview(_ cleaner: CleanerID?)
+    /// Lets automatic cleaning start without a preview (sets `Settings.cleaningReviewed`).
+    func allowAutomaticCleaning()
 }

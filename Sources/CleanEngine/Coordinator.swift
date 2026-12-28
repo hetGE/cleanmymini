@@ -61,11 +61,24 @@ public final class Coordinator: AppActions {
         self.clock = clock
         self.registerDaemon = registerDaemon
         self.unregisterDaemon = unregisterDaemon
-        state.settings = settingsStore.load()
         state.history = history.recent(limit: Self.historyLimit)
+        state.settings = Self.migrated(settingsStore.load(), store: settingsStore, hasHistory: !state.history.isEmpty)
         let logs = Self.recovered(logStore.loadAll())
         state.logs = logs
         state.runCleaners = Self.latestRun(logs)
+    }
+
+    /// Settings from an install that cleaned before 0.2 (it has history but no review flag): that
+    /// user has already seen what a clean does, so the first-preview rule does not apply. If they
+    /// never saved settings, their OrbStack step kept 0.1's default, the full reset; it stays so.
+    /// Saved once, so later launches decode the flag. A fresh install is left as it is.
+    static func migrated(_ loaded: Settings, store: SettingsStoring, hasHistory: Bool) -> Settings {
+        guard !loaded.cleaningReviewed, hasHistory else { return loaded }
+        var s = loaded
+        s.cleaningReviewed = true
+        if !store.hasSavedSettings { s.orbMode = OrbMode.legacyDefault }
+        store.save(s)
+        return s
     }
 
     /// A log saved while its cleaner was still running means the app died mid-run.
@@ -130,7 +143,7 @@ public final class Coordinator: AppActions {
     }
 
     private var isBusy: Bool {
-        if runInProgress { return true }
+        if runInProgress || state.previewInProgress { return true }
         switch state.phase {
         case .asking, .cleaning: return true
         default: return false
@@ -173,10 +186,19 @@ public final class Coordinator: AppActions {
             return
         }
 
-        guard state.phase == .monitoring, !runInProgress else { lowStreak = 0; return }
+        guard state.phase == .monitoring, !runInProgress, !state.previewInProgress else { lowStreak = 0; return }
         if reading.freeGB < state.settings.thresholdGB { lowStreak += 1 } else { lowStreak = 0 }
         guard state.settings.autoCleanEnabled, lowStreak >= 2 else { return }
         lowStreak = 0
+        // Fresh install: the first automatic clean waits until a preview was seen (or the user
+        // allowed automatic cleaning). Say so once per launch; the popover keeps saying it.
+        guard state.settings.cleaningReviewed else {
+            if !previewFirstPosted {
+                previewFirstPosted = true
+                notifier.post(.previewFirst(freeBytes: reading.freeBytes))
+            }
+            return
+        }
         await refreshAvailability()
         await beginRun(trigger: .automatic, candidates: enabledCandidates, scope: availableCleaners)
     }
@@ -268,6 +290,8 @@ public final class Coordinator: AppActions {
 
     public func cleanAllNow() {
         guard !isBusy else { return }
+        // Fresh install: the first manual clean shows what it would remove first.
+        guard state.settings.cleaningReviewed else { preview(nil); return }
         actionTask = Task {
             await self.refreshAvailability()
             await self.beginRun(trigger: .manual, candidates: self.enabledCandidates, scope: self.availableCleaners)
@@ -276,11 +300,94 @@ public final class Coordinator: AppActions {
 
     public func runSingle(_ cleaner: CleanerID) {
         guard !isBusy, state.unavailable[cleaner] == nil else { return }
+        guard state.settings.cleaningReviewed else { preview(cleaner); return }
         actionTask = Task {
             await self.refreshAvailability()
             guard self.state.unavailable[cleaner] == nil else { return }
             await self.beginRun(trigger: .manual, candidates: [cleaner], scope: [cleaner])
         }
+    }
+
+    // MARK: - Preview
+
+    /// Posted at most once per launch (see `tick`).
+    private var previewFirstPosted = false
+    private var previewGeneration = 0
+
+    public func preview(_ cleaner: CleanerID?) {
+        guard !isBusy else { return }
+        if let cleaner, state.unavailable[cleaner] != nil { return }
+        // Marks the preview as running at once, so a second click or a tick cannot start anything.
+        let scope: PreviewScope = cleaner.map { .single($0) } ?? .all
+        state.preview = PreviewRun(scope: scope, cleaners: cleaner.map { [$0] } ?? [], startedAt: clock.now())
+        actionTask = Task { await self.runPreview(scope) }
+    }
+
+    public func allowAutomaticCleaning() {
+        guard !state.settings.cleaningReviewed else { return }
+        var s = state.settings
+        s.cleaningReviewed = true
+        updateSettings(s)
+    }
+
+    /// Lists every cleaner of `scope` through the runner's read-only preview. Nothing is written to
+    /// the history or to the cleaners' saved logs; the estimates take the measured figures.
+    private func runPreview(_ scope: PreviewScope) async {
+        guard var run = state.preview, run.isRunning, run.scope == scope else { return }
+        await refreshAvailability()
+        switch scope {
+        case .all: run.cleaners = enabledCandidates
+        case .single(let c): run.cleaners = state.unavailable[c] == nil ? [c] : []
+        }
+        let report = await probe.probe()
+        for c in run.cleaners where report.busy.contains(c) {
+            run.busy[c] = report.reasons[c] ?? "\(c.title) is in use"
+        }
+        state.activity = report
+        state.preview = run
+        let settings = state.settings
+
+        for c in run.cleaners {
+            guard state.preview?.id == run.id else { return }
+            previewGeneration += 1
+            let gen = previewGeneration
+            let start = clock.now()
+            var log = CleanerLog(cleaner: c, runID: run.id, trigger: .manual, startedAt: start)
+            log.append(LogLines.previewStarted(start))
+            if let busy = run.busy[c] { log.append(LogLines.previewBusy(busy)) }
+            state.preview?.logs[c] = log
+
+            var result = await runner.preview(c, settings: settings) { [weak self] line in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.appendPreviewLine(line, generation: gen, cleaner: c) }
+                }
+            }
+            await Self.drainMainQueue()
+            result.cleaner = c
+            let end = clock.now()
+            if result.seconds <= 0 { result.seconds = max(0, end.timeIntervalSince(start)) }
+            if var finished = state.preview?.logs[c], state.preview?.id == run.id {
+                finished.append(LogLines.previewFinished(result, seconds: end.timeIntervalSince(start)))
+                finished.finishedAt = end
+                finished.outcome = result.outcome
+                finished.freedBytes = result.bytes ?? 0
+                state.preview?.logs[c] = finished
+                state.preview?.results[c] = result
+            }
+            // The preview measured this cleaner just now: the row shows the same figure.
+            if result.outcome == .success, let bytes = result.bytes, result.bound != .atMost {
+                state.estimates[c] = bytes
+                lastEstimated[c] = end
+            }
+        }
+        guard state.preview?.id == run.id else { return }
+        state.preview?.finishedAt = clock.now()
+        if !run.cleaners.isEmpty { allowAutomaticCleaning() }       // a preview was seen
+    }
+
+    private func appendPreviewLine(_ line: String, generation: Int, cleaner: CleanerID) {
+        guard generation == previewGeneration, state.preview?.logs[cleaner]?.isRunning == true else { return }
+        state.preview?.logs[cleaner]?.append(line)
     }
 
     public func stopAfterCurrentStep() {

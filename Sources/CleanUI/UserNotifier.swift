@@ -79,6 +79,9 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
         case .stillLow:
             content.sound = .default
             identifier = "still-low"
+        case .previewFirst:
+            content.sound = .default
+            identifier = "preview-first"
         case .cleaningStarted:
             identifier = "cleaning"
         case .cleaningFinished:

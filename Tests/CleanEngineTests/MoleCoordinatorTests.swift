@@ -137,7 +137,7 @@ final class MoleCoordinatorTests: XCTestCase {
     }
 
     func testStopAtTargetSkipsMole() async {
-        var settings = Settings()
+        var settings = Settings.reviewed()
         settings.stopAtTargetGB = 30
         let s = makeSUT(moleInstalled: true, freeGB: 20)
         s.c.updateSettings(settings)

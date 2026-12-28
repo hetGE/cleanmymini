@@ -71,6 +71,10 @@ public final class LogWindowModel {
         public var runID: UUID?
     }
 
+    /// What the window shows: the cleaning runs, or the Preview (nothing deleted).
+    public enum Mode: Equatable, Sendable { case runs, preview }
+
+    public private(set) var mode: Mode = .runs
     public private(set) var pin: Pin?
     public private(set) var pickedDuringRun = false
     /// Last stage seen running; where the selection stays when the run ends.
@@ -80,7 +84,8 @@ public final class LogWindowModel {
 
     /// Called every time the window is opened.
     public func open(_ request: LogWindowRequest, logs: [CleanerID: CleanerLog]) {
-        pin = request.cleaner.map { Pin(cleaner: $0, runID: logs[$0]?.runID) }
+        mode = request.preview ? .preview : .runs
+        pin = request.preview ? nil : request.cleaner.map { Pin(cleaner: $0, runID: logs[$0]?.runID) }
         pickedDuringRun = false
         lastFollowed = nil
     }
@@ -96,10 +101,27 @@ public final class LogWindowModel {
         if let cleaner { lastFollowed = cleaner }
     }
 
+    /// A preview started or ended: the selection follows it, as during a run.
+    public func previewInProgressChanged(_ running: Bool, preview: PreviewRun?) {
+        guard mode == .preview else { return }
+        if running {
+            pin = nil
+            pickedDuringRun = false
+            lastFollowed = nil
+        } else {
+            if !pickedDuringRun, let last = lastFollowed {
+                pin = Pin(cleaner: last, runID: preview?.id)
+            }
+            pickedDuringRun = false
+        }
+    }
+
     /// A run started or ended.
     public func runInProgressChanged(_ running: Bool, logs: [CleanerID: CleanerLog], runCleaners: [CleanerID]) {
         if running {
             // A new run takes over the window unless the user is reading something they picked in it.
+            // A preview on screen gives way to the clean it led to.
+            mode = .runs
             pin = nil
             pickedDuringRun = false
             lastFollowed = nil

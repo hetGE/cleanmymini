@@ -14,6 +14,13 @@
 # stopped containers, unused networks, build cache). OrbStack is started for
 # this if it was stopped, and stopped again afterwards.
 #
+# --dry-run is a read-only preview: it lists OrbStack's files with their sizes
+# and, while OrbStack runs, `docker system df` and `orbctl list`; it never
+# starts, stops or quits OrbStack. It ends with one line such as
+#   Would free: about 6.7 GB (7025459 KB)
+# ("up to" in prune mode while OrbStack is stopped: unused images cannot be
+# measured without starting it).
+#
 # sudo is NOT required: every file OrbStack stores belongs to your user.
 # If the script is started with sudo anyway, it drops back to the invoking
 # user, because OrbStack must not be controlled as root.
@@ -41,7 +48,7 @@ unused images, stopped containers, unused networks and the build cache.
 Options:
   -p, --prune     Prune instead of erasing everything (keeps volumes/machines)
   -y, --yes       Skip the confirmation prompt
-  -n, --dry-run   Show what would be done without changing anything
+  -n, --dry-run   Preview: list what would be removed, with sizes; change nothing
   -s, --start     Start OrbStack again when finished (with --prune: leave
                   OrbStack running even if this script started it)
   -h, --help      Show this help
@@ -143,15 +150,106 @@ quit_orbstack() {
   fi
 }
 
+find_docker() {
+  local d
+  d="$(command -v docker || true)"
+  [[ -z "$d" && -x "$HOME/.orbstack/bin/docker" ]] && d="$HOME/.orbstack/bin/docker"
+  [[ -z "$d" && -x /Applications/OrbStack.app/Contents/MacOS/xbin/docker ]] &&
+    d=/Applications/OrbStack.app/Contents/MacOS/xbin/docker
+  echo "$d"
+}
+
+# du exits 1 on an unreadable entry but still prints the total; never let that end the preview.
+path_kb() { { du -sk "$1" 2>/dev/null || true; } | awk '{ kb = $1 } END { print kb + 0 }'; }
+
+# A docker size such as "1.234GB (50%)", "512kB" or "0B" in KB (docker counts in powers of 1000).
+docker_kb() {
+  awk -v s="$1" 'BEGIN {
+    if (!match(s, /^[0-9.]+/)) { print 0; exit }
+    n = substr(s, 1, RLENGTH); u = substr(s, RLENGTH + 1); sub(/[ (].*/, "", u)
+    m = 1
+    if (u == "kB" || u == "KB") m = 1e3; else if (u == "MB") m = 1e6
+    else if (u == "GB") m = 1e9; else if (u == "TB") m = 1e12
+    printf "%d\n", n * m / 1024
+  }'
+}
+
+# --- preview (--dry-run): read-only ---------------------------------------
+# Never starts, stops or quits OrbStack: docker and orbctl are asked only while it runs.
+orb_preview() {
+  local total_kb=0 kb p running=0 df_out="" machines="" docker type count size recl recl_kb=0
+  echo "Preview: nothing is deleted, and OrbStack is not started, stopped or quit."
+  if orb_running; then running=1; echo "OrbStack is running."; else echo "OrbStack is stopped."; fi
+  echo
+  echo "OrbStack's files:"
+  for p in ${DATA_DIRS[@]+"${DATA_DIRS[@]}"} "${EXTRA_PATHS[@]}"; do
+    [[ -e "$p" ]] || continue
+    kb=$(path_kb "$p")
+    total_kb=$(( total_kb + kb ))
+    printf '  %10s  %s\n' "$(human "$kb")" "$p"
+  done
+  (( total_kb > 0 )) || echo "  (none found)"
+
+  docker="$(find_docker)"
+  if (( running )) && [[ -n "$docker" ]]; then
+    df_out="$("$docker" system df --format '{{.Type}}\t{{.TotalCount}}\t{{.Size}}\t{{.Reclaimable}}' 2>/dev/null || true)"
+    if [[ -n "$df_out" ]]; then
+      echo
+      echo "Docker data (docker system df):"
+      printf '  %-14s %6s %10s  %s\n' TYPE TOTAL SIZE RECLAIMABLE
+      while IFS=$'\t' read -r type count size recl; do
+        printf '  %-14s %6s %10s  %s\n' "$type" "$count" "$size" "$recl"
+        # docker system prune -af and builder prune -af never touch volumes.
+        [[ "$type" == *olume* ]] && continue
+        recl_kb=$(( recl_kb + $(docker_kb "$recl") ))
+      done <<< "$df_out"
+    fi
+  fi
+  if (( running )) && [[ -n "$ORBCTL" ]]; then
+    machines="$("$ORBCTL" list 2>/dev/null || true)"
+    if [[ -n "$machines" ]]; then
+      echo
+      echo "Linux machines (orbctl list):"
+      while IFS= read -r p; do echo "  $p"; done <<< "$machines"
+    fi
+  fi
+
+  echo
+  if (( PRUNE )); then
+    echo "Mode: prune. Volumes, Kubernetes data and Linux machines are kept."
+    echo "A clean would run: docker system prune -af, then docker builder prune -af"
+    echo "(unused images, stopped containers, unused networks, build cache)."
+    (( running )) || echo "OrbStack would be started for this and stopped again afterwards."
+    if [[ -n "$df_out" ]]; then
+      echo "OrbStack's disk image can take a while to give the space back to macOS."
+      echo "Would free: about $(human "$recl_kb") ($recl_kb KB)"
+    else
+      if (( running )); then
+        echo "Docker did not report its data, so the unused part cannot be measured."
+      else
+        echo "Unused images and build cache can only be measured while OrbStack runs."
+      fi
+      echo "Would free: up to $(human "$total_kb") ($total_kb KB)"
+    fi
+  else
+    echo "Mode: full reset. All containers, images, build cache, volumes, Kubernetes data"
+    echo "and Linux machines are deleted; OrbStack's settings are kept."
+    echo "A clean would quit OrbStack, run orbctl reset --yes, then remove the files above."
+    echo "Would free: about $(human "$total_kb") ($total_kb KB)"
+  fi
+}
+
+if (( DRY_RUN )); then
+  orb_preview
+  exit 0
+fi
+
 # --- prune mode (--prune) -------------------------------------------------
 # Keeps volumes, Kubernetes data and Linux machines. Needs the Docker engine,
 # so OrbStack is started if it is stopped, and stopped again only if this
 # script was the one that started it.
 if (( PRUNE )); then
-  DOCKER="$(command -v docker || true)"
-  [[ -z "$DOCKER" && -x "$HOME/.orbstack/bin/docker" ]] && DOCKER="$HOME/.orbstack/bin/docker"
-  [[ -z "$DOCKER" && -x /Applications/OrbStack.app/Contents/MacOS/xbin/docker ]] &&
-    DOCKER=/Applications/OrbStack.app/Contents/MacOS/xbin/docker
+  DOCKER="$(find_docker)"
   [[ -n "$ORBCTL" ]] || { echo "orbctl not found; cannot prune." >&2; exit 1; }
   [[ -n "$DOCKER" ]] || { echo "docker not found; cannot prune." >&2; exit 1; }
 

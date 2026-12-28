@@ -112,6 +112,61 @@ extension ScriptRunner {
         return nil
     }
 
+    /// The Preview: `mo clean --dry-run` with its output streamed, the same Trash protection as the
+    /// estimate. Mole's preview leaves out npm, pnpm, pip and Docker, so the figure is a lower bound.
+    func previewMole(settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        guard let exe = moleExecutable() else {
+            return PreviewResult(cleaner: .mole, outcome: .failed(Self.moleNotInstalled), bytes: nil)
+        }
+        await moleGate.acquire()
+        let version = await moleVersion(exe)
+        let args = Self.moleArguments(dryRun: true)
+        onOutput("==> \(exe) \(args.joined(separator: " ")) (Mole \(version ?? "version unknown"))")
+        onOutput(settings.moleLeaveTrash
+                 ? "The Trash is left alone, as in a clean (Settings › Mole)."
+                 : "Leave the Trash alone is off in Settings: a clean empties the Trash.")
+        let collected = MoleLines()
+        let child: ChildResult? = await withTrashSetting(settings, exe: exe, strict: false) { () async -> ChildResult in
+            let spec = ChildProcess.Spec(executable: exe, arguments: args, environment: moleEnvironment,
+                                         currentDirectory: home, timeout: configuration.previewTimeout,
+                                         killGrace: configuration.killGrace)
+            let state = BlankState()
+            return await ChildProcess.run(spec) { raw in
+                let line = MoleOutput.clean(raw)
+                collected.append(line)
+                if MoleOutput.isRuler(line) { return }
+                if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                    if state.swapBlank(true) { return }
+                    onOutput("")
+                    return
+                }
+                _ = state.swapBlank(false)
+                onOutput(line)
+            }
+        }
+        await moleGate.release()
+        let lines = collected.lines
+        guard let child else { return PreviewResult(cleaner: .mole, outcome: .failed("Mole did not start"), bytes: nil) }
+        switch child.exit {
+        case .exited(0):
+            if let s = MoleOutput.summary(in: lines, kind: .potential) {
+                onOutput("Mole's preview leaves out the npm, pnpm, pip and Docker caches a clean also clears, so a clean usually frees more.")
+                return PreviewResult(cleaner: .mole, outcome: .success, bytes: s.bytes, bound: .atLeast)
+            }
+            if MoleOutput.saysAlreadyClean(lines) { return PreviewResult(cleaner: .mole, outcome: .success, bytes: 0, bound: .atLeast) }
+            return PreviewResult(cleaner: .mole, outcome: .success, bytes: nil, bound: .atLeast)
+        case .timedOut:
+            return PreviewResult(cleaner: .mole, outcome: .failed("timed out"), bytes: nil)
+        case .exited(let code):
+            let last = MoleOutput.lastMeaningfulLine(lines)
+            return PreviewResult(cleaner: .mole, outcome: .failed("exit code \(code)" + (last.map { ": \($0)" } ?? "")), bytes: nil)
+        case .signaled(let sig):
+            return PreviewResult(cleaner: .mole, outcome: .failed("killed by signal \(sig)"), bytes: nil)
+        case .launchFailed(let why):
+            return PreviewResult(cleaner: .mole, outcome: .failed(why), bytes: nil)
+        }
+    }
+
     /// Runs `body` with the Trash protected (setting on) or with any entry the app left behind
     /// removed (setting off), and undoes the protection afterwards.
     /// - Parameter strict: a run refuses to start unless the protection is verified; returns nil then.

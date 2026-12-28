@@ -51,6 +51,7 @@ public struct PopoverView: View {
     /// Rows to show: cleaners that cannot run here (Mole not installed) are hidden.
     private var visible: [CleanerID] { Texts.visibleCleaners(state.unavailable) }
     private var level: DiskLevel { DiskLevel.of(state.disk, settings: state.settings) }
+    private var enabledVisible: [CleanerID] { visible.filter(state.settings.enabledCleaners.contains) }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -138,6 +139,10 @@ public struct PopoverView: View {
         if let error = state.lastError {
             Notice(systemImage: "exclamationmark.octagon", tint: .red, text: error) { EmptyView() }
         }
+        if !state.settings.cleaningReviewed {
+            Notice(systemImage: "eye", tint: .blue,
+                   text: state.settings.autoCleanEnabled ? Texts.firstPreviewNotice : Texts.firstPreviewNoticeManual) { EmptyView() }
+        }
 
         VStack(spacing: 0) {
             ForEach(visible) { id in
@@ -151,10 +156,14 @@ public struct PopoverView: View {
         }
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
 
-        HStack {
+        HStack(spacing: 8) {
             Button("Clean all now") { actions.cleanAllNow() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
+                .disabled(state.previewInProgress)
+            Button(state.previewInProgress ? Texts.previewingButton : Texts.previewButton) { actions.preview(nil) }
+                .help(Texts.previewHelp)
+                .disabled(state.previewInProgress || enabledVisible.isEmpty)
             Spacer()
         }
 
@@ -177,7 +186,7 @@ public struct PopoverView: View {
         let hasLog = state.logs[id] != nil
         let help = Texts.rowHelp(shown) ?? (lowerBound && shown == .idle && state.estimates[id] != nil ? Texts.moleEstimateHelp : nil)
         return CleanerRow(id: id, trailing: enabled ? trailing : RowTrailing("off", .secondary),
-                          help: enabled ? help : nil) {
+                          help: enabled ? help : nil, subtitle: Texts.subtitle(id, settings: state.settings)) {
             HStack(spacing: 2) {
                 // The space is kept when there is no log, so rows line up.
                 Button {
@@ -194,7 +203,19 @@ public struct PopoverView: View {
                 .disabled(!hasLog)
                 .accessibilityHidden(!hasLog)
                 Button {
-                    if id == .orbstack { ui.confirmingOrb = true } else { actions.runSingle(id) }
+                    actions.preview(id)
+                } label: {
+                    Image(systemName: "eye")
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help(Texts.previewRowHelp(id))
+                .accessibilityLabel(Texts.previewRowHelp(id))
+                .disabled(!enabled || state.previewInProgress)
+                Button {
+                    // The first clean shows a preview instead, which is its own confirmation.
+                    if id == .orbstack && state.settings.cleaningReviewed { ui.confirmingOrb = true } else { actions.runSingle(id) }
                 } label: {
                     Image(systemName: "play.circle")
                         .frame(width: 18, height: 18)
@@ -202,7 +223,7 @@ public struct PopoverView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Run \(id.title) now")
-                .disabled(!enabled)
+                .disabled(!enabled || state.previewInProgress)
             }
         }
         .opacity(enabled ? 1 : 0.45)
@@ -213,10 +234,10 @@ public struct PopoverView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.red)
                 .frame(width: 20)
-            Text("Delete all OrbStack data?")
+            Text(Texts.orbConfirmQuestion(state.settings.orbMode))
                 .font(.callout.weight(.medium))
             Spacer()
-            Button("Delete", role: .destructive) {
+            Button(Texts.orbConfirmButton(state.settings.orbMode), role: .destructive) {
                 ui.confirmingOrb = false
                 actions.runSingle(.orbstack)
             }
@@ -237,7 +258,7 @@ public struct PopoverView: View {
             Label(Texts.bannerTitle(report), systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.orange)
-            ForEach(Texts.bannerLines(report), id: \.self) { line in
+            ForEach(Texts.bannerLines(report, orbMode: state.settings.orbMode), id: \.self) { line in
                 Text(line)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
@@ -251,7 +272,8 @@ public struct PopoverView: View {
         VStack(spacing: 0) {
             ForEach(visible) { id in
                 let status = report.busy.contains(id) ? .held(report.reasons[id] ?? "") : (state.steps[id] ?? .idle)
-                CleanerRow(id: id, trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking)) {
+                CleanerRow(id: id, trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking),
+                           subtitle: Texts.subtitle(id, settings: state.settings)) {
                     EmptyView()
                 }
                 if id != visible.last { Divider().padding(.leading, 30) }
@@ -291,7 +313,8 @@ public struct PopoverView: View {
                 CleanerRow(id: id,
                            trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .cleaning,
                                                        stepNumber: pos.number, stepCount: pos.count),
-                           running: status == .running) { EmptyView() }
+                           running: status == .running,
+                           subtitle: Texts.subtitle(id, settings: state.settings)) { EmptyView() }
                     .opacity(status == .idle ? 0.45 : 1)
                 if id != visible.last { Divider().padding(.leading, 30) }
             }
@@ -342,6 +365,8 @@ struct CleanerRow<Accessory: View>: View {
     var running: Bool = false
     /// Tooltip of the right-hand text (full failure or skip reason).
     var help: String? = nil
+    /// The line under the title; nil = the cleaner's own subtitle.
+    var subtitle: String? = nil
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -351,7 +376,7 @@ struct CleanerRow<Accessory: View>: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(id.title).font(.callout.weight(.medium))
-                Text(id.subtitle).font(.caption).foregroundStyle(.secondary)
+                Text(subtitle ?? id.subtitle).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }

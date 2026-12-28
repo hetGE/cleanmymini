@@ -6,20 +6,32 @@ import CleanCore
 public struct LogWindowView: View {
     let state: AppState
     let model: LogWindowModel
+    let actions: (any AppActions)?
+    /// Facts about the tools, including what each step runs (the Show script sheet).
+    let toolInfo: ToolInfo?
+    /// Brings up the popover or main window (a clean started from the preview is asking).
+    var showPanel: () -> Void = {}
     /// Draws the log with SwiftUI Text instead of the AppKit text view (ImageRenderer snapshots).
     var snapshot: Bool = false
 
     @State private var follow = LogFollow()
     @State private var jumpToken = 0
+    @State private var scriptFor: CleanerID?
 
-    public init(state: AppState, model: LogWindowModel) {
+    public init(state: AppState, model: LogWindowModel, actions: (any AppActions)? = nil, toolInfo: ToolInfo? = nil,
+                showPanel: @escaping () -> Void = {}) {
         self.state = state
         self.model = model
+        self.actions = actions
+        self.toolInfo = toolInfo
+        self.showPanel = showPanel
     }
 
-    init(state: AppState, model: LogWindowModel, snapshot: Bool) {
+    init(state: AppState, model: LogWindowModel, snapshot: Bool, actions: (any AppActions)? = nil) {
         self.state = state
         self.model = model
+        self.actions = actions
+        self.toolInfo = nil
         self.snapshot = snapshot
     }
 
@@ -28,12 +40,50 @@ public struct LogWindowView: View {
         return false
     }
 
+    /// The Preview is on screen (the window was opened on it and no clean has taken over).
+    private var preview: PreviewRun? {
+        model.mode == .preview ? state.preview : nil
+    }
+
+    /// Logs, stages and progress of what the window shows: the preview's, or the cleaning runs'.
+    private var shownLogs: [CleanerID: CleanerLog] { preview?.logs ?? state.logs }
+    private var shownCleaners: [CleanerID] { preview?.cleaners ?? state.runCleaners }
+    private var shownInProgress: Bool { preview.map(\.isRunning) ?? runInProgress }
+
     private var runningCleaner: CleanerID? {
-        runInProgress ? LogRuns.runningCleaner(logs: state.logs, runCleaners: state.runCleaners) : nil
+        shownInProgress ? LogRuns.runningCleaner(logs: shownLogs, runCleaners: shownCleaners) : nil
     }
 
     public var body: some View {
-        let content = model.content(logs: state.logs, runCleaners: state.runCleaners, runInProgress: runInProgress)
+        let content = model.content(logs: shownLogs, runCleaners: shownCleaners, runInProgress: shownInProgress)
+        VStack(spacing: 0) {
+            if let preview {
+                PreviewBanner()
+                Divider()
+                main(content)
+                Divider()
+                previewFooter(preview)
+            } else {
+                main(content)
+            }
+        }
+        .frame(minWidth: 560, idealWidth: 760, maxWidth: .infinity, minHeight: 360, idealHeight: 520, maxHeight: .infinity)
+        .onChange(of: runningCleaner, initial: true) { _, running in model.observeRunning(running) }
+        .onChange(of: runInProgress) { _, running in
+            model.runInProgressChanged(running, logs: state.logs, runCleaners: state.runCleaners)
+        }
+        .onChange(of: state.preview?.isRunning ?? false) { _, running in
+            model.previewInProgressChanged(running, preview: state.preview)
+        }
+        .onChange(of: SelectionKey(content)) { _, _ in follow.reset() }
+        .sheet(item: $scriptFor) { id in
+            if let script = toolInfo?.script?(id, state.settings) {
+                ScriptViewer(script: script) { scriptFor = nil }
+            }
+        }
+    }
+
+    private func main(_ content: LogWindowContent) -> some View {
         HStack(spacing: 0) {
             stageList(content)
                 .frame(width: 210)
@@ -43,12 +93,41 @@ public struct LogWindowView: View {
             detail(content)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 560, idealWidth: 760, maxWidth: .infinity, minHeight: 360, idealHeight: 520, maxHeight: .infinity)
-        .onChange(of: runningCleaner, initial: true) { _, running in model.observeRunning(running) }
-        .onChange(of: runInProgress) { _, running in
-            model.runInProgressChanged(running, logs: state.logs, runCleaners: state.runCleaners)
+    }
+
+    // MARK: Preview footer
+
+    private func previewFooter(_ p: PreviewRun) -> some View {
+        let asking: Bool = { if case .asking = state.phase { return true }; return false }()
+        return HStack(spacing: 10) {
+            if p.isRunning { ProgressView().controlSize(.small) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Texts.previewTotal(p))
+                    .font(.callout.weight(p.isRunning ? .regular : .semibold))
+                    .monospacedDigit()
+                if asking {
+                    Text(Texts.previewAskingFooter)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if asking {
+                Button(Texts.previewAskingButton) { showPanel() }
+            }
+            Button(Texts.previewCleanButton(p.scope)) {
+                switch p.scope {
+                case .all: actions?.cleanAllNow()
+                case .single(let c): actions?.runSingle(c)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(p.isRunning || p.cleaners.isEmpty || PopoverMode.of(state.phase) != .monitoring || actions == nil)
         }
-        .onChange(of: SelectionKey(content)) { _, _ in follow.reset() }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     /// Changes when another log is shown in the right pane.
@@ -66,7 +145,14 @@ public struct LogWindowView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
-            if let first = content.stages.compactMap(\.log).first {
+            if let preview {
+                Text("Preview · \(Format.dayTime(preview.startedAt))")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+            } else if let first = content.stages.compactMap(\.log).first {
                 Text(Texts.logRunCaption(first))
                     .font(.caption)
                     .monospacedDigit()
@@ -75,8 +161,10 @@ public struct LogWindowView: View {
                     .padding(.bottom, 6)
             }
             ForEach(content.stages) { stage in
-                StageRow(stage: stage, selected: stage.cleaner == content.selected) {
-                    model.pick(stage.cleaner, in: content, runInProgress: runInProgress)
+                StageRow(stage: stage, selected: stage.cleaner == content.selected,
+                         label: preview.map { Texts.previewStageLabel(stage.status, result: $0.results[stage.cleaner]) },
+                         busy: preview?.busy[stage.cleaner] != nil) {
+                    model.pick(stage.cleaner, in: content, runInProgress: shownInProgress)
                 }
             }
             Spacer(minLength: 0)
@@ -97,7 +185,7 @@ public struct LogWindowView: View {
                     .frame(minHeight: 0, maxHeight: .infinity)
             }
         } else {
-            placeholder(Texts.logEmpty)
+            placeholder(preview == nil ? Texts.logEmpty : Texts.previewEmpty)
         }
     }
 
@@ -108,10 +196,26 @@ public struct LogWindowView: View {
                     .foregroundStyle(.secondary)
                 Text(stage.cleaner.title)
                     .font(.title3.weight(.semibold))
-                Text(Texts.logStatusSentence(stage.status))
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(CleanerRow<EmptyView>.color(Texts.stageLabel(stage.status).style))
+                if let preview {
+                    let result = preview.results[stage.cleaner]
+                    Text(Texts.previewStatusSentence(stage.status, result: result))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(CleanerRow<EmptyView>.color(Texts.previewStageLabel(stage.status, result: result).style))
+                } else {
+                    Text(Texts.logStatusSentence(stage.status))
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(CleanerRow<EmptyView>.color(Texts.stageLabel(stage.status).style))
+                }
                 Spacer(minLength: 8)
+                if toolInfo?.script != nil {
+                    Button {
+                        scriptFor = stage.cleaner
+                    } label: {
+                        Label(Texts.showScriptButton, systemImage: "doc.plaintext")
+                    }
+                    .controlSize(.small)
+                    .help(Texts.showScriptHelp(stage.cleaner))
+                }
                 Button {
                     if let log = stage.log { Self.copy(Texts.logCopyText(log)) }
                 } label: {
@@ -124,11 +228,20 @@ public struct LogWindowView: View {
             if let log = stage.log {
                 if log.isRunning && !snapshot {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        meta(Texts.logMeta(log, now: ctx.date))
+                        meta(preview == nil ? Texts.logMeta(log, now: ctx.date) : Texts.previewMeta(log, now: ctx.date))
                     }
+                } else if preview != nil {
+                    meta(Texts.previewMeta(log))
                 } else {
                     meta(Texts.logMeta(log, toolReportedBytes: LogRuns.toolReportedBytes(log, history: state.history)))
                 }
+            }
+            if let busy = preview?.busy[stage.cleaner] {
+                Text(LogLinesText.previewBusy(busy))
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
             }
             if let reason = Texts.logReason(stage.status) {
                 Text(reason)
@@ -195,14 +308,50 @@ public struct LogWindowView: View {
     }
 }
 
+/// "Preview — nothing is deleted" across the top of the log window in preview mode.
+struct PreviewBanner: View {
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "eye")
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Texts.previewBanner)
+                    .font(.headline)
+                Text(Texts.previewBannerDetail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.accentColor.opacity(0.12))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The busy line under a preview's header (same words as the log line).
+enum LogLinesText {
+    static func previewBusy(_ reason: String) -> String {
+        var r = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = r.last, !".!?".contains(last) { r += "." }
+        return "In use: \(r) A clean would ask before this step."
+    }
+}
+
 /// One stage in the left column: icon, title, status; the whole row selects it.
 struct StageRow: View {
     let stage: LogStage
     let selected: Bool
+    /// The text under the title, when not the cleaning run's (the preview's "would free …").
+    var label: RowTrailing? = nil
+    /// The preview found this cleaner's tool in use (a clean would ask first).
+    var busy: Bool = false
     let action: () -> Void
 
     var body: some View {
-        let label = Texts.stageLabel(stage.status)
+        let label = self.label ?? Texts.stageLabel(stage.status)
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: CleanerRow<EmptyView>.icon(stage.cleaner))
@@ -240,6 +389,14 @@ struct StageRow: View {
     }
 
     @ViewBuilder private var glyph: some View {
+        if busy && stage.status != .running {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        } else {
+            statusGlyph
+        }
+    }
+
+    @ViewBuilder private var statusGlyph: some View {
         switch stage.status {
         case .running: ProgressView().controlSize(.small).scaleEffect(0.8)
         case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)

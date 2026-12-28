@@ -34,7 +34,7 @@ public enum CleanerID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .powerlog: "macOS energy history database"
         case .appleAI: "Siri and model caches, model bundles"
         case .pnpm: "Package store and caches"
-        case .orbstack: "Images, build cache, volumes, machines"
+        case .orbstack: "Docker images and build cache"
         case .mole: "App, browser and developer caches"
         }
     }
@@ -45,9 +45,16 @@ public enum CleanerID: String, CaseIterable, Codable, Sendable, Identifiable {
 // MARK: - Settings
 
 public enum OrbMode: String, Codable, Sendable, CaseIterable {
-    case fullReset      // clean_orb.sh --yes (default): deletes everything, volumes included
-    case prune          // keep volumes and machines; remove images and build cache
+    case fullReset      // clean_orb.sh --yes: deletes everything, volumes included (the 0.1 default)
+    case prune          // clean_orb.sh --prune --yes (default since 0.2): keeps volumes and machines
     case confirmFirst   // full reset, but an automatic clean always asks before this step
+
+    /// What a settings blob without an `orbMode` key means: it was saved by a version whose
+    /// default was the full reset, so it keeps that behaviour. New installs get `Settings().orbMode`.
+    public static let legacyDefault: OrbMode = .fullReset
+
+    /// True for the modes that delete volumes and machines.
+    public var deletesVolumes: Bool { self != .prune }
 }
 
 public struct Settings: Codable, Equatable, Sendable {
@@ -56,7 +63,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var cooldownHours: Double = 6        // minimum gap between automatic cleans
     public var snoozeMinutes: Double = 30       // after "Not now"
     public var enabledCleaners: Set<CleanerID> = Set(CleanerID.allCases)
-    public var orbMode: OrbMode = .fullReset
+    /// New installs keep volumes and machines; a full reset is opt-in. A stored blob without this
+    /// key decodes as `OrbMode.legacyDefault` (see `init(from:)`).
+    public var orbMode: OrbMode = .prune
     public var appleAIIncludeModelBundles: Bool = true
     public var stopAtTargetGB: Double? = nil    // nil = always run every enabled cleaner
     public var launchAtLogin: Bool = true
@@ -66,12 +75,16 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Cleaners this saved settings value has already seen. A cleaner added in a later version is
     /// not in it, so decoding turns it on once (and records it); turning it off afterwards sticks.
     public var knownCleaners: Set<CleanerID> = Set(CleanerID.allCases)
+    /// The user has seen what a clean removes: a preview finished, a clean already ran (an install
+    /// from before 0.2 with history), or they allowed automatic cleaning without a preview.
+    /// Until then a manual clean shows the preview first and automatic cleaning waits.
+    public var cleaningReviewed: Bool = false
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case thresholdGB, warnGB, cooldownHours, snoozeMinutes, enabledCleaners, orbMode,
              appleAIIncludeModelBundles, stopAtTargetGB, launchAtLogin, autoCleanEnabled,
-             moleLeaveTrash, knownCleaners
+             moleLeaveTrash, knownCleaners, cleaningReviewed
     }
 
     /// Every key is optional: a missing key keeps its default, so settings saved by an older
@@ -83,12 +96,14 @@ public struct Settings: Codable, Equatable, Sendable {
         warnGB = try c.decodeIfPresent(Double.self, forKey: .warnGB) ?? d.warnGB
         cooldownHours = try c.decodeIfPresent(Double.self, forKey: .cooldownHours) ?? d.cooldownHours
         snoozeMinutes = try c.decodeIfPresent(Double.self, forKey: .snoozeMinutes) ?? d.snoozeMinutes
-        orbMode = try c.decodeIfPresent(OrbMode.self, forKey: .orbMode) ?? d.orbMode
+        // Missing: saved when the full reset was the default, so it stays a full reset.
+        orbMode = try c.decodeIfPresent(OrbMode.self, forKey: .orbMode) ?? OrbMode.legacyDefault
         appleAIIncludeModelBundles = try c.decodeIfPresent(Bool.self, forKey: .appleAIIncludeModelBundles) ?? d.appleAIIncludeModelBundles
         stopAtTargetGB = try c.decodeIfPresent(Double.self, forKey: .stopAtTargetGB)
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
         autoCleanEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoCleanEnabled) ?? d.autoCleanEnabled
         moleLeaveTrash = try c.decodeIfPresent(Bool.self, forKey: .moleLeaveTrash) ?? d.moleLeaveTrash
+        cleaningReviewed = try c.decodeIfPresent(Bool.self, forKey: .cleaningReviewed) ?? d.cleaningReviewed
         let enabled = try Self.cleanerSet(c, .enabledCleaners) ?? d.enabledCleaners
         // Saved before `knownCleaners` existed: it knew the original four.
         let known = try Self.cleanerSet(c, .knownCleaners) ?? CleanerID.original
@@ -105,6 +120,13 @@ public struct Settings: Codable, Equatable, Sendable {
 public protocol SettingsStoring: Sendable {
     func load() -> Settings
     func save(_ settings: Settings)
+    /// Whether a settings value was ever saved (false on a fresh install, and for an older version's
+    /// user who never changed a setting).
+    var hasSavedSettings: Bool { get }
+}
+
+extension SettingsStoring {
+    public var hasSavedSettings: Bool { true }
 }
 
 // MARK: - Disk
@@ -187,10 +209,22 @@ public protocol CleanerRunning: Sendable {
     /// nil when the cleaner can run; otherwise a short reason, e.g. "Mole is not installed".
     /// Unavailable cleaners are never run or estimated. Must be cheap and never delete anything.
     func availability(_ cleaner: CleanerID) async -> String?
+    /// The user-facing Preview: lists what a run of `cleaner` would remove, with sizes, through
+    /// `onOutput`, and returns the figure. Read-only by construction: it must never delete, quit,
+    /// start or stop anything, so it may run while the cleaner's tool is busy.
+    func preview(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult
 }
 
 extension CleanerRunning {
     public func availability(_ cleaner: CleanerID) async -> String? { nil }
+
+    /// Fallback: the estimate, without a listing.
+    public func preview(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        let start = Date()
+        let bytes = await estimate(cleaner, settings: settings)
+        return PreviewResult(cleaner: cleaner, outcome: .success, bytes: bytes, bound: .about,
+                             seconds: Date().timeIntervalSince(start))
+    }
 }
 
 public enum RootDaemonStatus: String, Codable, Sendable {
@@ -232,6 +266,8 @@ public enum AppNotification: Equatable, Sendable {
     case cleaningStarted(RunTrigger)
     case cleaningFinished(RunRecord)
     case stillLow(freeBytes: Int64)                   // cleaned but still under the threshold
+    /// Space is low, but automatic cleaning waits until the user has seen a preview (fresh install).
+    case previewFirst(freeBytes: Int64)
 }
 
 public protocol Notifying: Sendable {

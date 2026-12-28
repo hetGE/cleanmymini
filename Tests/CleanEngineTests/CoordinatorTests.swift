@@ -17,8 +17,12 @@ final class CoordinatorTests: XCTestCase {
         let logs: InMemoryLogStore
     }
 
+    /// - Parameter reviewed: false for a fresh install (first clean shows a preview); the
+    ///   other tests run as an app that has been reviewed.
     func makeSUT(settings: Settings = Settings(), freeGB: Double = 20,
-                 logs: InMemoryLogStore = InMemoryLogStore()) -> SUT {
+                 logs: InMemoryLogStore = InMemoryLogStore(), reviewed: Bool = true) -> SUT {
+        var settings = settings
+        if reviewed { settings.cleaningReviewed = true }
         let state = AppState()
         let disk = FakeDisk(); disk.setGB(freeGB)
         let probe = FakeProbe()

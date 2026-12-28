@@ -34,6 +34,9 @@ When free space stays under a threshold (5 GB by default), CleanMyMini runs its 
 another and shows each step as it happens. If a cleaner's target looks busy — running containers, a
 package install, a build, possibly started by a coding agent — it asks before touching anything.
 
+Nothing goes before you have looked: on a new install the first clean shows a preview of what each
+cleaner would remove, with sizes, and automatic cleaning waits until you have seen one.
+
 ## How it feels
 
 The menu bar shows the free space next to a small animated Mac. Its face tells you where things
@@ -67,6 +70,11 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 </table>
 
 <p align="center">
+  <img src="docs/images/preview.png" width="760" alt="The Cleaning log in preview mode: what each cleaner would free, a total, and a Clean all now button"><br>
+  Preview first: what each cleaner would remove, with sizes and a total. Nothing is deleted until you click Clean.
+</p>
+
+<p align="center">
   <img src="docs/images/log.png" width="760" alt="The Cleaning log window following every cleaner's output"><br>
   The Cleaning log follows every cleaner's output, for the whole run or one step.
 </p>
@@ -74,7 +82,11 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 <table>
   <tr>
     <td align="center" width="50%"><img src="docs/images/settings-general.png" width="400" alt="Settings, General: launch at login, icon, app icon style, show app in"><br>General: pick your Mac, a light or dark app icon, and where the app shows up.</td>
-    <td align="center" width="50%"><img src="docs/images/settings-cleaners.png" width="400" alt="Settings, Cleaners: switch each cleaner on or off"><br>Cleaners: switch each one on or off.</td>
+    <td align="center" width="50%"><img src="docs/images/settings-cleaners.png" width="400" alt="Settings, Cleaners: switch each cleaner on or off, and see its script"><br>Cleaners: switch each one on or off, and see what it runs.</td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/script.png" width="400" alt="The read-only script viewer showing clean_pnpm.sh"><br>Script…: the exact command and the script behind each step, read-only.</td>
+    <td align="center" width="50%"><img src="docs/images/settings-orbstack.png" width="400" alt="Settings, OrbStack: the cleaning mode, prune by default"><br>OrbStack: prune by default; a full reset is your choice.</td>
   </tr>
   <tr>
     <td align="center" width="50%"><img src="docs/images/settings-permissions.png" width="400" alt="Settings, Permissions: the root helper and other permissions"><br>Permissions: one row per permission, each with what to do.</td>
@@ -89,16 +101,18 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 | Power log | macOS power log databases | Root helper |
 | Apple AI data | Apple Intelligence caches and, optionally, downloaded model bundles | Root helper for model bundles |
 | pnpm store | Unreferenced packages in the pnpm store (`pnpm store prune`) | pnpm |
-| OrbStack | By default a full reset: images, build cache, containers and volumes. Can be set to keep volumes and machines, or to always ask first | OrbStack |
+| OrbStack | By default a prune: unused images, stopped containers and the build cache; volumes and Linux machines are kept. A full reset (everything, volumes included) is a choice in Settings, optionally always asking first | OrbStack |
 | Mole | Whatever `mo clean` removes; the Trash is left alone by default | [Mole](https://mole.fit) (`brew install mole`) |
 
-Steps whose tool is not installed are skipped. Each cleaner can be switched off in Settings.
+Steps whose tool is not installed are skipped. Each cleaner can be switched off in Settings, and
+Preview shows what it would remove on your Mac before it runs.
 
 > [!WARNING]
-> The OrbStack step's default is a **full reset**: it deletes all containers, images, build cache,
-> **volumes and machines** — local dev databases included. If you keep data in OrbStack, pick
-> "Prune — keeps volumes" or "Full reset, always confirm" in Settings > OrbStack, or switch the
-> step off in Settings > Cleaners.
+> The OrbStack step keeps volumes and Linux machines by default ("Prune — keeps volumes"). If you
+> choose **"Full reset — deletes volumes"** or **"Full reset, always confirm"** in Settings > OrbStack,
+> a clean deletes all containers, images, build cache, **volumes and machines** — local dev
+> databases included. Installs updated from 0.1 keep the mode they had, which was the full reset
+> unless you changed it: check Settings > OrbStack, and use Preview to see what is there.
 
 ## Features
 
@@ -110,8 +124,15 @@ Steps whose tool is not installed are skipped. Each cleaner can be switched off 
 - **Light or dark app icon.** The app icon follows the system appearance, or stays light or dark.
 - **Automatic cleaning.** Cleans when free space falls under your threshold, with a waiting time
   between cleans and an optional target to stop at.
+- **Preview.** "What would be removed" for every cleaner or one, with sizes and a total, before
+  anything is deleted: the Preview button, or the eye on each row. It ends with a Clean button.
+  Read-only: it never quits OrbStack or stops anything, so it also runs while tools are busy.
+- **Looks before the first sweep.** On a new install the first clean shows the preview first, and
+  automatic cleaning waits until you have seen one (or allow it in Settings > Automatic Cleaning).
 - **Asks when it should.** If OrbStack, pnpm or a build looks active, you choose: clean everything,
   skip the busy ones, or not now.
+- **Show script.** Settings > Cleaners > Script… (and the Cleaning log) shows what each step runs:
+  the embedded script, or Mole's fixed command and how the Trash is protected. Read-only, with Copy.
 - **Live log.** A log window follows every cleaner's output, for the whole run or one step.
 - **History.** Every clean is recorded with how much each step freed.
 - **Settings with search.** Thresholds, cleaners, OrbStack mode, Mole options, permissions and
@@ -144,6 +165,7 @@ tools/build-app.sh --install    # builds, signs and copies to /Applications/Clea
 ### Then, either way
 
 1. Open CleanMyMini from `/Applications`. It appears in the menu bar (no Dock icon by default).
+   Click Preview to see what a clean would remove; automatic cleaning starts after that.
 2. Open Settings > Permissions and follow each row. The root helper is approved in
    System Settings > General > Login Items.
 3. Optionally turn on Launch at login in Settings > General.

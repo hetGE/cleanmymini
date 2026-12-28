@@ -1,0 +1,253 @@
+import CleanCore
+import Foundation
+
+// The user-facing Preview ("what would be removed") and the read-only "Show script" text.
+// Every path here only reads: the scripts' --dry-run modes, the root helper's dryRun calls and
+// `mo clean --dry-run`. Nothing is deleted, and OrbStack is never started, stopped or quit.
+
+extension ScriptRunner {
+    /// Arguments of a cleaner's script for its preview: the run's arguments with `--yes` and
+    /// `--force` replaced by `--dry-run`. nil for cleaners without a user-level script.
+    static func previewArguments(_ cleaner: CleanerID, settings: Settings) -> [String]? {
+        switch cleaner {
+        case .appleAI:
+            // The root helper lists the model bundles itself (read-only dryRun call).
+            return ["--dry-run", "--user-only"]
+        case .pnpm, .orbstack:
+            guard let run = userScriptArguments(cleaner, settings: settings) else { return nil }
+            return run.filter { $0 != "--yes" && $0 != "--force" } + ["--dry-run"]
+        case .powerlog, .mole:
+            return nil
+        }
+    }
+
+    /// The last "Would free: about 3.5 GB (3670016 KB)" line of a script's preview.
+    /// "Would free: unknown" gives nil bytes.
+    static func parseWouldFree(_ lines: [String]) -> (bytes: Int64?, bound: PreviewBound)? {
+        for line in lines.reversed() {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard t.hasPrefix("Would free:") else { continue }
+            let rest = t.dropFirst("Would free:".count).trimmingCharacters(in: .whitespaces)
+            let bound: PreviewBound = rest.hasPrefix("at least") ? .atLeast : rest.hasPrefix("up to") ? .atMost : .about
+            guard let open = rest.lastIndex(of: "("), rest.hasSuffix(" KB)"),
+                  let kb = Int64(rest[rest.index(after: open)...].dropLast(4).trimmingCharacters(in: .whitespaces))
+            else { return (nil, bound) }
+            return (max(0, kb) * 1024, bound)
+        }
+        return nil
+    }
+
+    public func preview(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        let start = Date()
+        var result: PreviewResult
+        if isRunningAsRoot() {
+            result = PreviewResult(cleaner: cleaner, outcome: .failed("refusing to run as root"), bytes: nil)
+        } else {
+            switch cleaner {
+            case .pnpm, .orbstack:
+                result = await previewUserScript(cleaner, settings: settings, onOutput: onOutput)
+            case .appleAI:
+                result = await previewAppleAI(settings: settings, onOutput: onOutput)
+            case .powerlog:
+                result = await previewPowerlog(onOutput: onOutput)
+            case .mole:
+                result = await previewMole(settings: settings, onOutput: onOutput)
+            }
+        }
+        result.seconds = Date().timeIntervalSince(start)
+        return result
+    }
+
+    private func previewUserScript(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        let script = scriptURL(cleaner)
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            return PreviewResult(cleaner: cleaner, outcome: .failed("script missing"), bytes: nil)
+        }
+        guard let args = Self.previewArguments(cleaner, settings: settings) else {
+            return PreviewResult(cleaner: cleaner, outcome: .failed("no preview"), bytes: nil)
+        }
+        if cleaner == .pnpm, findExecutable("pnpm") == nil {
+            onOutput("pnpm is not installed, so there is nothing to remove.")
+            return PreviewResult(cleaner: cleaner, outcome: .success, bytes: 0)
+        }
+        let (exe, interpArgs) = Self.interpreter(for: script)
+        onOutput("==> \(Self.scriptNames[cleaner]!) \(args.joined(separator: " "))")
+        let spec = ChildProcess.Spec(executable: exe, arguments: interpArgs + [script.path] + args,
+                                     environment: childEnvironment, currentDirectory: home,
+                                     timeout: configuration.previewTimeout, killGrace: configuration.killGrace)
+        let box = LinesBox()
+        let child = await ChildProcess.run(spec) { line in
+            box.append(line)
+            onOutput(line)
+        }
+        let parsed = Self.parseWouldFree(box.lines)
+        switch child.exit {
+        case .exited(let code) where code == 0 || parsed != nil:
+            if code != 0 { onOutput("The script reported a problem (exit code \(code)); see the lines above.") }
+            return PreviewResult(cleaner: cleaner, outcome: .success, bytes: parsed?.bytes, bound: parsed?.bound ?? .about)
+        case .exited(let code):
+            return PreviewResult(cleaner: cleaner, outcome: .failed("exit code \(code)" + (child.lastLine.map { ": \($0)" } ?? "")), bytes: nil)
+        case .signaled(let sig):
+            return PreviewResult(cleaner: cleaner, outcome: .failed("killed by signal \(sig)"), bytes: nil)
+        case .timedOut:
+            return PreviewResult(cleaner: cleaner, outcome: .failed("timed out"), bytes: nil)
+        case .launchFailed(let why):
+            return PreviewResult(cleaner: cleaner, outcome: .failed(why), bytes: nil)
+        }
+    }
+
+    private func previewAppleAI(settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        let user = await previewUserScript(.appleAI, settings: settings, onOutput: onOutput)
+        guard settings.appleAIIncludeModelBundles else {
+            onOutput("System model bundles are kept: their setting is off (Settings › Apple AI Data).")
+            return user
+        }
+        onOutput("")
+        switch await root.status() {
+        case .notRegistered, .requiresApproval:
+            onOutput("System model bundles: not listed. The root helper is not enabled, so a clean would skip them.")
+            return user
+        case .unreachable:
+            onOutput("System model bundles: not listed. The root helper is not responding.")
+            return user
+        case .enabled:
+            onOutput("==> System model bundles (root helper, size only)")
+            switch await root.cleanAppleAIAssets(dryRun: true) {
+            case .failure(let error):
+                onOutput(error.message)
+                return user
+            case .success(let r):
+                for line in r.output.split(separator: "\n").map(String.init) where !line.isEmpty { onOutput(line) }
+                onOutput("Model bundles a clean would remove: \(LogBytes.binary(r.bytes))")
+                guard user.outcome == .success else { return user }
+                var combined = user
+                combined.bytes = (user.bytes ?? 0) + max(0, r.bytes)
+                return combined
+            }
+        }
+    }
+
+    private func previewPowerlog(onOutput: @escaping @Sendable (String) -> Void) async -> PreviewResult {
+        switch await root.status() {
+        case .notRegistered, .requiresApproval:
+            onOutput("The power log is only readable by root. Enable the root helper (Settings › Permissions) to see its size.")
+            return PreviewResult(cleaner: .powerlog, outcome: .skipped("root daemon not enabled"), bytes: nil)
+        case .unreachable:
+            onOutput("The root helper is not responding.")
+            return PreviewResult(cleaner: .powerlog, outcome: .failed("root daemon unreachable"), bytes: nil)
+        case .enabled:
+            onOutput("==> Power log (root helper, size only)")
+            switch await root.cleanPowerlog(dryRun: true, force: false) {
+            case .failure(let error):
+                onOutput(error.message)
+                return PreviewResult(cleaner: .powerlog, outcome: .failed(error == .timedOut ? "timed out" : "root daemon error"), bytes: nil)
+            case .success(let r):
+                for line in r.output.split(separator: "\n").map(String.init) where !line.isEmpty { onOutput(line) }
+                if r.exitCode != 0 {
+                    return PreviewResult(cleaner: .powerlog, outcome: .failed("exit code \(r.exitCode)"), bytes: nil)
+                }
+                if r.bytes > 0 {
+                    onOutput("A clean would remove the database and its WAL/SHM files, then restart PerfPowerServices.")
+                }
+                return PreviewResult(cleaner: .powerlog, outcome: .success, bytes: max(0, r.bytes))
+            }
+        }
+    }
+
+    // MARK: - Show script
+
+    /// What a built-in step runs, for the read-only viewer. Reads the embedded script; never runs anything.
+    public func script(_ cleaner: CleanerID, settings: Settings) -> CleanerScript {
+        Self.script(cleaner, settings: settings, scriptsDirectory: scriptsDirectory,
+                    moleExecutable: moleExecutable(), home: home)
+    }
+
+    static func script(_ cleaner: CleanerID, settings: Settings, scriptsDirectory: URL,
+                       moleExecutable: String?, home: String) -> CleanerScript {
+        func text(_ name: String) -> String {
+            (try? String(contentsOf: scriptsDirectory.appendingPathComponent(name), encoding: .utf8))
+                ?? "\(name) is missing from this copy of the app."
+        }
+        switch cleaner {
+        case .powerlog:
+            let name = scriptNames[.powerlog]!
+            return CleanerScript(
+                cleaner: cleaner,
+                summary: "Runs as root inside the root helper, which follows this script step by step: it removes the power log database only when it is larger than 1 GB, then restarts PerfPowerServices. The helper accepts no paths or commands from the app.",
+                command: "root helper: cleanPowerlog (only when larger than 1 GB)",
+                fileName: name, text: text(name))
+        case .appleAI:
+            let name = scriptNames[.appleAI]!
+            let args = userScriptArguments(.appleAI, settings: settings) ?? []
+            var command = "\(name) \(args.joined(separator: " "))"
+            var summary = "Runs as you. Removes the Siri and Apple Intelligence history and caches in ~/Library that this script lists."
+            if settings.appleAIIncludeModelBundles {
+                command += "\nroot helper: cleanAppleAIAssets (model bundles under /System/Library/AssetsV2)"
+                summary += " The model bundles are removed by the root helper, with the same rules as the script's --assets part."
+            } else {
+                summary += " Model bundles are kept (their setting is off)."
+            }
+            return CleanerScript(cleaner: cleaner, summary: summary, command: command, fileName: name, text: text(name))
+        case .pnpm:
+            let name = scriptNames[.pnpm]!
+            let args = userScriptArguments(.pnpm, settings: settings) ?? []
+            return CleanerScript(
+                cleaner: cleaner,
+                summary: "Runs as you, from your home folder. Prunes the pnpm store, clears its caches, then deletes the store and cache folders (--all); packages are downloaded again when needed.",
+                command: "\(name) \(args.joined(separator: " "))", fileName: name, text: text(name))
+        case .orbstack:
+            let name = scriptNames[.orbstack]!
+            let args = userScriptArguments(.orbstack, settings: settings) ?? []
+            let summary = settings.orbMode == .prune
+                ? "Runs as you. Prune mode: removes unused images, stopped containers, unused networks and the build cache; volumes and Linux machines are kept. OrbStack is started for this if it is stopped, and stopped again afterwards."
+                : "Runs as you. Full reset: quits OrbStack, then deletes all its containers, images, build cache, volumes and Linux machines. OrbStack's settings are kept."
+            return CleanerScript(cleaner: cleaner, summary: summary,
+                                 command: "\(name) \(args.joined(separator: " "))", fileName: name, text: text(name))
+        case .mole:
+            let exe = moleExecutable ?? "mo"
+            let args = moleArguments(dryRun: false).joined(separator: " ")
+            // Shown with "~" for the home folder; the file gets the full path.
+            let guardian = MoleTrashGuard(home: "~", moleBaseScript: nil)
+            var lines = [
+                "Mole is a separate tool; CleanMyMini runs your installed copy with a fixed command line:",
+                "",
+                "    \(exe) \(args)",
+                "",
+                "It runs as you, without a terminal (so Mole skips its sudo-only section), with only",
+                "PATH, HOME, USER, LANG and TMPDIR set, plus NO_COLOR=1 and TERM=dumb.",
+                "No other arguments are ever added.",
+                "",
+            ]
+            if settings.moleLeaveTrash {
+                lines += [
+                    "Leave the Trash alone is on. Mole has no option for it, so just before the run",
+                    "CleanMyMini adds these two lines to \(guardian.whitelistPath):",
+                    "",
+                    "    \(MoleTrashGuard.entryComment)",
+                    "    \(guardian.trashPath)",
+                    "",
+                    "and removes exactly those lines right after the run. Your own lines are never",
+                    "changed. Without a whitelist file, one is created for the run with Mole's",
+                    "default entries and deleted afterwards. If the entry cannot be written and",
+                    "checked, Mole is not run.",
+                ]
+            } else {
+                lines += ["Leave the Trash alone is off: Mole empties the Trash when it runs."]
+            }
+            lines += ["", "The preview uses \(exe) clean --dry-run, with the same Trash protection."]
+            return CleanerScript(
+                cleaner: cleaner,
+                summary: "Runs your installed Mole as you. The command line is fixed; only the Trash protection changes around it.",
+                command: "\(exe) \(args)", fileName: nil, text: lines.joined(separator: "\n") + "\n")
+        }
+    }
+}
+
+extension LogBytes {
+    /// Binary units, as the rest of the app shows sizes: "4.2 GB", "240 MB".
+    static func binary(_ bytes: Int64) -> String {
+        let b = Double(max(0, bytes))
+        if b >= 1_073_741_824 { return String(format: "%.1f GB", b / 1_073_741_824) }
+        return String(format: "%.0f MB", b / 1_048_576)
+    }
+}

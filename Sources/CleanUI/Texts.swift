@@ -154,9 +154,12 @@ public enum Texts {
     }
 
     /// What cleaning a busy cleaner will do to the work in progress.
-    public static func consequence(_ id: CleanerID) -> String {
+    public static func consequence(_ id: CleanerID, orbMode: OrbMode = Settings().orbMode) -> String {
         switch id {
-        case .orbstack: "Cleaning quits OrbStack and deletes all its data."
+        case .orbstack:
+            orbMode == .prune
+                ? "Cleaning removes unused images, stopped containers and the build cache; running containers and volumes are kept."
+                : "Cleaning quits OrbStack and deletes all its data, volumes included."
         case .pnpm: "Cleaning deletes the package store; the running install may fail."
         case .appleAI: "Cleaning removes Apple AI caches and model bundles while they are in use."
         case .powerlog: "Cleaning resets the energy history while it is being written."
@@ -165,10 +168,10 @@ public enum Texts {
     }
 
     /// One paragraph per busy cleaner: reason sentence plus consequence.
-    public static func bannerLines(_ report: ActivityReport) -> [String] {
+    public static func bannerLines(_ report: ActivityReport, orbMode: OrbMode = Settings().orbMode) -> [String] {
         CleanerID.allCases.filter(report.busy.contains).map { id in
             let reason = sentence(report.reasons[id] ?? "\(shortName(id)) is busy")
-            return "\(reason) \(consequence(id))"
+            return "\(reason) \(consequence(id, orbMode: orbMode))"
         }
     }
 
@@ -209,9 +212,9 @@ public enum Texts {
 
     public static func orbModeExplanation(_ mode: OrbMode) -> String {
         switch mode {
-        case .fullReset: "Deletes all containers, images, volumes and machines. Dev databases are lost."
-        case .prune: "Removes images and build cache only. Volumes and machines are kept, so less space is freed."
-        case .confirmFirst: "Full reset, but automatic cleans always ask before the OrbStack step."
+        case .fullReset: "Quits OrbStack and deletes all containers, images, volumes and Linux machines. Dev databases are lost."
+        case .prune: "Removes unused images, stopped containers and the build cache. Volumes and Linux machines are kept, so dev databases survive."
+        case .confirmFirst: "A full reset, but automatic cleans always ask before the OrbStack step. Volumes are deleted when you agree."
         }
     }
 
@@ -290,6 +293,10 @@ public enum Texts {
             return NotificationText(
                 title: "Disk still almost full",
                 body: "Only \(Format.bytes(free)) free after cleaning, still under the \(Format.gbSetting(thresholdGB)) threshold. Something else is using the space.")
+        case .previewFirst(let free):
+            return NotificationText(
+                title: "Disk almost full — \(Format.bytes(free)) free",
+                body: "CleanMyMini has not cleaned this Mac yet. Open it to preview what would be removed; automatic cleaning starts after that.")
         }
     }
 
@@ -737,5 +744,126 @@ extension Texts {
         case let (v?, nil): return "Version \(v)"
         default: return "Version unknown"
         }
+    }
+}
+
+// MARK: - Preview
+
+extension Texts {
+    public static let previewButton = "Preview"
+    public static let previewingButton = "Previewing…"
+    public static let previewBanner = "Preview — nothing is deleted"
+    public static let previewBannerDetail = "What a clean would remove on this Mac, step by step. Tools are not quit or stopped."
+    public static let previewHelp = "List what a clean would remove, with sizes. Nothing is deleted."
+    public static let previewEmpty = "No cleaner is turned on, so a clean would remove nothing."
+    /// Popover notice on a fresh install.
+    public static let firstPreviewNotice = "First, preview what a clean would remove. Automatic cleaning waits until you have."
+    public static let firstPreviewNoticeManual = "Your first clean starts with a preview of what it would remove."
+
+    public static func previewRowHelp(_ id: CleanerID) -> String { "Preview \(id.title): what it would remove" }
+
+    /// "3.5 GB", "783 MB+", "up to 6.7 GB", "not measured".
+    public static func previewAmount(_ r: PreviewResult) -> String {
+        guard let b = r.bytes else { return "not measured" }
+        switch r.bound {
+        case .about: return Format.bytes(b)
+        case .atLeast: return Format.bytes(b) + "+"
+        case .atMost: return "up to \(Format.bytes(b))"
+        }
+    }
+
+    /// Under a stage's title in the preview's left column.
+    public static func previewStageLabel(_ status: StageStatus, result: PreviewResult?) -> RowTrailing {
+        switch status {
+        case .noLog, .waiting: return RowTrailing("Waiting", .secondary)
+        case .running: return RowTrailing("Previewing", .running)
+        case .skipped: return RowTrailing("A clean would skip it", .secondary)
+        case .failed: return RowTrailing("Preview failed", .failure)
+        case .done:
+            guard let r = result else { return RowTrailing("Done", .secondary) }
+            return RowTrailing("would free \(previewAmount(r))", r.bytes == nil ? .secondary : .plain)
+        }
+    }
+
+    /// Status sentence in the preview's right pane header.
+    public static func previewStatusSentence(_ status: StageStatus, result: PreviewResult?) -> String {
+        switch status {
+        case .noLog, .waiting: return "Waiting to start"
+        case .running: return "Previewing"
+        case .skipped: return "A clean would skip it"
+        case .failed: return "Preview failed"
+        case .done:
+            guard let r = result, let b = r.bytes else { return "Could not measure what it would free" }
+            switch r.bound {
+            case .about: return "Would free about \(Format.bytes(b))"
+            case .atLeast: return "Would free at least \(Format.bytes(b))"
+            case .atMost: return "Would free up to \(Format.bytes(b))"
+            }
+        }
+    }
+
+    /// "Previewed 28 Dec, 10:40:00 · 2.0 s".
+    public static func previewMeta(_ log: CleanerLog, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let end = log.finishedAt ?? now
+        return "Previewed \(Format.day(log.startedAt, timeZone: timeZone)), \(clock(log.startedAt, timeZone: timeZone)) · \(duration(end.timeIntervalSince(log.startedAt)))"
+    }
+
+    /// The footer's total: "A clean would free about 10.2 GB", "… at least 10.2 GB", plus what is not counted.
+    public static func previewTotal(_ p: PreviewRun) -> String {
+        if p.cleaners.isEmpty { return previewEmpty }
+        if p.isRunning {
+            let done = p.results.count
+            return "Previewing \(min(done + 1, p.cleaners.count)) of \(p.cleaners.count)…"
+        }
+        let total = Format.bytes(p.totalBytes)
+        var line = p.totalIsLowerBound ? "A clean would free at least \(total)" : "A clean would free about \(total)"
+        let missing = p.notCounted
+        if !missing.isEmpty {
+            line += " · \(list(Set(missing))) not counted"
+        }
+        return line
+    }
+
+    /// The footer's button: "Clean all now", "Clean OrbStack now".
+    public static func previewCleanButton(_ scope: PreviewScope) -> String {
+        switch scope {
+        case .all: "Clean all now"
+        case .single(let c): "Clean \(shortName(c)) now"
+        }
+    }
+
+    /// Shown in the preview's footer while the app waits for an answer about busy tools.
+    public static let previewAskingFooter = "Something is in use. Answer in the CleanMyMini panel."
+    public static let previewAskingButton = "Show panel"
+
+    // MARK: Show script
+
+    public static let showScriptButton = "Script…"
+    public static func showScriptHelp(_ id: CleanerID) -> String { "Show what \(id.title) runs (read-only)" }
+    public static let scriptReadOnly = "Read-only"
+    public static let scriptCommandHeading = "Command"
+    public static let scriptCopyHelp = "Copy the whole text"
+    public static func scriptTitle(_ id: CleanerID) -> String { "What \(id.title) runs" }
+    public static func scriptTextHeading(_ s: CleanerScript) -> String { s.fileName ?? "How it runs" }
+}
+
+// MARK: - OrbStack mode wording
+
+extension Texts {
+    /// The order the Settings picker lists the modes in (gentlest first).
+    public static let orbModesInMenu: [OrbMode] = [.prune, .fullReset, .confirmFirst]
+
+    /// Popover row subtitle: what this OrbStack mode removes.
+    public static func subtitle(_ id: CleanerID, settings: Settings) -> String {
+        guard id == .orbstack else { return id.subtitle }
+        return settings.orbMode == .prune ? "Unused images and build cache" : "Everything: images, volumes, machines"
+    }
+
+    /// The popover's inline confirmation for a single OrbStack run.
+    public static func orbConfirmQuestion(_ mode: OrbMode) -> String {
+        mode == .prune ? "Remove unused OrbStack images?" : "Delete all OrbStack data?"
+    }
+    public static func orbConfirmButton(_ mode: OrbMode) -> String {
+        mode == .prune ? "Remove" : "Delete"
     }
 }

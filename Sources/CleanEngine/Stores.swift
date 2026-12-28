@@ -24,6 +24,8 @@ public final class UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
         // A blob saved before `knownCleaners` existed must not pick up the defaults' full list,
         // or cleaners added since would never be turned on (Settings' decoder migrates them).
         if stored["knownCleaners"] == nil { merged.removeValue(forKey: "knownCleaners") }
+        // Likewise a blob without `orbMode` keeps the old default (full reset), not the new one.
+        if stored["orbMode"] == nil { merged.removeValue(forKey: "orbMode") }
         for (k, v) in stored where merged[k] != nil || k == "stopAtTargetGB" {
             var trial = merged
             trial[k] = v
@@ -36,6 +38,8 @@ public final class UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
               let s = try? JSONDecoder().decode(Settings.self, from: d) else { return Settings() }
         return s
     }
+
+    public var hasSavedSettings: Bool { defaults.object(forKey: key) != nil }
 
     public func save(_ settings: Settings) {
         guard let data = try? JSONEncoder().encode(settings) else { return }
