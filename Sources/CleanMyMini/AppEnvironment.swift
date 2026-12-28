@@ -44,6 +44,9 @@ final class AppEnvironment {
         let settingsStore: UserDefaultsSettingsStore
         let historyStore: FileHistoryStore
         let logStore: LogStoring
+        let totalsStore: TotalsStoring
+        let trendStore: TrendStoring
+        var dryRunDirectory: URL? = nil
         if dryRun {
             let suite = UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard
             settingsStore = UserDefaultsSettingsStore(defaults: suite)
@@ -54,15 +57,30 @@ final class AppEnvironment {
                 dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun-fresh", isDirectory: true)
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent("history.jsonl"))
             }
+            if options.historyFixture != nil || options.trendFixture != nil {
+                // Fixtures go to a folder of their own, so they never mix with other dry runs' history.
+                dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun-fixture", isDirectory: true)
+                try? FileManager.default.removeItem(at: dir)
+            }
             historyStore = FileHistoryStore(directory: dir)
             logStore = InMemoryLogStore()          // dry runs never overwrite the real logs
+            totalsStore = FileTotalsStore(directory: dir)
+            trendStore = FileTrendStore(directory: dir)
+            dryRunDirectory = dir
         } else {
             settingsStore = UserDefaultsSettingsStore()
             historyStore = FileHistoryStore()
             logStore = FileLogStore()              // ~/Library/Application Support/CleanMyMini/logs
+            totalsStore = FileTotalsStore()        // next to history.jsonl
+            trendStore = FileTrendStore()
         }
+        // Clock: `--now` moves it, `--tick-seconds` sets how often the engine checks.
+        let clock: CleanCore.Clock = (dryRun && (options.tickSeconds != nil || options.now != nil))
+            ? FixedTickClock(seconds: options.tickSeconds, offset: options.now.map { $0.timeIntervalSinceNow } ?? 0)
+            : SystemClock()
         if dryRun, options.firstPreview != nil || options.orbMode != nil || options.cleaners != nil
-            || options.newCleanersNote != nil || options.moleLeaveTrash != nil || options.customCleaners != nil {
+            || options.newCleanersNote != nil || options.moleLeaveTrash != nil || options.customCleaners != nil
+            || options.schedule != nil || options.scheduleLast != nil {
             // `--first-preview needed|seen`, `--orb-mode`, `--cleaners`, `--new-cleaners-note`,
             // `--mole-leave-trash`: what a dry run starts with (dry-run suite only).
             var s = settingsStore.load()
@@ -72,6 +90,12 @@ final class AppEnvironment {
             if let note = options.newCleanersNote { s.newCleanersNotice = note }
             if let leave = options.moleLeaveTrash { s.moleLeaveTrash = leave }
             if let file = options.customCleaners { Self.stageCustomCleaners(file, into: &s) }
+            if let schedule = options.schedule {
+                // As if switched on just now: only slots from now on are owed.
+                s.schedule = schedule
+                s.scheduleLastSlot = schedule.isOn ? clock.now() : nil
+            }
+            if let last = options.scheduleLast { s.scheduleLastSlot = last }
             settingsStore.save(s)
         }
         let threshold = ThresholdBox(settingsStore.load().thresholdGB)
@@ -110,10 +134,10 @@ final class AppEnvironment {
             ? FakeDetector(tools: options.detect!)
             : ToolDetector()
 
-        // Clock
-        let clock: CleanCore.Clock = (dryRun && options.tickSeconds != nil)
-            ? FixedTickClock(seconds: options.tickSeconds!)
-            : SystemClock()
+        if let dir = dryRunDirectory {
+            Self.stageFixtures(options, directory: dir, history: historyStore, trend: trendStore, now: clock.now(),
+                               freeBytes: (try? disk.read())?.freeBytes ?? 40_000_000_000)
+        }
 
         // Notifier: answers route to the coordinator, created just below.
         weak var weakCoordinator: Coordinator?
@@ -155,11 +179,18 @@ final class AppEnvironment {
 
         let coordinator = Coordinator(state: state, disk: disk, probe: probe, runner: runner,
                                       settingsStore: settingsStore, history: historyStore,
-                                      logStore: logStore, notifier: notifier, clock: clock,
+                                      logStore: logStore, totals: totalsStore, trend: trendStore,
+                                      notifier: notifier, clock: clock,
                                       registerDaemon: register, unregisterDaemon: unregister,
                                       detector: detector)
         weakCoordinator = coordinator
         self.coordinator = coordinator
+        if dryRun {
+            coordinator.trace = { message in
+                Logger(subsystem: AppIdentity.bundleID, category: "app").notice("\(message, privacy: .public)")
+                FileHandle.standardError.write(Data((message + "\n").utf8))
+            }
+        }
 
         // Permissions: always read-only checks; a fake report only in dry run with --fake-permissions.
         let checker: PermissionChecking = (dryRun && options.fakePermissions != nil)
@@ -216,6 +247,11 @@ final class AppEnvironment {
             if let c = options.customCleaners { msg += " Custom cleaners from \(c)." }
             if let e = options.customEdit { msg += " Opens the editor of \(e)." }
             if !options.probeProcesses.isEmpty { msg += " Processes running: \(options.probeProcesses.sorted().joined(separator: ","))." }
+            if let n = options.now { msg += " Clock starts at \(n)." }
+            if let sch = options.schedule { msg += " Schedule: \(sch.kind.rawValue) \(sch.weekday)/\(sch.dayOfMonth) \(sch.hour):\(sch.minute)." }
+            if let l = options.scheduleLast { msg += " Schedule last slot: \(l)." }
+            if let h = options.historyFixture { msg += " History fixture: \(h)." }
+            if let t = options.trendFixture { msg += " Trend fixture: \(t)." }
             trace(msg)
         } else {
             if let b = options.simulatedFreeBytes {
@@ -343,6 +379,47 @@ final class AppEnvironment {
         if options.dryRun { observePreview() }
         coordinator.start()
         permissions.start()
+    }
+
+    /// `--history-fixture` and `--trend-fixture`: written into the dry run's own folder before the
+    /// engine loads it (the totals are then built from the history, as on a first 0.6 launch).
+    static func stageFixtures(_ options: LaunchOptions, directory: URL, history: FileHistoryStore,
+                              trend: TrendStoring, now: Date, freeBytes: Int64) {
+        let demo = (options.historyFixture == "demo" || options.trendFixture == "demo")
+            ? DemoFixtures.make(now: now, endFreeBytes: freeBytes) : nil
+        func fail(_ message: String) { FileHandle.standardError.write(Data((message + "\n").utf8)) }
+        if let raw = options.historyFixture {
+            var records: [RunRecord] = []
+            if raw == "demo" {
+                records = demo?.history ?? []
+            } else if let data = FileManager.default.contents(atPath: (raw as NSString).expandingTildeInPath) {
+                let decoder = JSONDecoder()
+                records = String(decoding: data, as: UTF8.self).split(separator: "\n")
+                    .compactMap { try? decoder.decode(RunRecord.self, from: Data($0.utf8)) }
+                if records.isEmpty { fail("--history-fixture: no history lines in \(raw)") }
+            } else {
+                fail("--history-fixture: cannot read \(raw)")
+            }
+            for r in records.sorted(by: { $0.date < $1.date }) { history.append(r) }
+            FileHandle.standardError.write(Data("history fixture: \(records.count) cleans in \(directory.path)\n".utf8))
+        }
+        if let raw = options.trendFixture {
+            var samples: [FreeSpaceSample] = []
+            if raw == "demo" {
+                samples = demo?.trend ?? []
+            } else if let data = FileManager.default.contents(atPath: (raw as NSString).expandingTildeInPath) {
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .secondsSince1970
+                struct Payload: Decodable { var samples: [FreeSpaceSample] }
+                if let p = try? decoder.decode(Payload.self, from: data) { samples = p.samples }
+                else if let list = try? decoder.decode([FreeSpaceSample].self, from: data) { samples = list }
+                else { fail("--trend-fixture: \(raw) is not a list of readings") }
+            } else {
+                fail("--trend-fixture: cannot read \(raw)")
+            }
+            trend.save(TrendRules.pruned(samples, now: now))
+            FileHandle.standardError.write(Data("trend fixture: \(samples.count) readings\n".utf8))
+        }
     }
 
     /// `--custom-cleaners <file>`: a recipe (`.cleanmymini-recipe`) or a JSON list of cleaners

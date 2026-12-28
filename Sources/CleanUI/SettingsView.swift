@@ -113,8 +113,9 @@ struct SettingsDetail: View {
         case .orbstack: OrbStackPane(state: state, actions: actions, navigation: navigation)
         case .mole: MolePane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
         case .permissions: PermissionsPane(state: state, actions: actions, permissions: permissions, pollSeconds: pollPermissions)
-        case .history: HistoryPane(history: state.history)
-        case .about: AboutPane(info: appInfo, icon: appIcon ?? preferences.appIcon(appearanceIsDark: colorScheme == .dark))
+        case .history: HistoryPane(history: state.history, totals: state.totals)
+        case .about: AboutPane(info: appInfo, icon: appIcon ?? preferences.appIcon(appearanceIsDark: colorScheme == .dark),
+                               totalsLine: Texts.totalsLine(state.totals))
         }
     }
 }

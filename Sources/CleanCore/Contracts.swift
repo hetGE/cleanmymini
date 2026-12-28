@@ -137,13 +137,21 @@ public struct Settings: Codable, Equatable, Sendable {
     /// activity check trips), so the app's step takes them and Mole is told to keep them.
     public var moleSkippedPiles: Set<String> = []
 
+    // 0.6
+    /// A clean at a fixed time, alongside the low-space trigger. Off by default.
+    public var schedule: CleaningSchedule = CleaningSchedule()
+    /// The latest scheduled moment already dealt with (cleaned, or passed before the schedule was
+    /// set or changed). Written by the coordinator; nil until a schedule is first switched on.
+    public var scheduleLastSlot: Date? = nil
+
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case thresholdGB, warnGB, cooldownHours, snoozeMinutes, enabledCleaners, orbMode,
              appleAIIncludeModelBundles, stopAtTargetGB, launchAtLogin, autoCleanEnabled,
              moleLeaveTrash, knownCleaners, cleaningReviewed, trashMinAgeDays, newCleanersNotice,
-             customCleaners, minimumBytes, xcodeKeepDerivedDays, brewPruneDays, pnpmKeepStore, moleKeepPaths
+             customCleaners, minimumBytes, xcodeKeepDerivedDays, brewPruneDays, pnpmKeepStore, moleKeepPaths,
+             schedule, scheduleLastSlot
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -169,6 +177,8 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(brewPruneDays, forKey: .brewPruneDays)
         try c.encode(pnpmKeepStore, forKey: .pnpmKeepStore)
         try c.encode(moleKeepPaths, forKey: .moleKeepPaths)
+        try c.encode(schedule, forKey: .schedule)
+        try c.encodeIfPresent(scheduleLastSlot, forKey: .scheduleLastSlot)
     }
 
     /// The minimum of a cleaner (bytes), nil when it always runs.
@@ -212,6 +222,9 @@ public struct Settings: Codable, Equatable, Sendable {
         brewPruneDays = (try? c.decodeIfPresent(Int.self, forKey: .brewPruneDays)) ?? d.brewPruneDays
         pnpmKeepStore = (try? c.decodeIfPresent(Bool.self, forKey: .pnpmKeepStore)) ?? d.pnpmKeepStore
         moleKeepPaths = (try? c.decodeIfPresent([String].self, forKey: .moleKeepPaths)) ?? d.moleKeepPaths
+        // 0.6
+        schedule = (try? c.decodeIfPresent(CleaningSchedule.self, forKey: .schedule)) ?? d.schedule
+        scheduleLastSlot = try? c.decodeIfPresent(Date.self, forKey: .scheduleLastSlot)
         let enabled = try Self.cleanerSet(c, .enabledCleaners) ?? d.enabledCleaners
         // Saved before `knownCleaners` existed: it knew the original four.
         let known = try Self.cleanerSet(c, .knownCleaners) ?? CleanerID.original
@@ -376,7 +389,16 @@ public enum RootDaemonStatus: String, Codable, Sendable {
 
 // MARK: - History
 
-public enum RunTrigger: String, Codable, Sendable { case automatic, manual }
+/// What started a clean. `automatic` is the low-space trigger (its stored name since 0.1);
+/// `scheduled` (0.6) a clean on the schedule. A version before 0.6 skips history lines and logs
+/// of scheduled cleans (it cannot decode the trigger); everything else still loads.
+public enum RunTrigger: String, Codable, Sendable {
+    case automatic, manual, scheduled
+
+    /// Started by the app rather than by a click: busy tools make it ask and wait, "Not now"
+    /// snoozes it, a command of your own joins only after it ran by hand, a cooldown follows it.
+    public var isUnattended: Bool { self != .manual }
+}
 
 public struct RunRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
@@ -405,7 +427,9 @@ public enum UserAnswer: String, Codable, Sendable {
 }
 
 public enum AppNotification: Equatable, Sendable {
-    case question(ActivityReport, freeBytes: Int64)   // needs an answer; delivered with three action buttons
+    /// Needs an answer; delivered with three action buttons. `scheduled`: the question of a
+    /// scheduled clean (space need not be low).
+    case question(ActivityReport, freeBytes: Int64, scheduled: Bool = false)
     case cleaningStarted(RunTrigger)
     case cleaningFinished(RunRecord)
     case stillLow(freeBytes: Int64)                   // cleaned but still under the threshold

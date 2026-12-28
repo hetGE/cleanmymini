@@ -49,6 +49,16 @@ public final class AppState {
     public var permissions: PermissionReport? = nil
     /// The current or last Preview (in memory only). Written by the coordinator.
     public var preview: PreviewRun? = nil
+    /// Everything freed so far (0.6), from the running totals kept next to the history.
+    public var totals: CleaningTotals = CleaningTotals()
+    /// Free space over time (0.6), oldest first, bounded (`TrendRules`).
+    public var trend: [FreeSpaceSample] = []
+    /// When the next scheduled clean will be tried; nil while the schedule is off. Written by the coordinator.
+    public var scheduleNext: Date? = nil
+    /// What started the clean the current question is about (meaningful while `phase` is `.asking`).
+    public var askingFor: RunTrigger = .automatic
+    /// The engine's clock (a dry run can move it); the interface reads "now" from it.
+    @ObservationIgnored public var now: @Sendable () -> Date = { Date() }
     public init() {}
 
     /// Mole is installed (not unavailable) and on: it takes the piles it also removes.

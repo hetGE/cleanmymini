@@ -143,11 +143,12 @@ public enum Texts {
         return "Skip \(list(busy))"
     }
 
-    /// "OrbStack is in use", "pnpm and OrbStack are in use".
-    public static func bannerTitle(_ report: ActivityReport) -> String {
+    /// "OrbStack is in use", "pnpm and OrbStack are in use"; a scheduled clean's question:
+    /// "Scheduled clean: OrbStack is in use".
+    public static func bannerTitle(_ report: ActivityReport, scheduled: Bool = false) -> String {
         let n = report.busy.count
-        if n == 0 { return "Something is in use" }
-        return "\(list(report.busy)) \(n == 1 ? "is" : "are") in use"
+        let what = n == 0 ? "Something is in use" : "\(list(report.busy)) \(n == 1 ? "is" : "are") in use"
+        return scheduled ? "Scheduled clean: " + (n == 0 ? "something is in use" : what) : what
     }
 
     /// What cleaning a busy cleaner will do to the work in progress.
@@ -338,15 +339,16 @@ public enum Texts {
 
     // MARK: History
 
+    /// What started a clean: "Manual", "Low space", "Scheduled".
     public static func triggerName(_ t: RunTrigger) -> String {
-        t == .automatic ? "Automatic" : "Manual"
+        switch t {
+        case .manual: "Manual"
+        case .automatic: "Low space"
+        case .scheduled: "Scheduled"
+        }
     }
 
-    public static func freedBytes(_ record: RunRecord) -> Int64 {
-        let diff = record.freeBytesAfter - record.freeBytesBefore
-        if diff > 0 { return diff }
-        return max(0, record.results.reduce(0) { $0 + $1.freedBytes })
-    }
+    public static func freedBytes(_ record: RunRecord) -> Int64 { record.freedBytes }
 
     /// "Power log: freed 1.9 GB", "OrbStack: skipped (in use)", "pnpm store: failed (exit 1)".
     public static func outcomeLine(_ r: CleanerResult) -> String {
@@ -367,20 +369,22 @@ public enum Texts {
 
     public static func notificationText(_ n: AppNotification, thresholdGB: Double = Settings().thresholdGB) -> NotificationText {
         switch n {
-        case .question(let report, let free):
+        case .question(let report, let free, let scheduled):
             let reasons = CleanerID.allCases.filter(report.busy.contains).map { id in
                 sentence(report.reasons[id] ?? "\(shortName(id)) is busy")
             }
             var body = reasons.joined(separator: " ")
             if !body.isEmpty { body += " " }
             body += "Clean everything, skip \(report.busy.isEmpty ? "the busy ones" : list(report.busy)), or ask again later?"
-            return NotificationText(title: "Disk almost full — \(Format.bytes(free)) free", body: body)
+            return NotificationText(title: scheduled ? "Scheduled clean — something is in use" : "Disk almost full — \(Format.bytes(free)) free",
+                                    body: body)
         case .cleaningStarted(let trigger):
-            return NotificationText(
-                title: "Cleaning disk",
-                body: trigger == .automatic
-                    ? "Free space fell under \(Format.gbSetting(thresholdGB)). Running the cleaners one by one."
-                    : "Running the cleaners one by one.")
+            let body: String = switch trigger {
+            case .automatic: "Free space fell under \(Format.gbSetting(thresholdGB)). Running the cleaners one by one."
+            case .scheduled: "Scheduled clean. Running the cleaners one by one."
+            case .manual: "Running the cleaners one by one."
+            }
+            return NotificationText(title: "Cleaning disk", body: body)
         case .cleaningFinished(let record):
             return NotificationText(
                 title: "Cleaning finished",
@@ -452,6 +456,7 @@ public enum SettingsRules {
             if v <= s.thresholdGB { v = min(targetRange.upperBound, s.thresholdGB + 1) }
             s.stopAtTargetGB = v
         }
+        s.schedule = s.schedule.validated
         return s
     }
 
@@ -701,8 +706,13 @@ extension Texts {
     public static let quitLabel = "Quit CleanMyMini"
 
     /// The monitoring captions on one line, for the footer between the two icons.
-    public static func footerCaption(_ settings: Settings, history: [RunRecord], timeZone: TimeZone = .current) -> String {
-        "\(autoCleanFooter(settings)) · \(lastCleanFooter(history, timeZone: timeZone))"
+    /// With a schedule: "Auto-clean under 5 GB · Next Sun 03:00" (the last clean is in the trend).
+    public static func footerCaption(_ settings: Settings, history: [RunRecord], scheduleNext: Date? = nil,
+                                     now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        if settings.schedule.isOn, let next = scheduleNext {
+            return "\(autoCleanFooter(settings)) · Next \(scheduleWhen(next, now: now, timeZone: timeZone, short: true))"
+        }
+        return "\(autoCleanFooter(settings)) · \(lastCleanFooter(history, timeZone: timeZone))"
     }
 }
 

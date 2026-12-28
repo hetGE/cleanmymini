@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 (build 6) — A steady rhythm
+
+- Clean on a schedule (Settings › Automatic Cleaning): off by default; weekly on a day and time, or
+  monthly on a day from the 1st to the 28th. It runs inside the app's own timer, through the same
+  path as a low-space clean: busy tools make it ask and wait, it waits for the first preview, leaves
+  out commands not yet run by hand, applies minimums, and never runs within the wait after another clean.
+- A time missed while the Mac slept or was off runs once at the next chance, not once per missed
+  time. Clock changes are handled: daylight saving (a skipped time runs at the next one that exists,
+  a repeated time once) and a clock set back.
+- Totals: "Freed 190 GB since March 2026" in History and About, with what each cleaner freed. Kept in
+  a small totals file next to the history, built from it on the first launch, so they survive the
+  history's 500-clean limit.
+- Free space over the last eight weeks in the panel, a dot for each clean (VoiceOver reads the lowest
+  and current figures). Sampled about once an hour into a local file kept for 90 days.
+- History says what started each clean: Manual, Low space or Scheduled. The panel's footer shows the
+  next scheduled clean, and `--print-status` the schedule, its next run and the totals.
+
 ## 0.5.0 (build 5) — Make it yours
 
 - Your own cleaners (Settings › Your Cleaners, up to 20): empty a folder, optionally only items

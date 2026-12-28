@@ -31,7 +31,8 @@ The little Mac in your menu bar is *your* Mac, and it lets you know how it feels
 ## What it does
 
 When free space stays under a threshold (5 GB by default), CleanMyMini runs its cleaners one after
-another and shows each step as it happens. If a cleaner's target looks busy — running containers, a
+another and shows each step as it happens; if you like, it also cleans weekly or monthly on a
+schedule. If a cleaner's target looks busy — running containers, a
 package install, a build, possibly started by a coding agent — it asks before touching anything.
 
 Nothing goes before you have looked: on a new install the first clean shows a preview of what each
@@ -62,8 +63,8 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/popover-light.png" width="340" alt="The menu bar panel in light mode, listing the cleaners with their estimates; Xcode and Homebrew say Mole handles this"><br>Click the icon: free space, and what each cleaner could win back.</td>
-    <td align="center" width="50%"><img src="docs/images/popover-dark.png" width="340" alt="The menu bar panel in dark mode"><br>The same panel after dark.</td>
+    <td align="center" width="50%"><img src="docs/images/popover-light.png" width="340" alt="The menu bar panel in light mode, listing the cleaners with their estimates; Xcode and Homebrew say Mole handles this; below them a small chart of free space over eight weeks with a dot for each clean, and the total freed"><br>Click the icon: free space, what each cleaner could win back, and eight weeks of free space at a glance.</td>
+    <td align="center" width="50%"><img src="docs/images/popover-dark.png" width="340" alt="The menu bar panel in dark mode, with the free-space chart and the next scheduled clean in its footer"><br>The same panel after dark. The footer says when the next scheduled clean is.</td>
   </tr>
 </table>
 
@@ -101,7 +102,11 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
     <td align="center" width="50%"><img src="docs/images/settings-permissions.png" width="400" alt="Settings, Permissions: the root helper and other permissions"><br>Permissions: one row per permission, each with what to do.</td>
   </tr>
   <tr>
-    <td align="center" colspan="2"><img src="docs/images/about.png" width="400" alt="Settings, About"><br>About.</td>
+    <td align="center" width="50%"><img src="docs/images/settings-automatic.png" width="400" alt="Settings, Automatic Cleaning: clean when space runs low, and a weekly schedule on Sundays at 03:00 with the next run"><br>Automatic Cleaning: when space runs low, and on a schedule if you like.</td>
+    <td align="center" width="50%"><img src="docs/images/history.png" width="400" alt="Settings, History: the total freed since the first clean, per cleaner, and the latest cleans with what started them"><br>History: everything freed so far, per cleaner, and every clean.</td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/images/about.png" width="400" alt="Settings, About, with the total freed"><br>About.</td>
   </tr>
 </table>
 
@@ -161,6 +166,15 @@ for you; the panel and Settings mention them once.
 - **Light or dark app icon.** The app icon follows the system appearance, or stays light or dark.
 - **Automatic cleaning.** Cleans when free space falls under your threshold, with a waiting time
   between cleans and an optional target to stop at.
+- **On a schedule.** Optionally also weekly (a day and a time) or monthly (a day from the 1st to the
+  28th), whatever the free space (Settings > Automatic Cleaning). A scheduled clean goes through the
+  same checks as a low-space one: it asks if a tool is busy, waits for your first preview, leaves out
+  commands you have not run by hand, and never runs within the wait after another clean. A time the
+  Mac slept through runs once when it is awake again. It runs inside the app: no launch agent.
+- **What it has done for you.** A line such as "Freed 190 GB since March 2026" in History and About, with what each
+  cleaner freed, from the same measurements History shows (kept when old history is trimmed). The
+  panel shows free space over the last eight weeks, with a dot for each clean. Readings are taken
+  about once an hour and kept for 90 days in a small file on the Mac; nothing leaves it.
 - **Preview.** "What would be removed" for every cleaner or one, with sizes and a total, before
   anything is deleted: the Preview button, or the eye on each row. It ends with a Clean button.
   Read-only: it never quits OrbStack or stops anything, so it also runs while tools are busy.
@@ -180,7 +194,8 @@ for you; the panel and Settings mention them once.
   each step runs: the embedded script, how the Trash step decides an item is old, or Mole's fixed
   command and how the Trash is protected. Read-only, with Copy.
 - **Live log.** A log window follows every cleaner's output, for the whole run or one step.
-- **History.** Every clean is recorded with how much each step freed.
+- **History.** Every clean is recorded with how much each step freed and what started it (by hand,
+  low space or the schedule).
 - **Settings with search.** Thresholds, cleaners, your own cleaners, options, OrbStack mode, Mole
   options, permissions and history, all in one window.
 

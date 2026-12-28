@@ -120,7 +120,7 @@ public struct PopoverView: View {
             FooterIconButton(systemImage: "gearshape", label: Texts.settingsHelp, help: Texts.settingsHelp, action: openSettings)
             Spacer(minLength: 0)
             if mode == .monitoring {
-                Text(Texts.footerCaption(state.settings, history: state.history))
+                Text(Texts.footerCaption(state.settings, history: state.history, scheduleNext: state.scheduleNext, now: state.now()))
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -142,7 +142,8 @@ public struct PopoverView: View {
                 Text(state.disk.map { "\(Format.bytes($0.freeBytes)) free" } ?? "Reading disk…")
                     .font(.title2.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(mode == .asking ? Color.red : Color.primary)
+                    // Red while asking about low space; a scheduled clean's question is not an alarm.
+                    .foregroundStyle(mode == .asking && state.askingFor != .scheduled ? Color.red : Color.primary)
                 Spacer()
                 if mode == .cleaning {
                     Text("+\(Format.bytes(state.freedThisRun)) so far")
@@ -226,6 +227,12 @@ public struct PopoverView: View {
                 .help(Texts.previewHelp)
                 .disabled(state.previewInProgress || enabledVisible.isEmpty)
             Spacer()
+        }
+
+        // Free space over 8 weeks and what was freed (0.6): about 60 pt, so the panel with nine
+        // cleaners stays well inside a 1280×720 display.
+        if TrendBox.shows(state) {
+            TrendBox(state: state)
         }
 
         if let line = Texts.phaseFooter(state.phase) {
@@ -318,7 +325,7 @@ public struct PopoverView: View {
 
     @ViewBuilder private func askingBody(_ report: ActivityReport) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(Texts.bannerTitle(report), systemImage: "exclamationmark.triangle.fill")
+            Label(Texts.bannerTitle(report, scheduled: state.askingFor == .scheduled), systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.orange)
             ForEach(Texts.bannerLines(report, orbMode: state.settings.orbMode), id: \.self) { line in

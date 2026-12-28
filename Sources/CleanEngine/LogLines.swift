@@ -85,7 +85,11 @@ public enum LogLines {
     }
 
     public static func runName(_ trigger: RunTrigger) -> String {
-        trigger == .automatic ? "automatic run" : "manual run"
+        switch trigger {
+        case .automatic: "low-space run"
+        case .scheduled: "scheduled run"
+        case .manual: "manual run"
+        }
     }
 
     /// "27 Dec 2026 at 14:35:03".

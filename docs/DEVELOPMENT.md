@@ -206,6 +206,52 @@ absolute, at most 50) are added to the whitelist for each Mole run next to the T
 (also after a crash, by `removeLeftovers`). A run refuses to start unless the Trash entry (when that
 setting is on) and every keep path are verified in the file.
 
+### Schedule, totals and trend (0.6)
+
+**Schedule** (`Settings.schedule`, `CleaningSchedule` and `ScheduleCalendar` in CleanCore
+`Schedule.swift`): off, weekly (`weekday` 1 Sunday … 7 Saturday) or monthly (`dayOfMonth` 1–28), at
+`hour:minute` local time. No launchd job: the coordinator's existing tick (every 60 s, 15 s when space
+is low) checks it after the low-space trigger. `Settings.scheduleLastSlot` is the latest slot already
+dealt with; it is set to now whenever the schedule is switched on or changed (slots before that are not
+owed), to the slot when a scheduled clean starts (saved at once, so a quit does not repeat it), and
+brought back to now if it lies in the future (the clock was set back). `ScheduleCalendar.dueSlot`
+returns only the latest slot at or before now, so any number of missed slots (asleep, off, app not
+running) give one clean. Slots are found per day with `Calendar.nextDate(matching:…, .nextTime,
+.first)`: a time skipped by daylight saving runs at the next time that exists (02:30 → 03:00), a
+repeated time runs at its first occurrence. A due slot then goes through the automatic path with
+trigger `.scheduled` (`RunTrigger.isUnattended` covers both): it waits while another clean's cooldown
+runs (start of the latest history record + its steps' seconds + `cooldownHours`; any trigger, also a
+clean by hand) and while the first preview has not been seen (no notification: the panel says so);
+it runs `automaticCandidates` (a command not yet run by hand is left out), minimums apply; a busy
+cleaner makes it ask (`question(…, scheduled: true)`, "Scheduled clean — something is in use") and
+wait; if the tool becomes idle while the question is open it cleans everything, as the low-space
+clean does; "Not now" snoozes and the slot stays owed, so it asks again after the snooze; "Skip busy"
+with everything busy marks the slot done. A scheduled clean is followed by the cooldown phase.
+`AppState.scheduleNext` (`ScheduleCalendar.nextRun`) is what the panel's footer ("Next Sun 03:00") and
+Settings ("Next: Sunday 03:00.") show: now while a slot is owed, the end of the cooldown while it
+waits for it, else the next slot. Dry runs print `schedule: …` lines for each decision.
+
+**Totals** (`CleaningTotals` in CleanCore `Totals.swift`, `FileTotalsStore`): `totals.json` next to
+`history.jsonl` (which keeps the newest 500 cleans). On launch the coordinator loads it and adds any
+history record newer than its `through` date (a clean recorded just before a quit); with no file
+(an install from before 0.6, or a damaged file) it is built from the whole history once. Each clean is
+added as it is recorded. The figure per clean is `RunRecord.freedBytes`, the one History has always
+shown (free space after minus before, or the steps' own gains when that is not positive); per cleaner,
+the free-space gain around each successful step. "Since" is the first clean counted, so after
+trimming before 0.6 it reads "since <first recorded clean>".
+
+**Trend** (`FreeSpaceSample`, `TrendRules`, `FileTrendStore`): `trend.json` next to the history, a
+reading at most once an hour from the tick and one marked `c` right after each clean, written
+atomically. Readings older than 90 days are dropped, those older than 14 days thinned to one per
+6 hours (the lowest; a clean in the slice keeps its mark): at most about 650 readings. A reading dated
+after the newest one (the clock went back) replaces the later ones. A file that cannot be decoded is
+treated as empty. The panel's `TrendBox` (CleanUI `TrendChart.swift`, drawn with paths, no Charts) shows
+the last 56 days as at most 112 points (lowest per slice) with a green dot per clean, the total freed
+next to its title, and a VoiceOver summary ("Free space over 8 weeks: lowest 3.8 GB, now 38.2 GB, 9
+cleans."). It appears once there are two readings, only while monitoring; it adds 73 pt to the panel
+(404 → 477 pt with nine cleaners, `RhythmUITests.testTrendFitsThePanelsHeightBudget`), which leaves it
+well inside a 1280×720 display, so it is always shown rather than folded away.
+
 ### Preview and the first clean
 
 Preview (the panel's Preview button, the eye on each row, Settings › Automatic Cleaning) lists what a
@@ -287,7 +333,8 @@ build, free space, every permission's state, whether the root helper answers the
 handshake (and with which protocol), what detection found (paths under the home folder as `~`), each
 cleaner on, off or unavailable, and a settings summary (levels, timing, automatic cleaning, OrbStack mode,
 Apple AI bundles, Mole's Trash setting, `cleaningReviewed`, `welcomeDone`, history count, icon and Show app
-in). It works without `--dry-run`, against the real settings, and is read-only by construction: it writes
+in), and since 0.6 the schedule with its next run and the totals (caught up with the history in memory;
+nothing is written). It works without `--dry-run`, against the real settings, and is read-only by construction: it writes
 no setting, registers nothing, deletes nothing, launches no tool, and does not quit or disturb a copy that
 is already running (the single-instance check comes after it). With `--dry-run` it reads the dry-run suite
 and honours `--detect`.
@@ -465,6 +512,11 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--print-status` | Print the read-only status report and exit (see "Status for checking an install"). Works without `--dry-run`. |
 | `--custom-cleaners <file>\|none` | Dry run only: the user's own cleaners the dry run starts with, all switched on (kept in the dry-run suite): a JSON list of cleaners (ids as given, e.g. `tools/fixtures/custom-cleaners.json`) or a recipe (ids `custom-1`, `custom-2`, …). Their runs and previews are canned; nothing is read or run. |
 | `--custom-edit <id>\|new\|minimums\|import:<file>` | Dry run only: at the `--open-window-after` time, open Settings › Your Cleaners with that cleaner's editor (or a new one), Cleaner Options with the minimums sheet, or the review of a recipe file. |
+| `--now <ISO date>` | Dry run only: the engine's clock starts at that moment (`2027-01-03T02:59:30` is local time; a `Z` or offset is honoured) and runs on in real time; with `--tick-seconds N` the checks come every N s. Schedules, the trend, history dates and the demo fixtures follow it. `--print-status --dry-run --now …` reports the schedule's next run as of then. |
+| `--schedule weekly:sun:03:00\|monthly:1:03:00\|off` | Dry run only: the schedule the dry run starts with, as if switched on at the (`--now`) start: only slots from then on are owed. |
+| `--schedule-last <ISO date>` | Dry run only: the latest scheduled slot already dealt with, to stage a missed clean (a date before the last slot: it runs once at launch). |
+| `--history-fixture demo\|<file.jsonl>` | Dry run only: start with this history in a folder of its own (`$TMPDIR/CleanMyMini-dryrun-fixture/`, emptied first); the totals are built from it as on a first 0.6 launch. `demo` makes up about 40 weeks of cleans ending now (weekly scheduled cleans, one low-space clean after a large download three weeks ago, a few by hand; Xcode and Homebrew left to Mole), ending at the free space the dry run starts with. |
+| `--trend-fixture demo\|<file.json>` | Dry run only: start with these free-space readings (`{"samples":[{"t":<unix seconds>,"free":<bytes>,"c":true}]}` or a bare list); `demo` matches the demo history. |
 | `--probe-processes Xcode,java` | Dry run only: the activity probe reports these process names as running (custom busy rules by name; Mole's Xcode check, so the Xcode step takes derived data). Also replaces the real probe, so images do not depend on what runs on the Mac. |
 
 In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), as are
@@ -485,7 +537,11 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
   `iconStyle` (`auto`, `light`, `dark`); Show app in: key `showIn` (`both`, `menubar`, `dock`). Unknown
   values read as the default (Automatic; Menu bar only). Dry runs keep all three in `com.hetge.CleanMyMini.dryrun`.
   The welcome was closed once: key `welcomeDone` (Bool) in the same domain.
-- History: `~/Library/Application Support/CleanMyMini/history.jsonl`
+- History: `~/Library/Application Support/CleanMyMini/history.jsonl` (the newest 500 cleans); next to it
+  `totals.json` (running totals, 0.6) and `trend.json` (free space about hourly, 90 days, 0.6). Dry runs
+  use `$TMPDIR/CleanMyMini-dryrun/` (or `-fixture/` with the fixture flags). Settings 0.6 added `schedule`
+  and `scheduleLastSlot`; history and logs may now say `"trigger":"scheduled"`, which a version before
+  0.6 cannot read (it skips those lines; everything else still loads).
 - Last log of each cleaner (shown in the Cleaning log window): `~/Library/Application Support/CleanMyMini/logs/<cleaner>.json`
 - Logs: `log stream --predicate 'subsystem BEGINSWITH "com.hetge.CleanMyMini"'`
 
@@ -501,12 +557,12 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 
 The README images in `docs/images/` (`popover-light`, `popover-dark`, `cleaning`, `ask`, `log`,
 `preview`, `script`, `settings-general`, `settings-cleaners`, `settings-developer`, `settings-custom`,
-`settings-orbstack`, `settings-permissions`, `about`, `welcome`; not the `icon-*.gif`) come from
+`settings-orbstack`, `settings-permissions`, `settings-automatic`, `history`, `about`, `welcome`; not the `icon-*.gif`) come from
 dry-run instances of the debug build, one window each, captured by window id (`screencapture -l -o`, no
 shadow) and rewritten as 256-colour sRGB PNGs by `tools/quantize-png.swift`:
 
 ```
-tools/screenshots.sh                 # build (debug), then capture all fifteen
+tools/screenshots.sh                 # build (debug), then capture all seventeen
 tools/screenshots.sh --no-build ask  # recapture some, by name
 ```
 
@@ -524,4 +580,6 @@ The script fakes detection (`--detect xcode,homebrew,pnpm,npm,orbstack,docker,mo
 processes (`--probe-processes Finder`), starts with a new install's cleaners (`--cleaners defaults
 --new-cleaners-note none`) and no cleaners of your own (`--custom-cleaners none`; the `settings-custom`
 image loads `tools/fixtures/custom-cleaners.json`), so the images do not depend on what is installed
-or running on the Mac that takes them or on earlier dry runs. `--probe-busy` reasons are worded like the real probe's ("pnpm install is running, started by Claude Code.").
+or running on the Mac that takes them or on earlier dry runs. The panels, `settings-automatic`,
+`history` and `about` use `--history-fixture demo --trend-fixture demo --schedule weekly:sun:03:00`:
+made-up but plausible figures, not this Mac's. `--probe-busy` reasons are worded like the real probe's ("pnpm install is running, started by Claude Code.").

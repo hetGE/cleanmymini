@@ -289,7 +289,8 @@ final class TextsTests: XCTestCase {
                                     CleanerResult(cleaner: .orbstack, outcome: .skipped("in use")),
                                     CleanerResult(cleaner: .powerlog, outcome: .failed("exit 1"))])
         XCTAssertEqual(Texts.triggerName(.manual), "Manual")
-        XCTAssertEqual(Texts.triggerName(.automatic), "Automatic")
+        XCTAssertEqual(Texts.triggerName(.automatic), "Low space")
+        XCTAssertEqual(Texts.triggerName(.scheduled), "Scheduled")
         XCTAssertEqual(Texts.freedBytes(r), 14 * gb)
         XCTAssertEqual(Texts.outcomeLine(r.results[0]), "pnpm store: freed 240 MB")
         XCTAssertEqual(Texts.outcomeLine(r.results[1]), "OrbStack: skipped (in use)")

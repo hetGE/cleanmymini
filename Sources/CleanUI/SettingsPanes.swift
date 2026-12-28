@@ -14,6 +14,7 @@ public enum SettingsVisibility {
         case .firstPreview: !state.settings.cleaningReviewed
         case .trashMinAge: state.settings.enabledCleaners.contains(.trash)
         case .newCleaners: !Texts.newCleanersToMention(state).isEmpty
+        case .scheduleWhen: state.settings.schedule.isOn
         case .cleanerOther: false
         default: true
         }
@@ -340,6 +341,34 @@ struct AutomaticPane: View {
                     }
                 }
             }
+            Section {
+                SettingRow(.schedule) {
+                    Picker(selection: scheduleBinding(\.kind)) {
+                        ForEach(CleaningSchedule.Kind.allCases, id: \.self) { k in
+                            Text(Texts.scheduleKindName(k)).tag(k)
+                        }
+                    } label: {
+                        SettingLabel(.schedule)
+                    }
+                    .accessibilityLabel(SettingsCatalog[.schedule].title)
+                }
+                if SettingsVisibility.isVisible(.scheduleWhen, state: state) {
+                    SettingRow(.scheduleWhen) {
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                dayPicker
+                                timePicker
+                            }
+                        } label: {
+                            SettingLabel(.scheduleWhen, extraDetail: Texts.scheduleNextLine(state.scheduleNext, now: state.now()))
+                        }
+                    }
+                }
+            } header: {
+                Text("Schedule")
+            } footer: {
+                if state.settings.schedule.isOn { FormFooter(Texts.scheduleRules) }
+            }
             Section("Timing") {
                 SettingStepper(id: .cooldownHours, value: settingBinding(state, actions, \.cooldownHours),
                                range: SettingsRules.cooldownRange, format: { "\(Int($0)) h" })
@@ -348,6 +377,57 @@ struct AutomaticPane: View {
             }
         }
         .settingsFormStyle()
+    }
+
+    private func scheduleBinding<T>(_ keyPath: WritableKeyPath<CleaningSchedule, T>) -> Binding<T> {
+        Binding(
+            get: { state.settings.schedule[keyPath: keyPath] },
+            set: { value in
+                var s = state.settings
+                s.schedule[keyPath: keyPath] = value
+                actions.updateSettings(SettingsRules.validated(s))
+            })
+    }
+
+    @ViewBuilder private var dayPicker: some View {
+        if state.settings.schedule.kind == .monthly {
+            Picker("Day of the month", selection: scheduleBinding(\.dayOfMonth)) {
+                ForEach(Array(CleaningSchedule.dayOfMonthRange), id: \.self) { d in
+                    Text("the \(Format.ordinal(d))").tag(d)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        } else {
+            Picker("Day", selection: scheduleBinding(\.weekday)) {
+                ForEach(Texts.weekdayOrder, id: \.self) { d in
+                    Text(Texts.weekdayNames[d - 1]).tag(d)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
+    private var timePicker: some View {
+        Picker("Time", selection: Binding(
+            get: { state.settings.schedule.hour * 60 + state.settings.schedule.minute },
+            set: { v in
+                var s = state.settings
+                s.schedule.hour = v / 60
+                s.schedule.minute = v % 60
+                actions.updateSettings(SettingsRules.validated(s))
+            })) {
+            // A time set elsewhere (not on the half hour) stays selectable.
+            let current = state.settings.schedule.hour * 60 + state.settings.schedule.minute
+            let times = Set(Texts.scheduleTimes.map { $0.0 * 60 + $0.1 }).union([current]).sorted()
+            ForEach(times, id: \.self) { t in
+                Text(Format.clockTime(hour: t / 60, minute: t % 60)).tag(t)
+            }
+        }
+        .labelsHidden()
+        .fixedSize()
+        .monospacedDigit()
     }
 }
 
@@ -703,18 +783,26 @@ struct MolePane: View {
 
 struct HistoryPane: View {
     let history: [RunRecord]
+    var totals: CleaningTotals = CleaningTotals()
 
     var body: some View {
         Group {
-            if history.isEmpty {
+            if history.isEmpty && totals.isEmpty {
                 ContentUnavailableView("No cleans yet", systemImage: "clock",
                                        description: Text("Finished cleans appear here."))
             } else {
                 Form {
+                    if let line = Texts.totalsLine(totals) {
+                        Section {
+                            TotalsHeader(totals: totals, line: line)
+                        }
+                    }
                     Section {
                         ForEach(history) { record in
                             HistoryRow(record: record)
                         }
+                    } header: {
+                        Text("Latest cleans")
                     }
                 }
                 .settingsFormStyle()
@@ -722,6 +810,57 @@ struct HistoryPane: View {
         }
         .preference(key: SettingRowsKey.self, value: [.history])
         .environment(\.settingsHighlight, nil)
+    }
+}
+
+/// "Freed 212 GB since March 2026", how many cleans, and what each cleaner freed (from the running
+/// totals, which outlive the trimming of the list below).
+private struct TotalsHeader: View {
+    let totals: CleaningTotals
+    let line: String
+    @State private var expanded = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(line).font(.title3.weight(.semibold)).foregroundStyle(.green)
+            Text(Texts.totalsDetail(totals)).font(.callout).foregroundStyle(.secondary)
+            DisclosureGroup(isExpanded: $expanded) {
+                VStack(alignment: .leading, spacing: 6) {
+                    // Two columns, so nine cleaners take five lines.
+                    Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 3) {
+                        let items = totals.cleanersByFreed
+                        ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { i in
+                            GridRow {
+                                cell(items[i])
+                                if i + 1 < items.count { cell(items[i + 1]) } else { Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
+                            }
+                        }
+                    }
+                    Text(Texts.totalsHonesty)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 4)
+            } label: {
+                Text("Per cleaner").font(.callout)
+            }
+            .padding(.top, 2)
+        }
+        .monospacedDigit()
+        .padding(.vertical, 2)
+    }
+
+    private func cell(_ item: (CleanerID, CleaningTotals.PerCleaner)) -> some View {
+        let t = Texts.perCleanerTotal(item.0, item.1)
+        return HStack {
+            Text(t.name).lineLimit(1)
+            Spacer(minLength: 6)
+            Text(t.figure).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -758,6 +897,8 @@ struct AboutPane: View {
     /// Info.plist of the running app; nil shows "Version unknown".
     var info: [String: Any]?
     var icon: NSImage?
+    /// "Freed 212 GB since March 2026" under the description; nil before the first clean.
+    var totalsLine: String? = nil
 
     var body: some View {
         ScrollView {
@@ -795,6 +936,13 @@ struct AboutPane: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 380)
                 .padding(.top, 14)
+            if let totalsLine {
+                Text(totalsLine)
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.green)
+                    .monospacedDigit()
+                    .padding(.top, 8)
+            }
             SettingRow(.acknowledgements) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(SettingsCatalog[.acknowledgements].title).font(.caption.weight(.semibold))

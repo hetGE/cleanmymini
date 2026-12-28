@@ -7,7 +7,7 @@
 #
 # Images: popover-light popover-dark cleaning ask log preview script settings-general
 #         settings-cleaners settings-developer settings-custom settings-orbstack settings-permissions
-#         about welcome
+#         settings-automatic history about welcome
 #
 # Every instance runs with --dry-run (nothing is cleaned, the dry-run defaults suite is used).
 # Only that instance's own window is captured (screencapture -l <window id> -o, no shadow), found
@@ -101,11 +101,14 @@ DETECT="xcode,homebrew,pnpm,npm,orbstack,docker,mole"
 BASE=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune --detect "$DETECT"
       --cleaners defaults --new-cleaners-note none --mole-leave-trash on --probe-processes Finder)
 COMMON=("${BASE[@]}" --custom-cleaners none)
+# 0.6: about 40 weeks of made-up cleans and eight weeks of free-space readings ending now (plausible,
+# not this Mac's), and a weekly schedule, for the panel's trend, History, About and Automatic Cleaning.
+RHYTHM=(--history-fixture demo --trend-fixture demo --schedule weekly:sun:03:00)
 CUSTOM_COMMON=("${BASE[@]}" --custom-cleaners "$ROOT/tools/fixtures/custom-cleaners.json")
 
 # The menu bar panel, idle: 38.2 GB free of the disk.
-shot popover-light 4 "${COMMON[@]}" --appearance light --simulate-free-gb 38.2 --open-popover
-shot popover-dark 4 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --open-popover
+shot popover-light 4 "${COMMON[@]}" "${RHYTHM[@]}" --appearance light --simulate-free-gb 38.2 --open-popover
+shot popover-dark 4 "${COMMON[@]}" "${RHYTHM[@]}" --appearance dark --simulate-free-gb 38.2 --open-popover
 
 # Under the 5 GB threshold: the automatic clean starts after two readings (1 s apart). The power
 # log finishes, then Apple AI data holds after its first line (--dry-run-hold), so the capture
@@ -128,10 +131,11 @@ shot preview 32 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --open-
 # The read-only script viewer of the pnpm step, over Settings › Cleaners.
 PICK_WIDTH=640 shot script 6 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --show-script pnpm --open-window-after 1
 
-# Settings panes.
-for pane in general cleaners developer orbstack permissions about; do
-    file="settings-$pane"; [[ $pane == about ]] && file=about
-    shot "$file" 5 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 \
+# Settings panes (Automatic Cleaning, History and About with the made-up history and schedule).
+for pane in general cleaners developer orbstack permissions automatic history about; do
+    file="settings-$pane"; [[ $pane == about ]] && file=about; [[ $pane == history ]] && file=history
+    extra=(); [[ $pane == automatic || $pane == history || $pane == about ]] && extra=("${RHYTHM[@]}")
+    shot "$file" 5 "${COMMON[@]}" ${extra[@]+"${extra[@]}"} --appearance dark --simulate-free-gb 38.2 \
         --open-window settings --open-window-after 1 --settings-tab "$pane"
 done
 

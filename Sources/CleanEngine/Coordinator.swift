@@ -11,6 +11,12 @@ public final class Coordinator: AppActions {
     private let settingsStore: SettingsStoring
     private let historyStore: HistoryStoring
     private let logStore: LogStoring
+    private let totalsStore: TotalsStoring
+    private let trendStore: TrendStoring
+    /// The calendar scheduled cleans are reckoned in (time zone and DST rules; follows the Mac's).
+    private let calendar: Calendar
+    /// Dry run: one line per decision about the schedule and the trend (stderr).
+    public var trace: ((String) -> Void)?
     private let notifier: Notifying
     private let clock: CleanCore.Clock
     private let registerDaemon: () async -> Void
@@ -48,6 +54,9 @@ public final class Coordinator: AppActions {
                 settingsStore: SettingsStoring,
                 history: HistoryStoring,
                 logStore: LogStoring = InMemoryLogStore(),
+                totals: TotalsStoring = InMemoryTotalsStore(),
+                trend: TrendStoring = InMemoryTrendStore(),
+                calendar: Calendar = .autoupdatingCurrent,
                 notifier: Notifying,
                 clock: CleanCore.Clock,
                 registerDaemon: @escaping () async -> Void = {},
@@ -61,6 +70,9 @@ public final class Coordinator: AppActions {
         self.settingsStore = settingsStore
         self.historyStore = history
         self.logStore = logStore
+        self.totalsStore = totals
+        self.trendStore = trend
+        self.calendar = calendar
         self.notifier = notifier
         self.clock = clock
         self.registerDaemon = registerDaemon
@@ -71,6 +83,25 @@ public final class Coordinator: AppActions {
         let logs = Self.recovered(logStore.loadAll())
         state.logs = logs
         state.runCleaners = Self.latestRun(logs)
+        state.now = { [clock] in clock.now() }
+        state.totals = Self.loadedTotals(totals, history: history)
+        state.trend = TrendRules.pruned(trend.load(), now: clock.now())
+        updateScheduleNext()
+    }
+
+    /// The running totals, caught up with the history (a clean recorded after the totals were last
+    /// written), or built from the whole history the first time (an install from before 0.6).
+    nonisolated static func loadedTotals(_ store: TotalsStoring, history: HistoryStoring) -> CleaningTotals {
+        let all = history.recent(limit: Int.max)
+        let totals: CleaningTotals
+        if let stored = store.load() {
+            totals = stored.catchingUp(with: all)
+            if totals != stored { store.save(totals) }
+        } else {
+            totals = CleaningTotals.of(all)
+            store.save(totals)
+        }
+        return totals
     }
 
     /// Settings from an install that cleaned before 0.2 (it has history but no review flag): that
@@ -182,11 +213,12 @@ public final class Coordinator: AppActions {
             return
         }
         state.disk = reading
+        recordTrend(reading, clean: false)
         // Clear only our own disk-read error; other errors (root helper, login item) belong to the app.
         if diskReadFailed { state.lastError = nil; diskReadFailed = false }
 
         // An unanswered automatic question: if whatever was busy has finished, stop asking and clean.
-        if case .asking = state.phase, let p = pending, p.trigger == .automatic, !runInProgress,
+        if case .asking = state.phase, let p = pending, p.trigger.isUnattended, !runInProgress,
            !(state.settings.orbMode == .confirmFirst && p.held.contains(.orbstack)) {
             var report = await probe.probe()
             dropStepsLeftToMole(&report)
@@ -194,26 +226,121 @@ public final class Coordinator: AppActions {
                 pending = nil
                 notifier.withdrawQuestion()
                 state.activity = report
-                await execute(trigger: .automatic, toRun: p.candidates, held: [], scope: p.scope)
+                await execute(trigger: p.trigger, toRun: p.candidates, held: [], scope: p.scope)
             }
             return
         }
 
         guard state.phase == .monitoring, !runInProgress, !state.previewInProgress else { lowStreak = 0; return }
         if reading.freeGB < state.settings.thresholdGB { lowStreak += 1 } else { lowStreak = 0 }
-        guard state.settings.autoCleanEnabled, lowStreak >= 2 else { return }
-        lowStreak = 0
-        // Fresh install: the first automatic clean waits until a preview was seen (or the user
-        // allowed automatic cleaning). Say so once per launch; the popover keeps saying it.
-        guard state.settings.cleaningReviewed else {
-            if !previewFirstPosted {
-                previewFirstPosted = true
-                notifier.post(.previewFirst(freeBytes: reading.freeBytes))
+        if state.settings.autoCleanEnabled, lowStreak >= 2 {
+            lowStreak = 0
+            // Fresh install: the first automatic clean waits until a preview was seen (or the user
+            // allowed automatic cleaning). Say so once per launch; the popover keeps saying it.
+            guard state.settings.cleaningReviewed else {
+                if !previewFirstPosted {
+                    previewFirstPosted = true
+                    notifier.post(.previewFirst(freeBytes: reading.freeBytes))
+                }
+                return
             }
+            await refreshAvailability()
+            await beginRun(trigger: .automatic, candidates: automaticCandidates, scope: availableCleaners)
+            return
+        }
+        await runScheduleIfDue(now: now)
+    }
+
+    // MARK: - Schedule
+
+    /// The slot the scheduled clean being started or asked about is for.
+    private var scheduledSlot: Date?
+    private var lastScheduleTrace: String?
+
+    private func traceSchedule(_ line: String) {
+        guard line != lastScheduleTrace else { return }
+        lastScheduleTrace = line
+        trace?("schedule: " + line)
+    }
+
+    /// "2027-01-03T03:00:00+11:00" in the calendar's time zone (dry-run traces).
+    private func stamp(_ d: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.timeZone = calendar.timeZone
+        return f.string(from: d)
+    }
+
+    /// A scheduled clean waits until this long after the start of the latest clean (any clean,
+    /// also one started by hand): the cooldown.
+    private var scheduleNotBefore: Date? {
+        guard let last = state.history.first else { return nil }
+        let seconds = last.results.reduce(0) { $0 + max(0, $1.seconds) }
+        return last.date.addingTimeInterval(seconds + state.settings.cooldownHours * 3600)
+    }
+
+    /// Records `slot` as dealt with (saved at once, so a quit or crash does not repeat it).
+    private func setScheduleLastSlot(_ slot: Date) {
+        var s = state.settings
+        guard s.scheduleLastSlot != slot else { return }
+        s.scheduleLastSlot = slot
+        settingsStore.save(s)
+        state.settings = s
+    }
+
+    /// Recomputes `state.scheduleNext` (the panel and Settings show it).
+    func updateScheduleNext() {
+        let s = state.settings
+        let next = ScheduleCalendar.nextRun(s.schedule, lastSlot: s.scheduleLastSlot, now: clock.now(),
+                                            notBefore: scheduleNotBefore, calendar: calendar)
+        if state.scheduleNext != next { state.scheduleNext = next }
+    }
+
+    /// The scheduled clean, when a slot is owed: through the same path as a low-space clean (first
+    /// preview, busy check and question, commands not yet run by hand left out, minimums), never
+    /// within the cooldown of another clean. Missed slots (asleep, off, not running) give one clean.
+    private func runScheduleIfDue(now: Date) async {
+        defer { updateScheduleNext() }
+        let s = state.settings
+        guard s.schedule.isOn else { return }
+        let last = ScheduleCalendar.normalizedLastSlot(s.scheduleLastSlot, now: now)
+        if last != s.scheduleLastSlot {
+            traceSchedule(s.scheduleLastSlot == nil ? "counting from \(stamp(last))" : "last slot \(stamp(s.scheduleLastSlot!)) is in the future (clock set back); counting from \(stamp(last))")
+            setScheduleLastSlot(last)
+        }
+        guard let slot = ScheduleCalendar.dueSlot(s.schedule, lastSlot: last, now: now, calendar: calendar) else {
+            if let next = ScheduleCalendar.nextSlot(after: now, s.schedule, calendar: calendar) { traceSchedule("next slot \(stamp(next))") }
+            return
+        }
+        if let notBefore = scheduleNotBefore, now < notBefore {
+            traceSchedule("slot \(stamp(slot)) is owed; waits for the cooldown after the last clean, until \(stamp(notBefore))")
+            return
+        }
+        guard state.settings.cleaningReviewed else {
+            traceSchedule("slot \(stamp(slot)) is owed; waits for the first preview")
             return
         }
         await refreshAvailability()
-        await beginRun(trigger: .automatic, candidates: automaticCandidates, scope: availableCleaners)
+        let candidates = automaticCandidates
+        guard !candidates.isEmpty else {
+            traceSchedule("slot \(stamp(slot)): no cleaner to run; marked done")
+            setScheduleLastSlot(slot)
+            return
+        }
+        traceSchedule("slot \(stamp(slot)) is owed; starting a scheduled clean at \(stamp(now))")
+        scheduledSlot = slot
+        await beginRun(trigger: .scheduled, candidates: candidates, scope: availableCleaners)
+    }
+
+    // MARK: - Free space trend
+
+    /// Adds a reading to the trend (at most hourly, or always right after a clean) and saves it.
+    private func recordTrend(_ reading: DiskReading, clean: Bool) {
+        let now = clock.now()
+        // The clock went back: readings dated later than now are dropped by `appending`.
+        guard clean || TrendRules.wantsSample(state.trend, now: now)
+                || (state.trend.last.map { $0.date > now } ?? false) else { return }
+        state.trend = TrendRules.appending(FreeSpaceSample(date: now, freeBytes: reading.freeBytes, clean: clean), to: state.trend)
+        trendStore.save(state.trend)
     }
 
     /// Busy cleaners whose every pile Mole takes in this clean are not busy for the app: their step
@@ -249,7 +376,7 @@ public final class Coordinator: AppActions {
 
     /// Why an enabled cleaner is not part of this clean.
     private func notRunReason(_ c: CleanerID, trigger: RunTrigger) -> String {
-        if trigger == .automatic, state.settings.enabledCleaners.contains(c),
+        if trigger.isUnattended, state.settings.enabledCleaners.contains(c),
            let custom = state.settings.custom(c), !custom.allowedInAutomaticCleaning {
             return LogLines.notRunByHandYet
         }
@@ -290,7 +417,7 @@ public final class Coordinator: AppActions {
         dropStepsLeftToMole(&report)
 
         var heldSet = Set(candidates).intersection(report.busy)
-        if trigger == .automatic, state.settings.orbMode == .confirmFirst, candidates.contains(.orbstack) {
+        if trigger.isUnattended, state.settings.orbMode == .confirmFirst, candidates.contains(.orbstack) {
             heldSet.insert(.orbstack)
             if !report.busy.contains(.orbstack) {
                 report.busy.insert(.orbstack)
@@ -310,9 +437,10 @@ public final class Coordinator: AppActions {
             state.steps[c] = heldSet.contains(c) ? .held(report.reasons[c] ?? "In use") : .pending
         }
         pending = PendingRun(trigger: trigger, candidates: candidates, held: held, scope: scope)
+        state.askingFor = trigger
         state.phase = .asking(report)
         runInProgress = false
-        notifier.post(.question(report, freeBytes: currentFree()))
+        notifier.post(.question(report, freeBytes: currentFree(), scheduled: trigger == .scheduled))
     }
 
     public func answer(_ answer: UserAnswer) {
@@ -322,7 +450,7 @@ public final class Coordinator: AppActions {
         switch answer {
         case .notNow:
             // "Not now" to a manual run is just a cancel; only automatic questions snooze.
-            state.phase = p.trigger == .automatic
+            state.phase = p.trigger.isUnattended
                 ? .snoozed(until: clock.now().addingTimeInterval(state.settings.snoozeMinutes * 60))
                 : .monitoring
             resetSteps()
@@ -335,7 +463,8 @@ public final class Coordinator: AppActions {
                 resetSteps()
                 for c in p.held { state.steps[c] = .skipped("in use") }
                 writeNotRunLogs(scope: p.scope, held: p.held, trigger: p.trigger)
-                state.phase = p.trigger == .automatic
+                if p.trigger == .scheduled { markScheduledSlotDone() }
+                state.phase = p.trigger.isUnattended
                     ? .cooldown(until: clock.now().addingTimeInterval(state.settings.cooldownHours * 3600))
                     : .monitoring
                 return
@@ -457,6 +586,7 @@ public final class Coordinator: AppActions {
     private func execute(trigger: RunTrigger, toRun: [CleanerID], held: [CleanerID], scope: [CleanerID]) async {
         runInProgress = true
         defer { runInProgress = false }
+        if trigger == .scheduled { markScheduledSlotDone() }
         let settings = runSettings(state.activity)
         let runID = UUID()
         // Minimums apply to a clean of several cleaners; a cleaner run on its own always runs.
@@ -561,17 +691,23 @@ public final class Coordinator: AppActions {
                                freeBytesBefore: freeBefore, freeBytesAfter: freeAfter, results: results)
         historyStore.append(record)
         state.history = historyStore.recent(limit: Self.historyLimit)
+        var totals = state.totals
+        totals.add(record)
+        state.totals = totals
+        totalsStore.save(totals)
+        if let a = try? disk.read() { recordTrend(a, clean: true) }
         notifier.post(.cleaningFinished(record))
 
         switch trigger {
-        case .automatic:
+        case .automatic, .scheduled:
             state.phase = .cooldown(until: clock.now().addingTimeInterval(settings.cooldownHours * 3600))
-            if Double(freeAfter) / 1_073_741_824 < settings.thresholdGB {
+            if trigger == .automatic, Double(freeAfter) / 1_073_741_824 < settings.thresholdGB {
                 notifier.post(.stillLow(freeBytes: freeAfter))
             }
         case .manual:
             state.phase = .monitoring
         }
+        updateScheduleNext()
         state.stopRequested = false
         lowStreak = 0
         remeasure(ran)
@@ -582,6 +718,14 @@ public final class Coordinator: AppActions {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async { cont.resume() }
         }
+    }
+
+    /// The slot of the scheduled clean that is starting (or was answered "skip" with nothing left)
+    /// is done: it does not start again.
+    private func markScheduledSlotDone() {
+        let slot = scheduledSlot ?? clock.now()
+        scheduledSlot = nil
+        setScheduleLastSlot(max(slot, state.settings.scheduleLastSlot ?? slot))
     }
 
     /// A finished log with one line, for a cleaner that was part of a run but did not run.
@@ -729,6 +873,11 @@ public final class Coordinator: AppActions {
     public func updateSettings(_ settings: Settings) {
         var s = settings
         s.moleSkippedPiles = []                  // decided per clean, never kept
+        s.schedule = s.schedule.validated
+        // A schedule switched on or changed starts counting now: slots before it are not owed.
+        if s.schedule != state.settings.schedule {
+            s.scheduleLastSlot = s.schedule.isOn ? clock.now() : nil
+        }
         settingsStore.save(s)
         if s.customCleaners != state.settings.customCleaners {
             CleanerRegistry.install(s.customCleaners)
@@ -738,6 +887,7 @@ public final class Coordinator: AppActions {
             }
         }
         state.settings = s
+        updateScheduleNext()
     }
 
     public func registerRootDaemon() {

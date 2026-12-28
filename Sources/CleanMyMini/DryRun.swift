@@ -536,12 +536,16 @@ struct FakeBusyProbe: ActivityProbing {
     }
 }
 
-/// Sleeps a fixed interval whatever the coordinator asks for (dry run + `--tick-seconds`).
+/// Sleeps a fixed interval whatever the coordinator asks for (dry run + `--tick-seconds`), and with
+/// `--now` reads a clock that started at that moment and runs on in real time.
 struct FixedTickClock: CleanCore.Clock {
-    let seconds: Double
-    func now() -> Date { Date() }
-    func sleep(seconds _: Double) async {
-        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    /// nil: sleep as long as the coordinator asks (only `--now` given).
+    let seconds: Double?
+    /// Added to the real time (`--now`).
+    var offset: TimeInterval = 0
+    func now() -> Date { Date().addingTimeInterval(offset) }
+    func sleep(seconds asked: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64((seconds ?? asked) * 1_000_000_000))
     }
 }
 

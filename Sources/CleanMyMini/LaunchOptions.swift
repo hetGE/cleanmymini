@@ -105,6 +105,20 @@ struct LaunchOptions {
     /// `--probe-processes Xcode,java` (dry run only): the activity probe reports these processes as
     /// running (busy rules by name; Mole's Xcode check, so the Xcode step takes derived data).
     var probeProcesses: Set<String> = []
+    /// `--now <ISO date>` (dry run only): the engine's clock starts at that moment and runs on in
+    /// real time (with `--tick-seconds`, checks come that often): scheduled cleans, the trend and
+    /// the demo fixtures follow it. `2027-01-03T02:59:30` is local time; a `Z` or offset is honoured.
+    var now: Date? = nil
+    /// `--schedule weekly:sun:03:00|monthly:1:03:00|off` (dry run only): the schedule a dry run starts with.
+    var schedule: CleaningSchedule? = nil
+    /// `--schedule-last <ISO date>` (dry run only): the latest scheduled moment already dealt with
+    /// (stage a missed clean: a date before the last slot). Without it, `--schedule` counts from now.
+    var scheduleLast: Date? = nil
+    /// `--history-fixture demo|<file.jsonl>` (dry run only): the history (and totals) the dry run starts
+    /// with, in its own folder; `demo` makes up about 40 weeks of cleans ending now.
+    var historyFixture: String? = nil
+    /// `--trend-fixture demo|<file.json>` (dry run only): the free-space readings the dry run starts with.
+    var trendFixture: String? = nil
     /// `--print-status`: print a read-only status report and exit (works without `--dry-run`).
     var printStatus = false
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
@@ -277,6 +291,27 @@ struct LaunchOptions {
             }
         }
         printStatus = arguments.contains("--print-status")
+        if let raw = Self.value(after: "--now", in: arguments) {
+            if dryRun {
+                now = Self.parseDate(raw)
+                if now == nil { ignored.append("--now (cannot read \(raw))") }
+            } else { ignored.append("--now") }
+        }
+        if let raw = Self.value(after: "--schedule", in: arguments) {
+            if dryRun {
+                schedule = CleaningSchedule(argument: raw)
+                if schedule == nil { ignored.append("--schedule (cannot read \(raw))") }
+            } else { ignored.append("--schedule") }
+        }
+        if let raw = Self.value(after: "--schedule-last", in: arguments) {
+            if dryRun { scheduleLast = Self.parseDate(raw) } else { ignored.append("--schedule-last") }
+        }
+        if let raw = Self.value(after: "--history-fixture", in: arguments) {
+            if dryRun { historyFixture = raw } else { ignored.append("--history-fixture") }
+        }
+        if let raw = Self.value(after: "--trend-fixture", in: arguments) {
+            if dryRun { trendFixture = raw } else { ignored.append("--trend-fixture") }
+        }
         if arguments.contains("--welcome") {
             if dryRun { welcome = true } else { ignored.append("--welcome") }
         }
@@ -302,6 +337,20 @@ struct LaunchOptions {
                 ignored.append("--fake-permissions")
             }
         }
+    }
+
+    /// `2027-01-03T02:59:30` (local time), `2027-01-03T02:59:30Z`, `2027-01-03T02:59:30+01:00`, `2027-01-03`.
+    static func parseDate(_ raw: String) -> Date? {
+        let iso = ISO8601DateFormatter()
+        if let d = iso.date(from: raw) { return d }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+            f.dateFormat = format
+            if let d = f.date(from: raw) { return d }
+        }
+        return nil
     }
 
     /// "xcode,homebrew" → those tools; "none" → none; "all" → every tool. Unknown names are dropped.

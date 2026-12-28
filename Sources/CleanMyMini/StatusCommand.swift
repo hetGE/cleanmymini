@@ -37,7 +37,18 @@ enum StatusCommand {
         let historyDirectory = dryRun
             ? FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true)
             : FileHistoryStore.defaultDirectory
-        let history = FileHistoryStore(directory: historyDirectory).recent(limit: 10_000).count
+        let historyStore = FileHistoryStore(directory: historyDirectory)
+        let records = historyStore.recent(limit: Int.max)
+        let history = records.count
+        // Read-only: the stored totals caught up with the history in memory (nothing is written).
+        let totals = FileTotalsStore(directory: historyDirectory).load()?.catchingUp(with: records) ?? CleaningTotals.of(records)
+        // `--dry-run --now <date>`: the report as of that moment (the schedule's next run).
+        let now = (dryRun ? LaunchOptions.value(after: "--now", in: arguments).flatMap(LaunchOptions.parseDate) : nil) ?? Date()
+        let lastClean = records.first.map { r in
+            r.date.addingTimeInterval(r.results.reduce(0) { $0 + max(0, $1.seconds) } + settings.cooldownHours * 3600)
+        }
+        let scheduleNext = ScheduleCalendar.nextRun(settings.schedule, lastSlot: settings.scheduleLastSlot, now: now,
+                                                    notBefore: lastClean, calendar: .current)
 
         let info = Bundle.main.infoDictionary ?? [:]
         let home = SystemPermissionChecker.userHome
@@ -67,7 +78,7 @@ enum StatusCommand {
             ("app icon style", defaults.string(forKey: keys.1) ?? "default"),
             ("show in", defaults.string(forKey: keys.2) ?? "default"),
         ]
-        return StatusReport(
+        var report = StatusReport(
             version: info["CFBundleShortVersionString"] as? String ?? "?",
             build: info["CFBundleVersion"] as? String ?? "?",
             settingsSource: suiteName,
@@ -83,6 +94,9 @@ enum StatusCommand {
             welcomeDone: defaults.bool(forKey: WelcomeRules.doneKey),
             interface: interface,
             home: home)
+        report.scheduleNext = scheduleNext
+        report.totals = totals
+        return report
     }
 }
 

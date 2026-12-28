@@ -88,6 +88,56 @@ public enum PreviewFixtures {
         s.settings.customCleaners = customCleaners(CustomCleaner.maximumCount)
         s.settings.moleKeepPaths = ["~/.cache/huggingface", "~/Projects/datasets"]
         s.settings.setMinimum(.mole, 500_000_000)
+        // 0.6: a monthly schedule (both its rows show), totals and a trend.
+        s.settings.schedule = CleaningSchedule(kind: .monthly, dayOfMonth: 1, hour: 3, minute: 0)
+        s.scheduleNext = Date().addingTimeInterval(3 * 86_400)
+        s.totals = sampleTotals()
+        s.trend = sampleTrend(endingAt: Date(), free: Int64(7.4 * Double(gb)))
+        return s
+    }
+
+    /// Totals of about 40 weeks of cleans (0.6).
+    public static func sampleTotals(since: Date = Date().addingTimeInterval(-280 * 86_400)) -> CleaningTotals {
+        var t = CleaningTotals()
+        t.since = since
+        t.through = Date().addingTimeInterval(-86_400)
+        t.cleans = 44
+        t.byTrigger = ["scheduled": 39, "automatic": 1, "manual": 4]
+        let shares: [(CleanerID, Double, String?)] = [(.xcode, 72.4, nil), (.orbstack, 38.1, nil), (.pnpm, 31.7, nil),
+                                                     (.mole, 25.2, nil), (.docker, 16.9, nil), (.homebrew, 14.8, nil),
+                                                     (.appleAI, 8.3, nil), (.powerlog, 4.2, nil), ("custom-gradle", 3.1, "Gradle cache")]
+        for (c, g, name) in shares {
+            t.perCleaner[c.rawValue] = CleaningTotals.PerCleaner(freedBytes: Int64(g * Double(gb)), runs: c.isCustom ? 6 : 44, name: name)
+        }
+        t.freedBytes = Int64(212.6 * Double(gb))
+        return t
+    }
+
+    /// Eight weeks of hourly readings: free space falls during the day and a weekly clean brings it
+    /// back (Sundays), ending at `free` (0.6).
+    public static func sampleTrend(endingAt end: Date, free: Int64, days: Int = 56) -> [FreeSpaceSample] {
+        var out: [FreeSpaceSample] = []
+        let hours = days * 24
+        var level = Double(free) / Double(gb)
+        // Built backwards from the end: before a clean the disk had less free space.
+        for h in 0..<hours {
+            let t = end.addingTimeInterval(-Double(h) * 3600)
+            let weekHour = h % (7 * 24)
+            let isClean = weekHour == 7 * 24 - 1 && h > 0
+            out.append(FreeSpaceSample(date: t, freeBytes: Int64(level * Double(gb)), clean: isClean))
+            level += 0.035 + 0.02 * sin(Double(h) / 5)
+            if isClean { level -= 6.5 + Double((h / 168) % 3) }
+        }
+        return TrendRules.pruned(out.reversed(), now: end)
+    }
+
+    /// The panel with eight weeks of free-space readings and totals (0.6).
+    public static func monitoringWithTrend() -> AppState {
+        let s = base(free: Int64(38.2 * Double(gb)))
+        s.trend = sampleTrend(endingAt: Date(), free: s.disk!.freeBytes)
+        s.totals = sampleTotals()
+        s.settings.schedule = CleaningSchedule(kind: .weekly, weekday: 1, hour: 3, minute: 0)
+        s.scheduleNext = Date().addingTimeInterval(2 * 86_400)
         return s
     }
 
@@ -270,7 +320,7 @@ public enum PreviewFixtures {
     static func finishedLog(_ c: CleanerID, run: UUID, trigger: RunTrigger, start: Date, seconds: Double,
                             outcome: CleanerOutcome, freed: Int64, lines: Int) -> CleanerLog {
         var log = CleanerLog(cleaner: c, runID: run, trigger: trigger, startedAt: start)
-        log.append("Started \(Format.dayTime(start)) (\(trigger == .automatic ? "automatic" : "manual") run)")
+        log.append("Started \(Format.dayTime(start)) (\(trigger == .automatic ? "low-space" : "manual") run)")
         for l in sampleLines(c, count: lines) { log.append(l) }
         switch outcome {
         case .success: log.append("Finished in \(Texts.duration(seconds)): freed \(Format.bytes(freed))")
@@ -294,7 +344,7 @@ public enum PreviewFixtures {
         s.logs[.appleAI] = finishedLog(.appleAI, run: run, trigger: .automatic, start: t.addingTimeInterval(7), seconds: 14.8,
                                        outcome: .success, freed: Int64(4.4 * Double(gb)), lines: 40)
         var pnpm = CleanerLog(cleaner: .pnpm, runID: run, trigger: .automatic, startedAt: t.addingTimeInterval(22))
-        pnpm.append("Started \(Format.dayTime(pnpm.startedAt)) (automatic run)")
+        pnpm.append("Started \(Format.dayTime(pnpm.startedAt)) (low-space run)")
         for l in sampleLines(.pnpm, count: 5_200) { pnpm.append(l) }
         s.logs[.pnpm] = pnpm
         s.logs[.orbstack] = finishedLog(.orbstack, run: UUID(), trigger: .manual, start: t.addingTimeInterval(-86_400),

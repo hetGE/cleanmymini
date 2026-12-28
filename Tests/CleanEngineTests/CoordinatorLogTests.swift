@@ -160,6 +160,6 @@ extension CoordinatorTests {
         XCTAssertEqual(LogLines.duration(9.4), "9.4 s")
         XCTAssertEqual(LogLines.duration(3720), "1 h 2 min")
         XCTAssertEqual(LogLines.notRun("it is turned off in Settings.", at: d, trigger: .automatic, timeZone: utc),
-                       "Skipped 27 Dec 2026 at 14:35:03 (automatic run): it is turned off in Settings.")
+                       "Skipped 27 Dec 2026 at 14:35:03 (low-space run): it is turned off in Settings.")
     }
 }

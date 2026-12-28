@@ -105,7 +105,7 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // Disk space
     case warnGB, thresholdGB, stopAtTarget, targetGB
     // Automatic cleaning
-    case autoCleanEnabled, firstPreview, cooldownHours, snoozeMinutes
+    case autoCleanEnabled, firstPreview, cooldownHours, snoozeMinutes, schedule, scheduleWhen
     // Cleaners
     case cleanerPowerlog, cleanerAppleAI, cleanerTrash, cleanerMole, trashMinAge, newCleaners
     // Developer tools
@@ -218,13 +218,20 @@ public enum SettingsCatalog {
             return e(.disk, "Target free space", "", ["goal", "gb", "stop"], fallback: .stopAtTarget)
         case .autoCleanEnabled:
             return e(.automatic, "Clean automatically when space runs low", "Runs the enabled cleaners when free space drops under the clean level.",
-                     ["auto", "automatic", "background", "schedule", "on", "off"])
+                     ["auto", "automatic", "background", "low space", "on", "off"])
         case .firstPreview:
             return e(.automatic, "Before the first clean", "Automatic cleaning starts after you have seen a preview, or once you allow it here.",
                      ["preview", "first", "dry run", "what would be removed", "allow", "start", "review", "fresh"],
                      fallback: .autoCleanEnabled)
+        case .schedule:
+            return e(.automatic, "Clean on a schedule", "Also clean weekly or monthly, whatever the free space.",
+                     ["schedule", "scheduled", "weekly", "monthly", "every week", "every month", "time", "regular",
+                      "routine", "calendar", "sunday", "night", "rhythm", "timer"])
+        case .scheduleWhen:
+            return e(.automatic, "When", "", ["day", "time", "hour", "weekday", "date", "day of month", "next"],
+                     fallback: .schedule)
         case .cooldownHours:
-            return e(.automatic, "Wait between automatic cleans", "Automatic cleans never run closer together than this.",
+            return e(.automatic, "Wait between automatic cleans", "Automatic and scheduled cleans never run closer together than this.",
                      ["cooldown", "pause", "interval", "hours", "frequency"])
         case .snoozeMinutes:
             return e(.automatic, "Ask again after “Not now”", "Used when a busy tool makes CleanMyMini ask before cleaning.",
@@ -313,7 +320,8 @@ public enum SettingsCatalog {
         case .checkPermissions:
             return e(.permissions, "Check again", "", ["refresh", "recheck", "permissions"])
         case .history:
-            return e(.history, "Past cleans", "", ["history", "log", "freed", "runs", "previous", "record"])
+            return e(.history, "Past cleans", "", ["history", "log", "freed", "runs", "previous", "record",
+                                                   "total", "totals", "since", "per cleaner", "scheduled", "low space"])
         case .version:
             return e(.about, "Version", "", ["about", "build", "release", "hetge", "copyright"])
         case .acknowledgements:

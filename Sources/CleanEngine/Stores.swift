@@ -26,7 +26,7 @@ public final class UserDefaultsSettingsStore: SettingsStoring, @unchecked Sendab
         if stored["knownCleaners"] == nil { merged.removeValue(forKey: "knownCleaners") }
         // Likewise a blob without `orbMode` keeps the old default (full reset), not the new one.
         if stored["orbMode"] == nil { merged.removeValue(forKey: "orbMode") }
-        for (k, v) in stored where merged[k] != nil || k == "stopAtTargetGB" {
+        for (k, v) in stored where merged[k] != nil || k == "stopAtTargetGB" || k == "scheduleLastSlot" {
             var trial = merged
             trial[k] = v
             if let d = try? JSONSerialization.data(withJSONObject: trial),
@@ -154,4 +154,84 @@ public final class InMemoryLogStore: LogStoring, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return saveCount
     }
+}
+
+/// A small JSON file written atomically (totals, free-space trend). A file that cannot be read or
+/// decoded counts as missing: the caller starts over, the app does not stop.
+final class JSONFile<Value: Codable>: @unchecked Sendable {
+    let fileURL: URL
+    private let lock = NSLock()
+
+    init(_ fileURL: URL) { self.fileURL = fileURL }
+
+    func load() -> Value? {
+        lock.lock(); defer { lock.unlock() }
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        return try? decoder.decode(Value.self, from: data)
+    }
+
+    func save(_ value: Value) {
+        lock.lock(); defer { lock.unlock() }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(value) else { return }
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: .atomic)
+    }
+}
+
+/// `totals.json` next to `history.jsonl`: what every clean freed, kept when the history is trimmed.
+public final class FileTotalsStore: TotalsStoring, @unchecked Sendable {
+    private let file: JSONFile<CleaningTotals>
+    public var fileURL: URL { file.fileURL }
+
+    public init(directory: URL = FileHistoryStore.defaultDirectory) {
+        file = JSONFile(directory.appendingPathComponent("totals.json"))
+    }
+
+    public func load() -> CleaningTotals? { file.load() }
+    public func save(_ totals: CleaningTotals) { file.save(totals) }
+}
+
+/// `trend.json` next to `history.jsonl`: free space about once an hour, bounded by `TrendRules`.
+public final class FileTrendStore: TrendStoring, @unchecked Sendable {
+    struct Payload: Codable {
+        var version: Int = 1
+        var samples: [FreeSpaceSample]
+    }
+    private let file: JSONFile<Payload>
+    public var fileURL: URL { file.fileURL }
+
+    public init(directory: URL = FileHistoryStore.defaultDirectory) {
+        file = JSONFile(directory.appendingPathComponent("trend.json"))
+    }
+
+    /// Readings, oldest first; none when the file is missing or damaged.
+    public func load() -> [FreeSpaceSample] {
+        (file.load()?.samples ?? []).sorted { $0.date < $1.date }
+    }
+
+    public func save(_ samples: [FreeSpaceSample]) { file.save(Payload(samples: samples)) }
+}
+
+/// Totals and trend kept in memory (tests).
+public final class InMemoryTotalsStore: TotalsStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: CleaningTotals?
+    public init(_ value: CleaningTotals? = nil) { self.value = value }
+    public func load() -> CleaningTotals? { lock.lock(); defer { lock.unlock() }; return value }
+    public func save(_ totals: CleaningTotals) { lock.lock(); value = totals; lock.unlock() }
+}
+
+public final class InMemoryTrendStore: TrendStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: [FreeSpaceSample]
+    private var saveCount = 0
+    public init(_ samples: [FreeSpaceSample] = []) { self.samples = samples }
+    public func load() -> [FreeSpaceSample] { lock.lock(); defer { lock.unlock() }; return samples }
+    public func save(_ s: [FreeSpaceSample]) { lock.lock(); samples = s; saveCount += 1; lock.unlock() }
+    public var saves: Int { lock.lock(); defer { lock.unlock() }; return saveCount }
 }

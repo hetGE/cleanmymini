@@ -28,6 +28,11 @@ public struct StatusReport: Sendable {
     /// Icon, app icon style, show app in (raw stored values, "default" when unset).
     public var interface: [(String, String)]
     public var home: String
+    /// 0.6: when the next scheduled clean would be tried (nil while the schedule is off).
+    public var scheduleNext: Date? = nil
+    /// 0.6: the running totals (nil: none recorded).
+    public var totals: CleaningTotals? = nil
+    public var timeZone: TimeZone = .current
 
     public init(version: String, build: String, settingsSource: String, disk: DiskReading?,
                 permissions: PermissionReport?, helperPing: HelperPing, expectedProtocol: String,
@@ -145,12 +150,16 @@ public struct StatusReport: Sendable {
         let s = settings
         out.append("  Warn under \(Self.gbSetting(s.warnGB)), clean under \(Self.gbSetting(s.thresholdGB)), stop at target \(s.stopAtTargetGB.map(Self.gbSetting) ?? "off")")
         out.append("  Cooldown \(Int(s.cooldownHours)) h, snooze \(Int(s.snoozeMinutes)) min")
+        out.append("  Schedule \(scheduleDescription(s.schedule))" + (scheduleNext.map { ", next run \(stamp($0))" } ?? ""))
         out.append("  Automatic cleaning \(Self.onOff(s.autoCleanEnabled)), launch at login \(Self.onOff(s.launchAtLogin))")
         out.append("  OrbStack mode \(s.orbMode.rawValue), Apple AI model bundles \(Self.onOff(s.appleAIIncludeModelBundles)), Mole leaves the Trash \(Self.onOff(s.moleLeaveTrash))")
         out.append("  Trash: items older than \(s.trashMinAgeDays) days")
         out.append("  Xcode keeps derived data \(s.xcodeKeepDerivedDays == 0 ? "of no project" : "built in the last \(s.xcodeKeepDerivedDays) days"), Homebrew prune \(s.brewPruneDays == 0 ? "all" : "\(s.brewPruneDays) days"), pnpm keeps the store \(Self.onOff(s.pnpmKeepStore)), Mole keeps \(s.moleKeepPaths.count) extra path\(s.moleKeepPaths.count == 1 ? "" : "s")")
         out.append("  Custom cleaners \(s.customCleaners.count) of \(CustomCleaner.maximumCount)")
         out.append("  Cleaning reviewed \(s.cleaningReviewed ? "yes" : "no"), welcome done \(welcomeDone ? "yes" : "no"), history \(historyCount) clean\(historyCount == 1 ? "" : "s")")
+        if let t = totals, !t.isEmpty, let since = t.since {
+            out.append("  Freed \(Self.gb(t.freedBytes)) in \(t.cleans) clean\(t.cleans == 1 ? "" : "s") since \(day(since))")
+        }
         if !interface.isEmpty {
             out.append("  " + interface.map { "\($0.0) \($0.1)" }.joined(separator: ", "))
         }
@@ -159,6 +168,35 @@ public struct StatusReport: Sendable {
             while l.hasSuffix(" ") { l.removeLast() }
             return l
         }.joined(separator: "\n") + "\n"
+    }
+
+    /// "off", "weekly, Sunday 03:00", "monthly, day 1 03:00".
+    func scheduleDescription(_ s: CleaningSchedule) -> String {
+        let time = String(format: "%02d:%02d", s.hour, s.minute)
+        switch s.kind {
+        case .off: return "off"
+        case .weekly:
+            let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+            return "weekly, \(names[(s.weekday - 1 + 7) % 7]) \(time)"
+        case .monthly: return "monthly, day \(s.dayOfMonth) \(time)"
+        }
+    }
+
+    /// "Sun 3 Jan 2027 03:00" in the report's time zone.
+    func stamp(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "EEE d MMM yyyy HH:mm"
+        return f.string(from: d)
+    }
+
+    func day(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "d MMM yyyy"
+        return f.string(from: d)
     }
 
     /// "200 MB", "1.5 GB" (decimal, as minimums are chosen).
