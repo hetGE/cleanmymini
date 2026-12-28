@@ -39,6 +39,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var frameTimer: Timer?
     private var wakeTimer: Timer?
     private var appearanceObservation: NSKeyValueObservation?
+    /// The app's appearance: the in-app icon has a light and a dark version.
+    private var appAppearanceObservation: NSKeyValueObservation?
     private var reduceMotionObserver: NSObjectProtocol?
     private var lastIconFrame: MiniIconFrame?
     private var lastIconAppearance: NSAppearance.Name?
@@ -116,6 +118,14 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         }
         updateStatusItem()
         observeIconDevice()
+        if let app = NSApp {
+            appAppearanceObservation = app.observe(\.effectiveAppearance) { [weak self] _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard let self else { return }
+                    AppIconImages.apply(self.iconPreference.device)
+                } }
+            }
+        }
     }
 
     // MARK: Status item

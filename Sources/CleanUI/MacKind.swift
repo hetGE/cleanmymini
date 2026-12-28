@@ -116,34 +116,51 @@ public final class IconPreference {
         choice?.name ?? "Automatic (\(detected.name))"
     }
 
-    /// The app icon for the chosen Mac.
-    public var appIcon: NSImage? { AppIconImages.image(for: device) }
+    /// The app icon for the chosen Mac, in its light or dark version.
+    public func appIcon(dark: Bool) -> NSImage? { AppIconImages.image(for: device, dark: dark) }
 }
 
 // MARK: - App icon images
 
-/// The app icon drawn around each Mac (`tools/make-icon.swift` writes
-/// Resources/DeviceIcons/AppIcon-<kind>.png; the app bundle carries them in Contents/Resources/DeviceIcons).
-/// The Finder icon of the bundle stays the Mac mini: changing it would break the code signature.
+/// The app icon drawn around each Mac, in a light ("Paper") and a dark ("Night") version
+/// (`tools/make-icon.swift` writes Resources/DeviceIcons/AppIcon-<kind>-<light|dark>.png; the app
+/// bundle carries them in Contents/Resources/DeviceIcons). The Finder icon of the bundle stays the
+/// light Mac mini: changing it would break the code signature.
 @MainActor
 public enum AppIconImages {
-    private static var cache: [MacKind: NSImage] = [:]
+    private static var cache: [String: NSImage] = [:]
     /// The bundle's own icon, captured before the app replaces `applicationIconImage`.
     private static var bundleIcon: NSImage?
 
-    /// The PNG for `kind`, or nil when the bundle has none (e.g. under `swift run`).
-    public static func image(for kind: MacKind, bundle: Bundle = .main) -> NSImage? {
-        if let cached = cache[kind] { return cached }
-        guard let url = bundle.resourceURL?.appendingPathComponent("DeviceIcons/AppIcon-\(kind.rawValue).png"),
+    /// "AppIcon-studio-dark.png".
+    public nonisolated static func fileName(for kind: MacKind, dark: Bool) -> String {
+        "AppIcon-\(kind.rawValue)-\(dark ? "dark" : "light").png"
+    }
+
+    /// True when `appearance` is a dark one (Dark Aqua, or its high-contrast and vibrant variants).
+    public static func isDark(_ appearance: NSAppearance) -> Bool {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    /// The PNG for `kind` in the light or dark version, or nil when the bundle has none (e.g. under
+    /// `swift run`).
+    public static func image(for kind: MacKind, dark: Bool, bundle: Bundle = .main) -> NSImage? {
+        let name = fileName(for: kind, dark: dark)
+        let key = "\(bundle.bundlePath)/\(name)"
+        if let cached = cache[key] { return cached }
+        guard let url = bundle.resourceURL?.appendingPathComponent("DeviceIcons/\(name)"),
               let image = NSImage(contentsOf: url) else { return nil }
-        cache[kind] = image
+        cache[key] = image
         return image
     }
 
-    /// Shows `kind`'s icon in the app (alerts, About). Falls back to the bundle's icon.
+    /// Shows `kind`'s icon for the app's current appearance in the app (alerts, About). Falls back
+    /// to the bundle's icon.
     public static func apply(_ kind: MacKind) {
         guard let app = NSApp else { return }
         if bundleIcon == nil { bundleIcon = app.applicationIconImage }
-        if let image = image(for: kind) ?? bundleIcon { app.applicationIconImage = image }
+        if let image = image(for: kind, dark: isDark(app.effectiveAppearance)) ?? bundleIcon {
+            app.applicationIconImage = image
+        }
     }
 }

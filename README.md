@@ -82,8 +82,7 @@ Building, tests, dry-run flags and file locations are in [docs/DEVELOPMENT.md](d
 
 ## Status
 
-Private pre-release. The app icons currently use Apple's device artwork read from macOS; they must
-be replaced with original artwork before any public distribution. Builds are not notarised yet.
+Private pre-release. Builds are not notarised yet.
 
 ## License
 

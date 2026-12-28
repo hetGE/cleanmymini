@@ -39,12 +39,15 @@ SIGN_IDENTITY="Apple Development: …" tools/build-app.sh   # choose an identity
 Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
 
 App icon: `Resources/AppIcon.icns` is generated and checked in. Regenerate it with
-`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview.png]`.
-The same run writes `Resources/DeviceIcons/AppIcon-<mini|studio|macbook|imac>.png` (512 px), which
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview-dir]`.
+The artwork is original: line drawings of each Mac with a broom, drawn in CoreGraphics by the tool
+(no system icons are read). The same run writes
+`Resources/DeviceIcons/AppIcon-<mini|studio|macbook|imac>-<light|dark>.png` (512 px), which
 `build-app.sh` copies into the bundle: the app shows the one for the Mac chosen in Settings > General >
-Icon inside itself (the About pane, and as the application icon any system alert would use). The Finder icon stays the Mac mini (changing a signed bundle's
-icon would break its signature). The Mac artwork is Apple's system icons, read from CoreTypes.bundle
-at run time. That is fine for personal use; do not redistribute the app or the icon.
+Icon inside itself (the About pane, and as the application icon any system alert would use), in its
+light ("Paper") or dark ("Night") version following the app's appearance. The Finder icon stays the
+light Mac mini (changing a signed bundle's icon would break its signature); its 16 and 32 px sizes use
+a simplified drawing. With a preview directory, the tool also copies every iconset PNG there.
 
 Menu bar icon: it draws the Mac the app runs on (Automatic: the `product-name` of
 IODeviceTree:/product, e.g. "Mac mini (2024)", then `hw.model`; a Mac Pro or unknown model gets

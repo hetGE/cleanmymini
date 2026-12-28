@@ -112,18 +112,61 @@ final class IconPreferenceTests: XCTestCase {
         XCTAssertTrue(changed.on)
     }
 
-    func testAppIconFallsBackWhenTheBundleHasNone() {
-        // The test bundle carries no DeviceIcons.
-        XCTAssertNil(AppIconImages.image(for: .studio, bundle: Bundle(for: Self.self)))
+    func testAppIconFileNames() {
+        XCTAssertEqual(AppIconImages.fileName(for: .mini, dark: false), "AppIcon-mini-light.png")
+        XCTAssertEqual(AppIconImages.fileName(for: .mini, dark: true), "AppIcon-mini-dark.png")
+        XCTAssertEqual(AppIconImages.fileName(for: .studio, dark: true), "AppIcon-studio-dark.png")
+        XCTAssertEqual(AppIconImages.fileName(for: .macbook, dark: false), "AppIcon-macbook-light.png")
+        XCTAssertEqual(AppIconImages.fileName(for: .imac, dark: true), "AppIcon-imac-dark.png")
+        let all = Set(MacKind.allCases.flatMap { k in [false, true].map { AppIconImages.fileName(for: k, dark: $0) } })
+        XCTAssertEqual(all.count, 8)
     }
 
-    func testRepoHasAnAppIconPerMac() throws {
+    func testDarkAppearances() {
+        XCTAssertFalse(AppIconImages.isDark(NSAppearance(named: .aqua)!))
+        XCTAssertTrue(AppIconImages.isDark(NSAppearance(named: .darkAqua)!))
+        XCTAssertFalse(AppIconImages.isDark(NSAppearance(named: .accessibilityHighContrastAqua)!))
+        XCTAssertTrue(AppIconImages.isDark(NSAppearance(named: .accessibilityHighContrastDarkAqua)!))
+    }
+
+    func testAppIconFallsBackWhenTheBundleHasNone() {
+        // The test bundle carries no DeviceIcons.
+        for kind in MacKind.allCases {
+            XCTAssertNil(AppIconImages.image(for: kind, dark: false, bundle: Bundle(for: Self.self)))
+            XCTAssertNil(AppIconImages.image(for: kind, dark: true, bundle: Bundle(for: Self.self)))
+        }
+        XCTAssertNil(IconPreference(defaults: defaults, detected: .imac).appIcon(dark: true),
+                     "the test runner's main bundle has no DeviceIcons either")
+    }
+
+    func testAppIconLoadsFromABundleWithDeviceIcons() throws {
+        // A minimal bundle holding only the dark Mac Studio: that one loads, the light one does not.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("AppIconTest-\(UUID().uuidString).bundle")
+        let resources = dir.appendingPathComponent("Contents/Resources/DeviceIcons")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+        try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+            .write(to: resources.appendingPathComponent(AppIconImages.fileName(for: .studio, dark: true)))
+        let bundle = try XCTUnwrap(Bundle(url: dir))
+        XCTAssertNotNil(AppIconImages.image(for: .studio, dark: true, bundle: bundle))
+        XCTAssertNil(AppIconImages.image(for: .studio, dark: false, bundle: bundle))
+        XCTAssertNil(AppIconImages.image(for: .mini, dark: true, bundle: bundle))
+    }
+
+    func testRepoHasALightAndDarkAppIconPerMac() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         for kind in MacKind.allCases {
-            let url = root.appendingPathComponent("Resources/DeviceIcons/AppIcon-\(kind.rawValue).png")
-            let image = try XCTUnwrap(NSImage(contentsOf: url), "\(url.lastPathComponent) missing: run tools/make-icon.swift")
-            let rep = try XCTUnwrap(image.representations.first)
-            XCTAssertEqual(rep.pixelsWide, 512)
+            for dark in [false, true] {
+                let url = root.appendingPathComponent("Resources/DeviceIcons/\(AppIconImages.fileName(for: kind, dark: dark))")
+                let image = try XCTUnwrap(NSImage(contentsOf: url), "\(url.lastPathComponent) missing: run tools/make-icon.swift")
+                let rep = try XCTUnwrap(image.representations.first)
+                XCTAssertEqual(rep.pixelsWide, 512)
+            }
+            let old = root.appendingPathComponent("Resources/DeviceIcons/AppIcon-\(kind.rawValue).png")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "\(old.lastPathComponent) is the old artwork")
         }
     }
 }

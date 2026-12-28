@@ -97,6 +97,7 @@ struct SettingsDetail: View {
     var appIcon: NSImage? = nil
     let iconPreference: IconPreference
     var pollPermissions: Double? = 2
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         switch navigation.pane {
@@ -109,7 +110,7 @@ struct SettingsDetail: View {
         case .mole: MolePane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
         case .permissions: PermissionsPane(state: state, actions: actions, permissions: permissions, pollSeconds: pollPermissions)
         case .history: HistoryPane(history: state.history)
-        case .about: AboutPane(info: appInfo, icon: appIcon ?? iconPreference.appIcon)
+        case .about: AboutPane(info: appInfo, icon: appIcon ?? iconPreference.appIcon(dark: colorScheme == .dark))
         }
     }
 }
