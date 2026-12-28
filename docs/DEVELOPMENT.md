@@ -74,6 +74,40 @@ tools/build-app.sh --install  # copies to /Applications/CleanMyMini.app, quittin
 Open it from /Applications, then in Settings install the root helper and approve it in
 System Settings > General > Login Items.
 
+## Releasing
+
+`tools/release.sh` builds `build/release/CleanMyMini-<version>.zip` and a `.sha256` next to it, using
+`tools/build-app.sh`, and with `--publish` creates the GitHub release `v<version>` on the `origin` repo.
+
+```
+tools/release.sh --dry-run                    # print every step; changes nothing
+tools/release.sh                              # build the zip; print the gh command it would run
+tools/release.sh --version 0.2.0 --build 2    # set the version in Resources/Info.plist first
+tools/release.sh --publish                    # build and create the GitHub release
+```
+
+The version is `CFBundleShortVersionString` (and `CFBundleVersion`) in `Resources/Info.plist`. `--publish`
+refuses to run with uncommitted changes, with HEAD not pushed to origin, with a new `--version`/`--build`
+(commit and push the bump first), or when the tag or release already exists.
+
+Notarisation needs a "Developer ID Application" identity (preferred automatically; `SIGN_IDENTITY`
+overrides) and a notarytool keychain profile (`NOTARY_PROFILE`, default `cleanmymini-notary`). The app
+and its daemon are then signed with the hardened runtime and a secure timestamp, submitted with
+`notarytool submit --wait`, stapled and checked with `spctl` and `stapler validate` before zipping.
+Without either, the script warns, skips notarisation, names the zip `-unnotarized` and publishes it as a
+pre-release whose notes explain how to get past Gatekeeper (Privacy & Security > Open Anyway).
+
+One-time setup for notarised releases:
+
+1. Create a "Developer ID Application" certificate (Xcode > Settings > Accounts > Manage Certificates >
+   +, or developer.apple.com > Certificates; needs the Account Holder role) and check it shows up in
+   `security find-identity -v -p codesigning`.
+2. Create an app-specific password at account.apple.com > Sign-In and Security, then store it:
+   `xcrun notarytool store-credentials cleanmymini-notary --apple-id <your Apple ID> --team-id 7T4C477WWF --password <app-specific password>`
+3. `gh auth login` with access to the repository.
+
+Then `tools/release.sh --publish`.
+
 ## Launch flags
 
 Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
