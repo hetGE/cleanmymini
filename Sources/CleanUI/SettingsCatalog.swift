@@ -5,7 +5,7 @@ import CleanCore
 
 /// The panes of the Settings window, in sidebar order.
 public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable {
-    case general, disk, automatic, cleaners, developer, appleAI, orbstack, mole, permissions, history, about
+    case general, disk, automatic, cleaners, developer, custom, options, appleAI, orbstack, mole, permissions, history, about
     public var id: String { rawValue }
 
     public var title: String {
@@ -15,6 +15,8 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .automatic: "Automatic Cleaning"
         case .cleaners: "Cleaners"
         case .developer: "Developer Tools"
+        case .custom: "Your Cleaners"
+        case .options: "Cleaner Options"
         case .appleAI: "Apple AI Data"
         case .orbstack: "OrbStack"
         case .mole: "Mole"
@@ -32,6 +34,8 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .automatic: "sparkles"
         case .cleaners: "checklist"
         case .developer: "hammer.fill"
+        case .custom: "plus.rectangle.on.folder.fill"
+        case .options: "slider.horizontal.3"
         case .appleAI: "brain"
         case .orbstack: "shippingbox.fill"
         case .mole: "pawprint.fill"
@@ -48,6 +52,8 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .automatic: .purple
         case .cleaners: .orange
         case .developer: .indigo
+        case .custom: .green
+        case .options: .gray
         case .appleAI: .pink
         case .orbstack: .teal
         case .mole: .brown
@@ -60,7 +66,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
     /// Sidebar groups, separated by a gap like System Settings.
     public static let groups: [[SettingsPane]] = [
         [.general, .disk, .automatic],
-        [.cleaners, .developer, .appleAI, .orbstack, .mole],
+        [.cleaners, .developer, .custom, .options, .appleAI, .orbstack, .mole],
         [.permissions, .history],
         [.about],
     ]
@@ -75,6 +81,8 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
             "automatic": .automatic, "auto": .automatic, "automaticcleaning": .automatic, "autoclean": .automatic,
             "cleaners": .cleaners,
             "developer": .developer, "developertools": .developer, "dev": .developer, "tools": .developer,
+            "custom": .custom, "yourcleaners": .custom, "customcleaners": .custom, "yours": .custom,
+            "options": .options, "cleaneroptions": .options, "minimums": .options,
             "appleai": .appleAI, "appleaidata": .appleAI, "ai": .appleAI,
             "orbstack": .orbstack, "orb": .orbstack,
             "mole": .mole,
@@ -102,14 +110,18 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     case cleanerPowerlog, cleanerAppleAI, cleanerTrash, cleanerMole, trashMinAge, newCleaners
     // Developer tools
     case cleanerXcode, cleanerHomebrew, cleanerPnpm, cleanerOrbstack, cleanerDocker
-    /// A cleaner this version has no row of its own for (user-defined cleaners come in 0.5).
+    /// A cleaner this version has no row of its own for (the user's own cleaners are listed in `customCleaners`).
     case cleanerOther
+    // Your cleaners
+    case customCleaners, customRules
+    // Cleaner options
+    case xcodeKeepDerived, brewPruneAge, pnpmKeepStore, minimums
     // Apple AI
     case appleAIModelBundles
     // OrbStack
     case orbMode
     // Mole
-    case moleLeaveTrash, moleInstalled
+    case moleLeaveTrash, moleKeepPaths, moleInstalled
     // Permissions
     case permRootHelper, permHelperFullDisk, permAppFullDisk, permNotifications, permLaunchAtLogin
     case turnOffRootHelper, checkPermissions
@@ -237,7 +249,28 @@ public enum SettingsCatalog {
         case .cleanerMole:
             return cleanerEntry(.mole, ["mo", "browser", "caches", "developer"])
         case .cleanerOther:
-            return e(.cleaners, "Other cleaners", "", ["custom", "own", "user"])
+            // Never drawn (the user's own cleaners are listed in one row); found through `customCleaners`.
+            return e(.custom, "Other cleaners", "", ["other"], fallback: .customCleaners)
+        case .customCleaners:
+            return e(.custom, "Your cleaners", "Empty a folder or run a command, after the built-in cleaners and before Mole.",
+                     ["custom", "own", "add", "new", "user", "folder", "empty", "command", "script", "recipe", "import",
+                      "export", "share", "gradle", "cache", "edit", "duplicate", "delete"])
+        case .customRules:
+            return e(.custom, "Safety rules", "Which folders can be emptied, and how commands run.",
+                     ["safety", "rules", "refuse", "refused", "protected", "allowed", "home", "library", "documents",
+                      "git", "build folder", "symlink", "link", "automatic", "by hand"])
+        case .xcodeKeepDerived:
+            return e(.options, "Xcode: keep recent projects", "Projects changed in this many days keep their derived data.",
+                     ["xcode", "derived data", "deriveddata", "keep", "recent", "projects", "days", "exclude", "exclusion"])
+        case .brewPruneAge:
+            return e(.options, "Homebrew: keep recent downloads", "brew cleanup --prune; old versions go either way.",
+                     ["homebrew", "brew", "prune", "downloads", "cache", "days", "keep", "age"])
+        case .pnpmKeepStore:
+            return e(.options, "pnpm: keep the package store", "Only prune what no project uses and clear the caches.",
+                     ["pnpm", "store", "keep", "cache only", "packages", "prune"])
+        case .minimums:
+            return e(.options, "Skip small steps", "In a clean of several cleaners, skip one whose estimate is under its minimum.",
+                     ["minimum", "minimums", "skip", "small", "less than", "threshold", "estimate", "mb", "gb", "worth"])
         case .trashMinAge:
             return e(.cleaners, "Remove items trashed more than", "",
                      ["trash", "days", "age", "old", "older than", "bin"], fallback: .cleanerTrash)
@@ -254,6 +287,9 @@ public enum SettingsCatalog {
         case .moleLeaveTrash:
             return e(.mole, Texts.moleTrashToggle, "Mole empties the Trash when it cleans. While this is on, CleanMyMini keeps it out of Mole’s runs.",
                      ["trash", "bin", "whitelist", "empty", "keep", "protect"])
+        case .moleKeepPaths:
+            return e(.mole, "Paths Mole keeps", "Added to Mole’s whitelist for each of its runs, removed right after.",
+                     ["whitelist", "keep", "protect", "exclude", "exclusion", "paths", "folders", "arguments", "options"])
         case .moleInstalled:
             return e(.mole, "Installed copy", "", ["version", "path", "homebrew", "brew install", "mo", "not installed"])
         case .permRootHelper:
@@ -293,7 +329,8 @@ public enum SettingsCatalog {
 
     /// Developer tools have their own pane; the rest are under Cleaners.
     public static func pane(of c: CleanerID) -> SettingsPane {
-        c.descriptor?.group == .developer ? .developer : .cleaners
+        if c.isCustom { return .custom }
+        return c.descriptor?.group == .developer ? .developer : .cleaners
     }
 
     // MARK: Search

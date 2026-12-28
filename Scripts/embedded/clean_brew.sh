@@ -12,13 +12,17 @@
 # `brew cleanup --prune=all --dry-run` list, ending with one line
 #   Would free: about 1.2 GB (1258291 KB)
 #
-# Usage: ./clean_brew.sh [-y|--yes] [-n|--dry-run] [--skip cleanup] [-h|--help]
+# --prune-days N uses `brew cleanup --prune=N` instead: only cached downloads older
+# than N days go (Settings › Developer Tools).
+#
+# Usage: ./clean_brew.sh [-y|--yes] [-n|--dry-run] [--skip cleanup] [--prune-days N] [-h|--help]
 
 set -euo pipefail
 
 ASSUME_YES=0
 DRY_RUN=0
 SKIP=" "
+PRUNE=all
 
 usage() {
   cat <<'EOF'
@@ -30,6 +34,7 @@ Options:
   -y, --yes            Skip the confirmation prompt
   -n, --dry-run        Preview: list what would be removed, with sizes; change nothing
       --skip cleanup   Leave it all alone
+      --prune-days N   Keep cached downloads newer than N days (brew cleanup --prune=N)
   -h, --help           Show this help
 EOF
 }
@@ -39,6 +44,7 @@ while (( $# )); do
     -y|--yes)     ASSUME_YES=1 ;;
     -n|--dry-run) DRY_RUN=1 ;;
     --skip)       shift; [[ $# -gt 0 ]] || { usage >&2; exit 2; }; SKIP+="$1 " ;;
+    --prune-days) shift; [[ "${1:-}" =~ ^[1-9][0-9]{0,3}$ ]] || { usage >&2; exit 2; }; PRUNE="$1" ;;
     -h|--help)    usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -86,7 +92,7 @@ fi
 
 if (( DRY_RUN )); then
   echo "Homebrew: $BREW (cache $("$BREW" --cache 2>/dev/null || echo unknown))"
-  OUT="$("$BREW" cleanup --prune=all --dry-run 2>&1 || true)"
+  OUT="$("$BREW" cleanup --prune="$PRUNE" --dry-run 2>&1 || true)"
   COUNT=$(printf '%s\n' "$OUT" | grep -c '^Would remove' || true)
   printf '%s\n' "$OUT" | grep '^Would remove' | head -30 | sed 's/^/  /' || true
   (( COUNT > 30 )) && echo "  … and $(( COUNT - 30 )) more"
@@ -95,15 +101,15 @@ if (( DRY_RUN )); then
   [[ -n "$SIZE" ]] && KB=$(brew_kb "$SIZE")
   (( COUNT == 0 )) && echo "  Nothing to remove: no old versions or cached downloads."
   echo
-  echo "A clean would run: brew cleanup --prune=all"
+  echo "A clean would run: brew cleanup --prune=$PRUNE"
   echo "Would free: about $(human "$KB") ($KB KB)"
   exit 0
 fi
 
 if (( ! ASSUME_YES )); then
-  read -r -p "Run brew cleanup --prune=all? [y/N] " reply
+  read -r -p "Run brew cleanup --prune=$PRUNE? [y/N] " reply
   [[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]] || { echo "Aborted."; exit 1; }
 fi
 
-echo "==> brew cleanup --prune=all"
-"$BREW" cleanup --prune=all
+echo "==> brew cleanup --prune=$PRUNE"
+"$BREW" cleanup --prune="$PRUNE"

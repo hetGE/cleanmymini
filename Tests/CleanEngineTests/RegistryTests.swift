@@ -66,12 +66,17 @@ final class RegistryTests: XCTestCase {
             for moleOn in [false, true] {
                 for leaveTrash in [false, true] {
                     for moleInstalled in [false, true] {
-                        var s = Settings()
-                        s.enabledCleaners = Set(all.filter { !overlapping.contains($0) || mask & (1 << overlapping.firstIndex(of: $0)!) != 0 })
-                        if !moleOn { s.enabledCleaners.remove(.mole) }
-                        s.moleLeaveTrash = leaveTrash
-                        for (claim, owners) in CleanerRegistry.owners(settings: s, moleInstalled: moleInstalled) {
-                            XCTAssertEqual(owners.count, 1, "\(claim) owned by \(owners) (mask \(mask), mole \(moleOn), leave \(leaveTrash))")
+                        // 0.5: with Xcode open Mole skips derived data and device support, so the
+                        // Xcode step takes them in that clean (and Mole is told to keep them).
+                        for skipped in [Set<String>(), CleanerRegistry.pilesMoleSkips(runningProcesses: ["Xcode"])] {
+                            var s = Settings()
+                            s.enabledCleaners = Set(all.filter { !overlapping.contains($0) || mask & (1 << overlapping.firstIndex(of: $0)!) != 0 })
+                            if !moleOn { s.enabledCleaners.remove(.mole) }
+                            s.moleLeaveTrash = leaveTrash
+                            s.moleSkippedPiles = skipped
+                            for (claim, owners) in CleanerRegistry.owners(settings: s, moleInstalled: moleInstalled) {
+                                XCTAssertEqual(owners.count, 1, "\(claim) owned by \(owners) (mask \(mask), mole \(moleOn), leave \(leaveTrash), skipped \(skipped))")
+                            }
                         }
                     }
                 }

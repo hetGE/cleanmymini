@@ -476,7 +476,7 @@ struct CleanersPane: View {
             } header: {
                 Text(CleanerGroup.other.title)
             } footer: {
-                FormFooter("Cleaners run in this order; Mole runs last. Script… shows what each one runs.")
+                FormFooter("Cleaners run in this order, then your own; Mole runs last. Script… shows what each one runs.")
             }
         }
         .settingsFormStyle()
@@ -516,7 +516,7 @@ struct DeveloperToolsPane: View {
 }
 
 /// The read-only script viewer of a pane's cleaners, also opened by `--show-script`.
-private struct ScriptSheet: ViewModifier {
+struct ScriptSheet: ViewModifier {
     let state: AppState
     let toolInfo: ToolInfo?
     let navigation: SettingsNavigation?
@@ -639,6 +639,7 @@ struct MolePane: View {
     let actions: any AppActions
     let toolInfo: ToolInfo
     let navigation: SettingsNavigation
+    @State private var editingKeepList = false
 
     var body: some View {
         let unavailable = state.unavailable[.mole]
@@ -653,6 +654,22 @@ struct MolePane: View {
                 }
             } header: {
                 Text("Trash")
+            }
+            Section {
+                SettingRow(.moleKeepPaths) {
+                    LabeledContent {
+                        HStack(spacing: 10) {
+                            Text(Texts.moleKeepSummary(state.settings.moleKeepPaths))
+                                .foregroundStyle(.secondary)
+                            Button("Edit…") { editingKeepList = true }
+                        }
+                    } label: {
+                        SettingLabel(.moleKeepPaths)
+                    }
+                }
+                .disabled(unavailable != nil)
+            } header: {
+                Text("Keep")
             }
             Section {
                 SettingRow(.moleInstalled) {
@@ -676,6 +693,9 @@ struct MolePane: View {
             }
         }
         .settingsFormStyle()
+        .sheet(isPresented: $editingKeepList) {
+            MoleKeepPathsSheet(state: state, actions: actions) { editingKeepList = false }
+        }
     }
 }
 

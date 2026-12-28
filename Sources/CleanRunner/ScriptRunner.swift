@@ -92,15 +92,21 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
     static func userScriptArguments(_ cleaner: CleanerID, settings: Settings, moleActive: Bool = false) -> [String]? {
         guard let d = cleaner.descriptor else { return nil }
         switch d.kind {
-        case .rootHelper, .trash, .mole:
+        case .rootHelper, .trash, .mole, .customFolder, .customCommand:
             return nil
         case .scriptAndRootHelper:
             return ["--force"]
         case .script:
             var args: [String]
             switch cleaner {
-            case .pnpm: args = ["--all", "--yes"]
+            case .pnpm: args = settings.pnpmKeepStore ? ["--yes"] : ["--all", "--yes"]
             case .orbstack: args = settings.orbMode == .prune ? ["--prune", "--yes"] : ["--yes"]
+            case .xcode:
+                args = ["--yes"]
+                if settings.xcodeKeepDerivedDays > 0 { args += ["--keep-derived-days", String(settings.xcodeKeepDerivedDays)] }
+            case .homebrew:
+                args = ["--yes"]
+                if settings.brewPruneDays > 0 { args += ["--prune-days", String(settings.brewPruneDays)] }
             default: args = ["--yes"]
             }
             for pile in CleanerRegistry.pilesLeftToMole(cleaner, settings: settings, moleInstalled: moleActive) {
@@ -149,9 +155,15 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
             onOutput(Self.moleHandlesLine(cleaner, settings: settings))
             return .skipped(Self.moleHandlesThis)
         }
+        if let line = Self.handOverLine(cleaner, settings: settings, moleActive: moleActive(settings)) { onOutput(line) }
         switch kind {
         case .mole:
             return .failed("internal: Mole runs through runMole")
+        case .customFolder, .customCommand:
+            // Always as the user, in the app; never through the root helper.
+            guard let custom = settings.custom(cleaner) else { return .failed("unknown cleaner") }
+            if kind == .customFolder { return runCustomFolder(custom, settings: settings, onOutput: onOutput) }
+            return await runCustomCommand(custom, onOutput: onOutput)
         case .trash:
             return await runTrash(settings: settings, onOutput: onOutput)
         case .script:
@@ -185,6 +197,17 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
                 return Self.outcome(of: await root.cleanPowerlog(dryRun: false, force: false), what: nil, onOutput: onOutput)
             }
         }
+    }
+
+    /// "Xcode is open, so Mole skips derived data and old device support in this clean; this step
+    /// removes them instead." nil when nothing was handed over.
+    public static func handOverLine(_ cleaner: CleanerID, settings: Settings, moleActive: Bool) -> String? {
+        guard moleActive, let d = cleaner.descriptor else { return nil }
+        let taken = d.piles.filter { $0.mole == .yes && settings.moleSkippedPiles.contains($0.id) }
+        guard !taken.isEmpty else { return nil }
+        let names = taken.map { $0.title.prefix(1).lowercased() + $0.title.dropFirst() }
+        let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : names[0]
+        return "Xcode is open, so Mole skips \(list) in this clean; this step removes \(taken.count == 1 ? "it" : "them") instead and Mole is told to keep \(taken.count == 1 ? "it" : "them") (one owner per pile)."
     }
 
     /// The outcome reason of a step that leaves everything to Mole.
@@ -280,6 +303,11 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         case .trash:
             return try? TrashSweeper(trash: trashDirectory, minAgeDays: settings.trashMinAgeDays).scan().oldBytes
         default:
+            if let custom = settings.custom(cleaner) {
+                // A command cannot be measured ahead; a folder is listed (read-only).
+                guard custom.kind == .emptyFolder, !isRunningAsRoot() else { return nil }
+                return try? customSweeper(custom, settings: settings).scan().bytes
+            }
             // The new cleaners' estimate is their script's preview (read-only), without the listing.
             guard cleaner.descriptor?.scriptName != nil else { return nil }
             let r = await previewUserScript(cleaner, settings: settings, timeout: configuration.estimateTimeout) { _ in }

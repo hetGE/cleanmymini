@@ -193,14 +193,32 @@ public struct MoleTrashGuard: Sendable {
     public let home: String
     /// Mole's base.sh, to read its default whitelist. nil = use the 1.78.0 list built in here.
     public let moleBaseScript: String?
+    /// Protect the Trash ("Leave the Trash alone"). Off: only `keepPaths` are added.
+    public let leaveTrash: Bool
+    /// Absolute paths Mole keeps in this run (Settings › Mole's keep list, and piles the app's own
+    /// step took over in this clean). Each is one entry, added and removed like the Trash entry.
+    public let keepPaths: [String]
 
     public static let entryComment = "# Added by CleanMyMini for its Mole run: leave the Trash alone. Removed after the run."
+    public static let keepComment = "# Added by CleanMyMini for its Mole run: keep this path. Removed after the run."
     public static let createdComment = "# Created by CleanMyMini for its Mole run (it repeats Mole's defaults); deleted after the run."
     static let formatHeader = "# mole_whitelist_format=2"
 
-    public init(home: String, moleBaseScript: String?) {
+    public init(home: String, moleBaseScript: String?, leaveTrash: Bool = true, keepPaths: [String] = []) {
         self.home = home
         self.moleBaseScript = moleBaseScript
+        self.leaveTrash = leaveTrash
+        var seen = Set<String>()
+        self.keepPaths = keepPaths.map { Self.normalizedEntry($0, home: home) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// "~/x/" → "<home>/x": one line, no trailing slash.
+    static func normalizedEntry(_ path: String, home: String) -> String {
+        var t = path.trimmingCharacters(in: .whitespaces)
+        if t.contains("\n") || t.contains("\r") || t.contains("\0") { return "" }
+        if t == "~" { t = home } else if t.hasPrefix("~/") { t = home + "/" + t.dropFirst(2) }
+        while t.count > 1 && t.hasSuffix("/") { t.removeLast() }
+        return t.hasPrefix("/") ? t : ""
     }
 
     public var whitelistPath: String { "\(home)/.config/mole/whitelist" }
@@ -227,6 +245,19 @@ public struct MoleTrashGuard: Sendable {
         t = t.replacingOccurrences(of: "${HOME}", with: home).replacingOccurrences(of: "$HOME", with: home)
         while t.count > 1 && t.hasSuffix("/") { t.removeLast() }
         return t == trashPath
+    }
+
+    /// Lines (trimmed, no trailing slash) of the whitelist as it is now.
+    func currentEntries() -> Set<String> {
+        guard let data = FileManager.default.contents(atPath: whitelistPath) else { return [] }
+        return Set(String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+            .map { Self.normalizedEntry(String($0), home: home) }.filter { !$0.isEmpty })
+    }
+
+    /// Re-reads the whitelist and says whether every keep path is in it.
+    public func keepsAll() -> Bool {
+        let entries = currentEntries()
+        return keepPaths.allSatisfy(entries.contains)
     }
 
     /// Re-reads the whitelist and says whether Mole would leave the Trash alone.
@@ -294,6 +325,23 @@ public struct MoleTrashGuard: Sendable {
 
     var entryLines: String { "\(Self.entryComment)\n\(trashPath)\n" }
 
+    /// The lines this run adds to a whitelist holding `existing`: the Trash entry when it is wanted
+    /// and missing, then each keep path that is missing. Empty when nothing needs adding.
+    func linesToAdd(existing text: String) -> String {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var out = ""
+        if leaveTrash && !lines.contains(where: protects) { out += entryLines }
+        let present = Set(lines.map { Self.normalizedEntry($0, home: home) })
+        for p in keepPaths where !present.contains(p) { out += "\(Self.keepComment)\n\(p)\n" }
+        return out
+    }
+
+    /// A file the app creates for a run, before its own lines.
+    var createdSkeleton: String {
+        (["# Mole Whitelist - Protected paths won't be deleted", Self.formatHeader, Self.createdComment, ""]
+         + defaultEntries()).joined(separator: "\n") + "\n"
+    }
+
     // MARK: Changing
 
     /// Makes sure the next Mole process leaves the Trash alone. Throws when that cannot be done.
@@ -309,12 +357,11 @@ public struct MoleTrashGuard: Sendable {
                 throw Failure(message: "cannot read \(path)")
             }
             let text = String(decoding: original, as: UTF8.self)
-            if text.split(separator: "\n", omittingEmptySubsequences: false).contains(where: { protects(String($0)) }) {
-                return .none
-            }
+            let adding = linesToAdd(existing: text)
+            if adding.isEmpty { return .none }
             var written = original
             if !original.isEmpty && original.last != 0x0A { written.append(0x0A) }
-            written.append(Data(entryLines.utf8))
+            written.append(Data(adding.utf8))
             try write(written, to: target)
             return .appended(original: original, written: written, target: target)
         }
@@ -329,9 +376,9 @@ public struct MoleTrashGuard: Sendable {
             }
             createdDirectory = dir
         }
-        var lines = ["# Mole Whitelist - Protected paths won't be deleted", Self.formatHeader, Self.createdComment, ""]
-        lines += defaultEntries()
-        let content = lines.joined(separator: "\n") + "\n" + entryLines
+        let adding = linesToAdd(existing: "")
+        if adding.isEmpty { return .none }
+        let content = createdSkeleton + adding
         let data = Data(content.utf8)
         // O_EXCL: never replace a file that appeared meanwhile.
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
@@ -393,6 +440,11 @@ public struct MoleTrashGuard: Sendable {
             if text == expected { try? FileManager.default.removeItem(atPath: target); return }
         }
         removeOwnEntry(at: target, current: current)
+        // A file the app created, with only its own lines left: delete it.
+        if text.hasPrefix("# Mole Whitelist - Protected paths won't be deleted\n\(Self.formatHeader)\n\(Self.createdComment)\n"),
+           let after = FileManager.default.contents(atPath: target), String(decoding: after, as: UTF8.self) == createdSkeleton {
+            try? FileManager.default.removeItem(atPath: target)
+        }
     }
 
     /// Removes the app's comment line and the Trash line right after it; nothing else.
@@ -404,6 +456,12 @@ public struct MoleTrashGuard: Sendable {
         while i < lines.count {
             if lines[i] == Self.entryComment {
                 let removeNext = i + 1 < lines.count && lines[i + 1] == trashPath
+                lines.removeSubrange(i...(removeNext ? i + 1 : i))
+                changed = true
+            } else if lines[i] == Self.keepComment {
+                // The app writes the path on the line right after its comment.
+                let next = i + 1 < lines.count ? lines[i + 1].trimmingCharacters(in: .whitespaces) : ""
+                let removeNext = next.hasPrefix("/")
                 lines.removeSubrange(i...(removeNext ? i + 1 : i))
                 changed = true
             } else {

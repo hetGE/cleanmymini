@@ -67,6 +67,7 @@ public final class Coordinator: AppActions {
         self.unregisterDaemon = unregisterDaemon
         state.history = history.recent(limit: Self.historyLimit)
         state.settings = Self.migrated(settingsStore.load(), store: settingsStore, hasHistory: !state.history.isEmpty)
+        CleanerRegistry.install(state.settings.customCleaners)
         let logs = Self.recovered(logStore.loadAll())
         state.logs = logs
         state.runCleaners = Self.latestRun(logs)
@@ -212,21 +213,47 @@ public final class Coordinator: AppActions {
             return
         }
         await refreshAvailability()
-        await beginRun(trigger: .automatic, candidates: enabledCandidates, scope: availableCleaners)
+        await beginRun(trigger: .automatic, candidates: automaticCandidates, scope: availableCleaners)
     }
 
     /// Busy cleaners whose every pile Mole takes in this clean are not busy for the app: their step
     /// does nothing (Mole's own build check covers what it removes).
     private func dropStepsLeftToMole(_ report: inout ActivityReport) {
-        for c in report.busy where c != .mole && state.entirelyLeftToMole(c) {
+        let settings = runSettings(report)
+        for c in report.busy where c != .mole
+            && CleanerRegistry.entirelyLeftToMole(c, settings: settings, moleInstalled: state.moleTakesPiles) {
             report.busy.remove(c)
             report.reasons[c] = nil
         }
     }
 
+    /// The settings a clean (or preview) starting now is handed: the stored ones, plus the piles
+    /// Mole will skip because its own activity check trips (Xcode open): the app's step takes those.
+    func runSettings(_ report: ActivityReport?) -> Settings {
+        var s = state.settings
+        if state.moleTakesPiles {
+            s.moleSkippedPiles = CleanerRegistry.pilesMoleSkips(runningProcesses: report?.processNames ?? [])
+        }
+        return s
+    }
+
     /// Enabled cleaners that can run on this Mac, in run order.
     private var enabledCandidates: [CleanerID] {
         availableCleaners.filter { state.settings.enabledCleaners.contains($0) }
+    }
+
+    /// What an automatic clean may run: a custom command joins only after it ran once by hand.
+    private var automaticCandidates: [CleanerID] {
+        enabledCandidates.filter { state.settings.custom($0)?.allowedInAutomaticCleaning ?? true }
+    }
+
+    /// Why an enabled cleaner is not part of this clean.
+    private func notRunReason(_ c: CleanerID, trigger: RunTrigger) -> String {
+        if trigger == .automatic, state.settings.enabledCleaners.contains(c),
+           let custom = state.settings.custom(c), !custom.allowedInAutomaticCleaning {
+            return LogLines.notRunByHandYet
+        }
+        return "disabled"
     }
 
     /// Cleaners that are not unavailable (e.g. Mole when it is not installed), in run order.
@@ -376,7 +403,7 @@ public final class Coordinator: AppActions {
         }
         state.activity = report
         state.preview = run
-        let settings = state.settings
+        let settings = runSettings(report)
 
         for c in run.cleaners {
             guard state.preview?.id == run.id else { return }
@@ -430,8 +457,10 @@ public final class Coordinator: AppActions {
     private func execute(trigger: RunTrigger, toRun: [CleanerID], held: [CleanerID], scope: [CleanerID]) async {
         runInProgress = true
         defer { runInProgress = false }
-        let settings = state.settings
+        let settings = runSettings(state.activity)
         let runID = UUID()
+        // Minimums apply to a clean of several cleaners; a cleaner run on its own always runs.
+        let appliesMinimums = Set(scope).union(toRun).count > 1
         let started = clock.now()
         let freeBefore = (try? disk.read())?.freeBytes ?? currentFree()
 
@@ -451,18 +480,25 @@ public final class Coordinator: AppActions {
         var ran: [CleanerID] = []
         for c in CleanerID.allCases where inRun.contains(c) {
             if held.contains(c) {
-                results.append(CleanerResult(cleaner: c, outcome: .skipped("in use")))
+                results.append(CleanerResult(cleaner: c, outcome: .skipped("in use"), name: customName(c)))
                 writeNotRunLog(c, reason: "in use", runID: runID, trigger: trigger)
                 continue
             }
             guard toRun.contains(c) else {
-                writeNotRunLog(c, reason: "disabled", runID: runID, trigger: trigger)
+                writeNotRunLog(c, reason: notRunReason(c, trigger: trigger), runID: runID, trigger: trigger)
                 continue
             }
 
             if !ran.isEmpty, let reason = stopReason(settings) {
                 state.steps[c] = .skipped(reason)
-                results.append(CleanerResult(cleaner: c, outcome: .skipped(reason)))
+                results.append(CleanerResult(cleaner: c, outcome: .skipped(reason), name: customName(c)))
+                writeNotRunLog(c, reason: reason, runID: runID, trigger: trigger)
+                continue
+            }
+
+            if appliesMinimums, let reason = minimumReason(c, settings: settings) {
+                state.steps[c] = .skipped(reason)
+                results.append(CleanerResult(cleaner: c, outcome: .skipped(reason), name: customName(c)))
                 writeNotRunLog(c, reason: reason, runID: runID, trigger: trigger)
                 continue
             }
@@ -493,8 +529,10 @@ public final class Coordinator: AppActions {
             if let b = before, let a = after { freed = max(0, a.freeBytes - b.freeBytes) }
             result.cleaner = c
             result.freedBytes = freed
+            result.name = customName(c)
             if result.seconds <= 0 { result.seconds = max(0, clock.now().timeIntervalSince(stepStart)) }
             results.append(result)
+            if trigger == .manual, result.outcome == .success { markRanByHand(c) }
 
             switch result.outcome {
             case .success: state.steps[c] = .done(freedBytes: freed)
@@ -571,6 +609,30 @@ public final class Coordinator: AppActions {
         }
     }
 
+    /// The name a history entry keeps for a custom cleaner.
+    private func customName(_ c: CleanerID) -> String? {
+        state.settings.custom(c)?.name
+    }
+
+    /// "would free less than 200 MB" when the cleaner's estimate is known and under its minimum.
+    /// An unknown estimate runs; so does a step Mole takes entirely (it skips with its own reason).
+    func minimumReason(_ c: CleanerID, settings: Settings) -> String? {
+        guard let minimum = settings.minimum(c), let estimate = state.estimates[c], estimate < minimum,
+              !(c != .mole && CleanerRegistry.entirelyLeftToMole(c, settings: settings, moleInstalled: state.moleTakesPiles))
+        else { return nil }
+        return LogLines.underMinimum(minimum)
+    }
+
+    /// A custom command that finished well in a run started by hand may join automatic cleaning.
+    private func markRanByHand(_ c: CleanerID) {
+        guard var custom = state.settings.custom(c), custom.kind == .command, !custom.ranByHand,
+              let i = state.settings.customCleaners.firstIndex(where: { $0.id == c }) else { return }
+        custom.ranByHand = true
+        var s = state.settings
+        s.customCleaners[i] = custom
+        updateSettings(s)
+    }
+
     private func stopReason(_ settings: Settings) -> String? {
         if state.stopRequested { return "stopped" }
         if let target = settings.stopAtTargetGB, let d = try? disk.read(), d.freeGB >= target {
@@ -604,6 +666,8 @@ public final class Coordinator: AppActions {
     public static let estimateMinIntervalPerCleaner: [CleanerID: Double] = [
         .mole: 30 * 60, .homebrew: 30 * 60, .xcode: 10 * 60, .docker: 10 * 60, .trash: 10 * 60,
     ]
+    /// A custom folder is walked to measure it (sizes and dates of everything inside).
+    public static let customEstimateInterval: Double = 10 * 60
     /// When each cleaner was last estimated.
     private var lastEstimated: [CleanerID: Date] = [:]
 
@@ -648,7 +712,8 @@ public final class Coordinator: AppActions {
         await refreshAvailability()
         let settings = state.settings
         for c in availableCleaners where settings.enabledCleaners.contains(c) {
-            if let interval = Self.estimateMinIntervalPerCleaner[c], let last = lastEstimated[c],
+            if let interval = Self.estimateMinIntervalPerCleaner[c] ?? (c.isCustom ? Self.customEstimateInterval : nil),
+               let last = lastEstimated[c],
                clock.now().timeIntervalSince(last) < interval {
                 continue                     // keep the cached figure
             }
@@ -662,8 +727,17 @@ public final class Coordinator: AppActions {
     }
 
     public func updateSettings(_ settings: Settings) {
-        settingsStore.save(settings)
-        state.settings = settings
+        var s = settings
+        s.moleSkippedPiles = []                  // decided per clean, never kept
+        settingsStore.save(s)
+        if s.customCleaners != state.settings.customCleaners {
+            CleanerRegistry.install(s.customCleaners)
+            // A changed custom cleaner is measured again; a removed one has no estimate or row.
+            for c in Set(state.settings.customCleaners.map(\.id)) {
+                if s.custom(c) != state.settings.custom(c) { state.estimates[c] = nil; lastEstimated[c] = nil }
+            }
+        }
+        state.settings = s
     }
 
     public func registerRootDaemon() {

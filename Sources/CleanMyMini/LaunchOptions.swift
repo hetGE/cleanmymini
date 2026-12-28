@@ -96,6 +96,15 @@ struct LaunchOptions {
     var welcomeWalk: Double? = nil
     /// `--detect xcode,homebrew|none|all` (dry run only): pretend detection found exactly these tools.
     var detect: [DevTool]? = nil
+    /// `--custom-cleaners <file>` (dry run only): the user's own cleaners the dry run starts with,
+    /// from a recipe or a JSON list of cleaners (kept in the dry-run suite). `none` removes them.
+    var customCleaners: String? = nil
+    /// `--custom-edit <id>|new|minimums|import:<file>` (dry run only): open Settings › Your Cleaners with
+    /// that cleaner's editor, Cleaner Options with the minimums, or the review of a recipe file.
+    var customEdit: String? = nil
+    /// `--probe-processes Xcode,java` (dry run only): the activity probe reports these processes as
+    /// running (busy rules by name; Mole's Xcode check, so the Xcode step takes derived data).
+    var probeProcesses: Set<String> = []
     /// `--print-status`: print a read-only status report and exit (works without `--dry-run`).
     var printStatus = false
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
@@ -253,6 +262,19 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--mole-leave-trash", in: arguments) {
             if dryRun { moleLeaveTrash = raw == "on" } else { ignored.append("--mole-leave-trash") }
+        }
+        if let raw = Self.value(after: "--custom-cleaners", in: arguments) {
+            if dryRun { customCleaners = raw } else { ignored.append("--custom-cleaners") }
+        }
+        if let raw = Self.value(after: "--custom-edit", in: arguments) {
+            if dryRun { customEdit = raw } else { ignored.append("--custom-edit") }
+        }
+        if let raw = Self.value(after: "--probe-processes", in: arguments) {
+            if dryRun {
+                probeProcesses = Set(raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+            } else {
+                ignored.append("--probe-processes")
+            }
         }
         printStatus = arguments.contains("--print-status")
         if arguments.contains("--welcome") {

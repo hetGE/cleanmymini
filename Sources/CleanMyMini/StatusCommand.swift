@@ -33,6 +33,7 @@ enum StatusCommand {
         let defaults = dryRun ? (UserDefaults(suiteName: suiteName) ?? .standard) : .standard
         let store = UserDefaultsSettingsStore(defaults: defaults)
         let settings = store.load()
+        CleanerRegistry.install(settings.customCleaners)
         let historyDirectory = dryRun
             ? FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true)
             : FileHistoryStore.defaultDirectory

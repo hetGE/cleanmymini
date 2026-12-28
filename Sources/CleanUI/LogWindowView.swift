@@ -160,14 +160,27 @@ public struct LogWindowView: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
             }
-            ForEach(content.stages) { stage in
-                StageRow(stage: stage, selected: stage.cleaner == content.selected,
-                         label: preview.map { Texts.previewStageLabel(stage.status, result: $0.results[stage.cleaner]) },
-                         busy: preview?.busy[stage.cleaner] != nil) {
-                    model.pick(stage.cleaner, in: content, runInProgress: shownInProgress)
+            // With many cleaners (your own included) the stages scroll, following the selected one.
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(content.stages) { stage in
+                            StageRow(stage: stage, selected: stage.cleaner == content.selected,
+                                     label: preview.map { Texts.previewStageLabel(stage.status, result: $0.results[stage.cleaner]) },
+                                     busy: preview?.busy[stage.cleaner] != nil) {
+                                model.pick(stage.cleaner, in: content, runInProgress: shownInProgress)
+                            }
+                            .id(stage.cleaner)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.automatic)
+                .onChange(of: content.selected, initial: true) { _, selected in
+                    guard let selected else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(selected, anchor: nil) }
                 }
             }
-            Spacer(minLength: 0)
         }
         .padding(10)
     }

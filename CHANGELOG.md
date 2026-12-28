@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0 (build 5) — Make it yours
+
+- Your own cleaners (Settings › Your Cleaners, up to 20): empty a folder, optionally only items
+  not changed for N days or matching a name pattern, or run a command. They appear in the panel,
+  Preview, the Cleaning log, History, the welcome and `--print-status` like the built-ins, run after
+  them and before Mole, always as you and never through the root helper.
+- Folders are checked when saved and again before every run, on the real path: only inside your
+  home folder and two levels down, never personal folders, ~/Library itself (only its Caches, Logs
+  and Developer folders), iCloud Drive, the Trash, key folders, git working trees, or what another
+  cleaner already handles. Links are removed as links, never followed. A command shows a warning,
+  cannot be previewed, and joins automatic cleaning only after you have run it once by hand.
+- Recipes: export cleaners as a small `.cleanmymini-recipe` file and import them; an import always
+  shows exactly what it would add first, and imported commands start off and unproven.
+- Options instead of edits (Settings › Cleaner Options): Xcode keeps the derived data of recent
+  projects, Homebrew keeps recent downloads (`--prune=N`), pnpm can keep its package store; Mole gets
+  a keep list added to its whitelist for each run. Minimums skip a step whose estimate is under what
+  you care about; the panel says "under 200 MB".
+- With Xcode open, Mole skips derived data and device support. The Xcode step now takes them in that
+  clean and Mole is told to keep them, so they still have exactly one owner. The panel's Full Disk
+  Access notice names the Trash cleaner too, and the Settings window is a little taller.
+
 ## 0.4.0 (build 4) — More dust to find
 
 - New cleaners, each with a preview, a busy check and Show script, running as you with the tool's own

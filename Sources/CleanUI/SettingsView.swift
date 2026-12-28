@@ -17,7 +17,8 @@ public struct SettingsView: View {
     let preferences: UIPreferences
 
     /// The window's size. Every pane fits it without scrolling (checked by `SettingsLayoutTests`).
-    public static let windowSize = CGSize(width: 760, height: 500)
+    /// 0.5 made it taller for the thirteen panes of the sidebar.
+    public static let windowSize = CGSize(width: 760, height: 560)
     public static let sidebarWidth: CGFloat = 220
 
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
@@ -106,6 +107,8 @@ struct SettingsDetail: View {
         case .automatic: AutomaticPane(state: state, actions: actions)
         case .cleaners: CleanersPane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
         case .developer: DeveloperToolsPane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
+        case .custom: CustomCleanersPane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
+        case .options: CleanerOptionsPane(state: state, actions: actions, navigation: navigation)
         case .appleAI: AppleAIPane(state: state, actions: actions, navigation: navigation)
         case .orbstack: OrbStackPane(state: state, actions: actions, navigation: navigation)
         case .mole: MolePane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)

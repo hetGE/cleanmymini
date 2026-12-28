@@ -2,20 +2,22 @@ import Foundation
 
 // The cleaners, described by data. The interface, the coordinator, history, settings and the
 // status report iterate over `CleanerRegistry`; the runner looks up how a cleaner runs from its
-// `kind`. Ids are stable strings, so an entry that is not known at compile time (0.5's
-// user-defined cleaners) can be added without touching stored data.
+// `kind`. Ids are stable strings, so the user's own cleaners (0.5, `CustomCleaner`) take part
+// like built-ins: `CleanerRegistry.install` adds them after the built-ins and before Mole.
 
 /// Where a cleaner is listed (Settings groups and the welcome).
 public enum CleanerGroup: String, Codable, Sendable, CaseIterable {
     case system          // macOS's own data
     case developer       // developer tools
     case other           // the Trash, Mole
+    case custom          // the user's own cleaners
 
     public var title: String {
         switch self {
         case .system: "System"
         case .developer: "Developer tools"
         case .other: "Other"
+        case .custom: "Your cleaners"
         }
     }
 }
@@ -32,6 +34,13 @@ public enum CleanerKind: Equatable, Sendable {
     case trash
     /// The third-party Mole CLI.
     case mole
+    /// A user-defined "Empty a folder" cleaner, run natively in the app as the user.
+    case customFolder
+    /// A user-defined command, run with `/bin/zsh -f -c` as the user.
+    case customCommand
+
+    /// Defined by the user (never through the root helper).
+    public var isCustom: Bool { self == .customFolder || self == .customCommand }
 }
 
 /// What makes a cleaner "busy" (the app asks before cleaning it). Evaluated by `ActivityClassifier`.
@@ -49,6 +58,8 @@ public enum BusyRule: String, Equatable, Sendable {
     case brewRunning
     /// Containers running in Docker Desktop, or a docker command in flight.
     case dockerDesktop
+    /// A process with one of the descriptor's `busyProcessNames` runs (custom cleaners).
+    case processNames
 }
 
 /// Whether Mole also removes a pile (see docs/DEVELOPMENT.md, "One owner per pile").
@@ -72,14 +83,20 @@ public struct CleanerPile: Equatable, Sendable, Identifiable {
     /// What it covers: paths (with `~`) or commands. Two steps of one run never declare the same.
     public var claims: [String]
     public var mole: MoleCoverage
-    public init(_ id: String, _ title: String, claims: [String], mole: MoleCoverage = .no) {
+    /// Mole leaves this pile alone while a process with one of these exact names runs (its own
+    /// activity check). When that is so at the start of a clean, the app's step takes the pile in
+    /// that clean and Mole is told to keep it (`Settings.moleSkippedPiles`).
+    public var moleSkipsWhileRunning: [String]
+    public init(_ id: String, _ title: String, claims: [String], mole: MoleCoverage = .no,
+                moleSkipsWhileRunning: [String] = []) {
         self.id = id; self.title = title; self.claims = claims; self.mole = mole
+        self.moleSkipsWhileRunning = moleSkipsWhileRunning
     }
 
     /// Mole takes this pile in a run with these settings (when Mole runs at all).
     public func handledByMole(_ settings: Settings) -> Bool {
         switch mole {
-        case .yes: true
+        case .yes: !settings.moleSkippedPiles.contains(id)
         case .unlessLeaveTrash: !settings.moleLeaveTrash
         case .no, .partly: false
         }
@@ -113,6 +130,8 @@ public struct CleanerDescriptor: Sendable, Identifiable {
     public var announceToExistingInstalls: Bool
     /// Its preview figure is a lower bound (Mole's dry run leaves some caches out).
     public var estimateIsLowerBound: Bool
+    /// `BusyRule.processNames`: busy while a process with one of these names runs.
+    public var busyProcessNames: [String] = []
 
     public init(id: CleanerID, title: String, shortName: String? = nil, subtitle: String, symbol: String,
                 group: CleanerGroup, requiredTool: DevTool? = nil, runsAsRoot: Bool = false, kind: CleanerKind,
@@ -131,12 +150,33 @@ public struct CleanerDescriptor: Sendable, Identifiable {
     public var scriptName: String? {
         switch kind {
         case .script(let s), .scriptAndRootHelper(let s): s
-        case .rootHelper, .trash, .mole: nil
+        case .rootHelper, .trash, .mole, .customFolder, .customCommand: nil
         }
+    }
+
+    /// A user-defined cleaner.
+    public var isCustom: Bool { kind.isCustom }
+
+    /// The registry entry of a custom cleaner: listed with the built-ins, always run as the user.
+    public init(custom c: CustomCleaner) {
+        self.init(id: c.id, title: c.name, subtitle: c.summary,
+                  symbol: c.kind == .emptyFolder ? "folder.badge.minus" : "terminal",
+                  group: .custom, kind: c.kind == .emptyFolder ? .customFolder : .customCommand,
+                  busy: c.busyProcessNames.isEmpty ? .none : .processNames,
+                  piles: [CleanerPile("custom", c.kind == .emptyFolder ? "Folder" : "Command",
+                                      claims: [c.kind == .emptyFolder ? c.folder : "command: \(c.id.rawValue)"])],
+                  onByDefault: false, announceToExistingInstalls: false)
+        busyProcessNames = c.busyProcessNames
     }
 }
 
 public enum CleanerRegistry {
+    /// Mole (1.78) leaves Xcode's derived data, build products and device support alone while a
+    /// process with one of these exact names runs (`xcode_build_tooling_process_state` in its
+    /// app_protection.sh). Xcode.app being open is enough, so without a hand-over those piles were
+    /// never cleaned for someone who keeps Xcode open.
+    public static let moleXcodeGate = ["Xcode", "xcodebuild", "xctest", "XCTRunner", "XCBBuildService", "swift-frontend"]
+
     /// The built-in cleaners, in run order: macOS data first, then developer tools (each tool's
     /// own commands), the Trash, and Mole last.
     public static let builtIn: [CleanerDescriptor] = [
@@ -158,13 +198,15 @@ public enum CleanerRegistry {
             symbol: "hammer", group: .developer, requiredTool: .xcode, kind: .script("clean_xcode.sh"),
             busy: .xcodeBuild,
             piles: [
-                CleanerPile("derived-data", "Derived data", claims: ["~/Library/Developer/Xcode/DerivedData"], mole: .yes),
+                CleanerPile("derived-data", "Derived data", claims: ["~/Library/Developer/Xcode/DerivedData"], mole: .yes,
+                            moleSkipsWhileRunning: moleXcodeGate),
                 CleanerPile("unavailable-simulators", "Unavailable simulators",
                             claims: ["xcrun simctl delete unavailable"], mole: .yes),
                 CleanerPile("device-support", "Old device support",
                             claims: ["~/Library/Developer/Xcode/iOS DeviceSupport", "~/Library/Developer/Xcode/watchOS DeviceSupport",
                                      "~/Library/Developer/Xcode/tvOS DeviceSupport", "~/Library/Developer/Xcode/visionOS DeviceSupport",
-                                     "~/Library/Developer/Xcode/xrOS DeviceSupport"], mole: .yes),
+                                     "~/Library/Developer/Xcode/xrOS DeviceSupport"], mole: .yes,
+                            moleSkipsWhileRunning: moleXcodeGate),
                 CleanerPile("simulator-caches", "Simulator caches",
                             claims: ["~/Library/Developer/CoreSimulator/Caches"], mole: .yes),
             ]),
@@ -213,13 +255,15 @@ public enum CleanerRegistry {
             symbol: "wand.and.sparkles", group: .other, requiredTool: .mole, kind: .mole, busy: .anyBuild,
             piles: [
                 // Only what an app step also declares (see the ownership test).
-                CleanerPile("derived-data", "Derived data", claims: ["~/Library/Developer/Xcode/DerivedData"], mole: .yes),
+                CleanerPile("derived-data", "Derived data", claims: ["~/Library/Developer/Xcode/DerivedData"], mole: .yes,
+                            moleSkipsWhileRunning: moleXcodeGate),
                 CleanerPile("unavailable-simulators", "Unavailable simulators",
                             claims: ["xcrun simctl delete unavailable"], mole: .yes),
                 CleanerPile("device-support", "Old device support",
                             claims: ["~/Library/Developer/Xcode/iOS DeviceSupport", "~/Library/Developer/Xcode/watchOS DeviceSupport",
                                      "~/Library/Developer/Xcode/tvOS DeviceSupport", "~/Library/Developer/Xcode/visionOS DeviceSupport",
-                                     "~/Library/Developer/Xcode/xrOS DeviceSupport"], mole: .yes),
+                                     "~/Library/Developer/Xcode/xrOS DeviceSupport"], mole: .yes,
+                            moleSkipsWhileRunning: moleXcodeGate),
                 CleanerPile("simulator-caches", "Simulator caches", claims: ["~/Library/Developer/CoreSimulator/Caches"], mole: .yes),
                 CleanerPile("brew-cleanup", "Homebrew cleanup",
                             claims: ["brew cleanup", "~/Library/Caches/Homebrew/downloads"], mole: .yes),
@@ -230,18 +274,69 @@ public enum CleanerRegistry {
             onForExistingInstalls: true, estimateIsLowerBound: true),
     ]
 
-    private static let byID: [CleanerID: (Int, CleanerDescriptor)] =
-        Dictionary(uniqueKeysWithValues: builtIn.enumerated().map { ($1.id, ($0, $1)) })
+    // MARK: Built-ins and the user's own cleaners
 
-    public static subscript(id: CleanerID) -> CleanerDescriptor? { byID[id]?.1 }
-    public static func index(of id: CleanerID) -> Int? { byID[id]?.0 }
-    public static var ids: [CleanerID] { builtIn.map(\.id) }
+    private struct Snapshot {
+        var all: [CleanerDescriptor]
+        var byID: [CleanerID: (Int, CleanerDescriptor)]
+        init(custom: [CleanerDescriptor]) {
+            let mole = CleanerRegistry.builtIn.filter { $0.id == .mole }
+            all = CleanerRegistry.builtIn.filter { $0.id != .mole } + custom + mole
+            byID = Dictionary(all.enumerated().map { ($1.id, ($0, $1)) }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var snapshot = Snapshot(custom: [])
+
+    /// Makes the user's own cleaners part of the registry (after the built-ins, before Mole). Called
+    /// whenever the settings are loaded or changed; ids that clash with a built-in are ignored.
+    public static func install(_ custom: [CustomCleaner]) {
+        let builtInIDs = Set(builtIn.map(\.id))
+        var seen = Set<CleanerID>()
+        let entries = custom.filter { !builtInIDs.contains($0.id) && seen.insert($0.id).inserted }
+            .prefix(CustomCleaner.maximumCount).map(CleanerDescriptor.init(custom:))
+        let next = Snapshot(custom: Array(entries))
+        lock.lock(); snapshot = next; lock.unlock()
+    }
+
+    private static var current: Snapshot { lock.lock(); defer { lock.unlock() }; return snapshot }
+
+    /// Every cleaner in run order: the built-ins, the user's own, Mole last.
+    public static var all: [CleanerDescriptor] { current.all }
+    /// The user's own cleaners in the registry right now.
+    public static var custom: [CleanerDescriptor] { current.all.filter(\.isCustom) }
+
+    public static subscript(id: CleanerID) -> CleanerDescriptor? { current.byID[id]?.1 }
+    public static func index(of id: CleanerID) -> Int? { current.byID[id]?.0 }
+    public static var ids: [CleanerID] { current.all.map(\.id) }
 
     /// A new install's `enabledCleaners`.
     public static var defaultEnabled: Set<CleanerID> { Set(builtIn.filter(\.onByDefault).map(\.id)) }
 
     /// Cleaners of a group, in run order.
-    public static func ids(in group: CleanerGroup) -> [CleanerID] { builtIn.filter { $0.group == group }.map(\.id) }
+    public static func ids(in group: CleanerGroup) -> [CleanerID] { all.filter { $0.group == group }.map(\.id) }
+
+    /// The piles Mole will leave alone in a clean that starts while these processes run: the
+    /// app's step takes them in that clean (see `CleanerPile.moleSkipsWhileRunning`).
+    public static func pilesMoleSkips(runningProcesses names: Set<String>) -> Set<String> {
+        guard !names.isEmpty else { return [] }
+        var out = Set<String>()
+        for d in builtIn where d.id != .mole {
+            for p in d.piles where p.mole == .yes && p.moleSkipsWhileRunning.contains(where: names.contains) {
+                out.insert(p.id)
+            }
+        }
+        return out
+    }
+
+    /// The paths Mole must keep in this clean because the app's step took them over
+    /// (`Settings.moleSkippedPiles`), as `~/…` claims.
+    public static func pathsHandedFromMole(_ settings: Settings) -> [String] {
+        guard !settings.moleSkippedPiles.isEmpty, let mole = self[.mole] else { return [] }
+        return mole.piles.filter { settings.moleSkippedPiles.contains($0.id) }
+            .flatMap(\.claims).filter { $0.hasPrefix("~/") }
+    }
 
     /// Mole runs in a clean with these settings: it is on and installed.
     public static func moleActive(_ settings: Settings, moleInstalled: Bool) -> Bool {
@@ -266,7 +361,7 @@ public enum CleanerRegistry {
     public static func owners(settings: Settings, moleInstalled: Bool) -> [String: [CleanerID]] {
         let active = moleActive(settings, moleInstalled: moleInstalled)
         var out: [String: [CleanerID]] = [:]
-        for d in builtIn where settings.enabledCleaners.contains(d.id) {
+        for d in all where settings.enabledCleaners.contains(d.id) {
             if d.id == .mole && !active { continue }
             for pile in d.piles {
                 if d.id == .mole {

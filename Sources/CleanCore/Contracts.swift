@@ -24,8 +24,12 @@ public struct CleanerID: RawRepresentable, Hashable, Codable, Sendable, Identifi
     public init(_ rawValue: String) { self.rawValue = rawValue }
     public init(stringLiteral value: String) { self.rawValue = value }
     /// A registered cleaner's id, or nil (command-line flags, which accept only known names).
+    /// A custom cleaner's id (`custom-…`) is accepted too: flags are read before the settings that
+    /// define it are loaded.
     public init?(known rawValue: String) {
-        guard CleanerRegistry[CleanerID(rawValue)] != nil else { return nil }
+        guard CleanerRegistry[CleanerID(rawValue)] != nil
+                || (rawValue.hasPrefix(CustomCleaner.idPrefix) && rawValue.count > CustomCleaner.idPrefix.count)
+        else { return nil }
         self.rawValue = rawValue
     }
     public init(from decoder: Decoder) throws {
@@ -62,6 +66,8 @@ public struct CleanerID: RawRepresentable, Hashable, Codable, Sendable, Identifi
 
     public var descriptor: CleanerDescriptor? { CleanerRegistry[self] }
     public var title: String { descriptor?.title ?? rawValue }
+    /// A user-defined cleaner.
+    public var isCustom: Bool { descriptor?.isCustom ?? rawValue.hasPrefix(CustomCleaner.idPrefix) }
     public var subtitle: String { descriptor?.subtitle ?? "" }
     /// True when part of the cleaner runs through the root daemon.
     public var needsRoot: Bool { descriptor?.runsAsRoot ?? false }
@@ -101,7 +107,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var moleLeaveTrash: Bool = true
     /// Cleaners this saved settings value has already seen. A cleaner added in a later version is
     /// not in it, so decoding turns it on once (and records it); turning it off afterwards sticks.
-    public var knownCleaners: Set<CleanerID> = Set(CleanerID.allCases)
+    public var knownCleaners: Set<CleanerID> = Set(CleanerRegistry.builtIn.map(\.id))
     /// The user has seen what a clean removes: a preview finished, a clean already ran (an install
     /// from before 0.2 with history), or they allowed automatic cleaning without a preview.
     /// Until then a manual clean shows the preview first and automatic cleaning waits.
@@ -111,12 +117,74 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Cleaners added by an update that were left off for this existing install. The panel and
     /// Settings › Cleaners mention them once; dismissing the note (or switching one on) empties it.
     public var newCleanersNotice: Set<CleanerID> = []
+
+    // 0.5: the user's own cleaners and options for the built-ins.
+    /// User-defined cleaners, in run order (after the built-ins, before Mole). Whether each is on is
+    /// in `enabledCleaners`, like any cleaner.
+    public var customCleaners: [CustomCleaner] = []
+    /// Skip a cleaner in a clean of several when its estimate is under this many bytes (decimal).
+    /// Keyed by cleaner id; missing: always run. An unknown estimate always runs.
+    public var minimumBytes: [String: Int64] = [:]
+    /// Xcode: keep the derived data of projects built in the last N days; 0 removes all of it.
+    public var xcodeKeepDerivedDays: Int = 0
+    /// Homebrew: `brew cleanup --prune=N` (downloads older than N days); 0 is `--prune=all`.
+    public var brewPruneDays: Int = 0
+    /// pnpm: keep the package store; only prune it and clear the caches.
+    public var pnpmKeepStore: Bool = false
+    /// Paths Mole keeps: added to Mole's whitelist for each of its runs, then removed.
+    public var moleKeepPaths: [String] = []
+    /// Not stored: piles Mole will leave alone in the clean these settings are handed to (its own
+    /// activity check trips), so the app's step takes them and Mole is told to keep them.
+    public var moleSkippedPiles: Set<String> = []
+
     public init() {}
 
     enum CodingKeys: String, CodingKey {
         case thresholdGB, warnGB, cooldownHours, snoozeMinutes, enabledCleaners, orbMode,
              appleAIIncludeModelBundles, stopAtTargetGB, launchAtLogin, autoCleanEnabled,
-             moleLeaveTrash, knownCleaners, cleaningReviewed, trashMinAgeDays, newCleanersNotice
+             moleLeaveTrash, knownCleaners, cleaningReviewed, trashMinAgeDays, newCleanersNotice,
+             customCleaners, minimumBytes, xcodeKeepDerivedDays, brewPruneDays, pnpmKeepStore, moleKeepPaths
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(thresholdGB, forKey: .thresholdGB)
+        try c.encode(warnGB, forKey: .warnGB)
+        try c.encode(cooldownHours, forKey: .cooldownHours)
+        try c.encode(snoozeMinutes, forKey: .snoozeMinutes)
+        try c.encode(enabledCleaners, forKey: .enabledCleaners)
+        try c.encode(orbMode, forKey: .orbMode)
+        try c.encode(appleAIIncludeModelBundles, forKey: .appleAIIncludeModelBundles)
+        try c.encodeIfPresent(stopAtTargetGB, forKey: .stopAtTargetGB)
+        try c.encode(launchAtLogin, forKey: .launchAtLogin)
+        try c.encode(autoCleanEnabled, forKey: .autoCleanEnabled)
+        try c.encode(moleLeaveTrash, forKey: .moleLeaveTrash)
+        try c.encode(knownCleaners, forKey: .knownCleaners)
+        try c.encode(cleaningReviewed, forKey: .cleaningReviewed)
+        try c.encode(trashMinAgeDays, forKey: .trashMinAgeDays)
+        try c.encode(newCleanersNotice, forKey: .newCleanersNotice)
+        try c.encode(customCleaners, forKey: .customCleaners)
+        try c.encode(minimumBytes, forKey: .minimumBytes)
+        try c.encode(xcodeKeepDerivedDays, forKey: .xcodeKeepDerivedDays)
+        try c.encode(brewPruneDays, forKey: .brewPruneDays)
+        try c.encode(pnpmKeepStore, forKey: .pnpmKeepStore)
+        try c.encode(moleKeepPaths, forKey: .moleKeepPaths)
+    }
+
+    /// The minimum of a cleaner (bytes), nil when it always runs.
+    public func minimum(_ c: CleanerID) -> Int64? { minimumBytes[c.rawValue].flatMap { $0 > 0 ? $0 : nil } }
+    public mutating func setMinimum(_ c: CleanerID, _ bytes: Int64?) {
+        if let bytes, bytes > 0 { minimumBytes[c.rawValue] = bytes } else { minimumBytes[c.rawValue] = nil }
+    }
+
+    /// The custom cleaner with this id.
+    public func custom(_ id: CleanerID) -> CustomCleaner? { customCleaners.first { $0.id == id } }
+
+    /// Removes a custom cleaner and everything that refers to it (its switch and minimum).
+    public mutating func removeCustom(_ id: CleanerID) {
+        customCleaners.removeAll { $0.id == id }
+        enabledCleaners.remove(id)
+        minimumBytes[id.rawValue] = nil
     }
 
     /// Every key is optional: a missing key keeps its default, so settings saved by an older
@@ -137,6 +205,13 @@ public struct Settings: Codable, Equatable, Sendable {
         moleLeaveTrash = try c.decodeIfPresent(Bool.self, forKey: .moleLeaveTrash) ?? d.moleLeaveTrash
         cleaningReviewed = try c.decodeIfPresent(Bool.self, forKey: .cleaningReviewed) ?? d.cleaningReviewed
         trashMinAgeDays = try c.decodeIfPresent(Int.self, forKey: .trashMinAgeDays) ?? d.trashMinAgeDays
+        // 0.5. One unreadable custom cleaner (a later version's kind) does not lose the others.
+        customCleaners = (try? c.decodeIfPresent([LossyCustom].self, forKey: .customCleaners))?.compactMap(\.value) ?? []
+        minimumBytes = (try? c.decodeIfPresent([String: Int64].self, forKey: .minimumBytes)) ?? [:]
+        xcodeKeepDerivedDays = (try? c.decodeIfPresent(Int.self, forKey: .xcodeKeepDerivedDays)) ?? d.xcodeKeepDerivedDays
+        brewPruneDays = (try? c.decodeIfPresent(Int.self, forKey: .brewPruneDays)) ?? d.brewPruneDays
+        pnpmKeepStore = (try? c.decodeIfPresent(Bool.self, forKey: .pnpmKeepStore)) ?? d.pnpmKeepStore
+        moleKeepPaths = (try? c.decodeIfPresent([String].self, forKey: .moleKeepPaths)) ?? d.moleKeepPaths
         let enabled = try Self.cleanerSet(c, .enabledCleaners) ?? d.enabledCleaners
         // Saved before `knownCleaners` existed: it knew the original four.
         let known = try Self.cleanerSet(c, .knownCleaners) ?? CleanerID.original
@@ -150,7 +225,13 @@ public struct Settings: Codable, Equatable, Sendable {
         var notice = try Self.cleanerSet(c, .newCleanersNotice) ?? []
         notice.formUnion(added.filter { !$0.onForExistingInstalls && $0.announceToExistingInstalls }.map(\.id))
         newCleanersNotice = notice
-        knownCleaners = Set(CleanerID.allCases)
+        knownCleaners = Set(CleanerRegistry.builtIn.map(\.id))
+    }
+
+    /// Decodes one custom cleaner, or nil when it cannot be read.
+    private struct LossyCustom: Decodable {
+        var value: CustomCleaner?
+        init(from decoder: Decoder) throws { value = try? CustomCleaner(from: decoder) }
     }
 
     /// Unknown names are kept (a newer version's or a user-defined cleaner); they simply never run
@@ -220,6 +301,9 @@ public struct ActivityReport: Codable, Equatable, Sendable {
     /// One short sentence per busy cleaner, written for the user,
     /// e.g. "3 containers are running, started by Claude Code".
     public var reasons: [CleanerID: String] = [:]
+    /// Names of the processes that were running (executable names), for rules that look at names:
+    /// the custom cleaners' busy rule and Mole's own activity check (`CleanerPile.moleSkipsWhileRunning`).
+    public var processNames: Set<String> = []
     public init() {}
     public var isActive: Bool { !busy.isEmpty }
 }
@@ -244,11 +328,17 @@ public struct CleanerResult: Codable, Equatable, Sendable {
     /// What the tool itself said it removed (Mole's "Removed:" line). nil when it reports nothing.
     /// The free-space measurement in `freedBytes` stays the primary figure.
     public var toolReportedBytes: Int64?
+    /// The cleaner's name when the run happened (custom cleaners), so the history keeps it after
+    /// the cleaner is renamed or deleted. nil for built-ins.
+    public var name: String?
     public init(cleaner: CleanerID, outcome: CleanerOutcome, freedBytes: Int64 = 0, seconds: Double = 0,
-                toolReportedBytes: Int64? = nil) {
+                toolReportedBytes: Int64? = nil, name: String? = nil) {
         self.cleaner = cleaner; self.outcome = outcome; self.freedBytes = freedBytes; self.seconds = seconds
-        self.toolReportedBytes = toolReportedBytes
+        self.toolReportedBytes = toolReportedBytes; self.name = name
     }
+
+    /// The name to show: the one recorded at the time, else the registry's.
+    public var title: String { name ?? cleaner.title }
 }
 
 public protocol CleanerRunning: Sendable {

@@ -623,6 +623,16 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         showSettings(pane)
     }
 
+    /// Opens Settings › Your Cleaners with the editor of a custom cleaner (`new`: a new one).
+    /// `minimums` opens Settings › Cleaner Options with its minimums sheet; `import:<file>` the review
+    /// of a recipe file.
+    public func showCustomEditor(_ id: String) {
+        let pane: SettingsPane = id == "minimums" ? .options : .custom
+        settingsNavigation.open(pane)
+        settingsNavigation.customEditRequest = id
+        showSettings(pane)
+    }
+
     /// Opens Settings on the pane of `id` and highlights that row, as choosing a search result does.
     public func revealSetting(_ id: SettingID) {
         present(.settings)

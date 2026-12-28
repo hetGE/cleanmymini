@@ -63,10 +63,15 @@ struct DryRunRunner: CleanerRunning {
     /// own figure is the simulated free-space gain, so the log window shows both).
     static let moleCannedRemovedBytes: Int64 = 702_400_000
 
+    /// Canned figure of a custom folder cleaner without `--simulate-estimates`.
+    static let customCannedBytes: Int64 = 640_000_000
+
     func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
         if unavailable.contains(cleaner) { return nil }
         if leftToMole(cleaner, settings) { return 0 }
         if let fixed = estimates[cleaner] { return fixed }
+        // The user's own cleaners are never measured in a dry run (a command cannot be at all).
+        if let custom = settings.custom(cleaner) { return custom.kind == .emptyFolder ? Self.customCannedBytes : nil }
         // The real Mole estimate edits Mole's whitelist for a moment (Trash protection); a dry run
         // never touches it, so it shows the canned figure.
         if cleaner == .mole { return Self.moleCannedBytes }
@@ -99,7 +104,11 @@ struct DryRunRunner: CleanerRunning {
                 onOutput(line)
             }
         } else {
-            for (i, line) in Self.lines(cleaner, settings: settings).enumerated() {
+            var lines = settings.custom(cleaner).map(Self.customRunLines) ?? Self.lines(cleaner, settings: settings)
+            if let line = ScriptRunner.handOverLine(cleaner, settings: settings, moleActive: moleInstalled && settings.enabledCleaners.contains(.mole)) {
+                lines.insert(line, at: 0)
+            }
+            for (i, line) in lines.enumerated() {
                 try? await Task.sleep(nanoseconds: UInt64(Self.lineDelay * 1e9))
                 onOutput(line)
                 if i == 0, hold == cleaner { try? await Task.sleep(nanoseconds: UInt64(Self.holdSeconds * 1e9)) }
@@ -134,9 +143,14 @@ struct DryRunRunner: CleanerRunning {
             onOutput(ScriptRunner.moleHandlesLineForDryRun(cleaner, settings: settings))
             return PreviewResult(cleaner: cleaner, outcome: .success, bytes: 0, seconds: Date().timeIntervalSince(start), leftToMole: true)
         }
-        let bytes = estimates[cleaner] ?? Self.previewCannedBytes[cleaner] ?? 0
+        let custom = settings.custom(cleaner)
+        let bytes = estimates[cleaner] ?? Self.previewCannedBytes[cleaner] ?? (custom != nil ? Self.customCannedBytes : 0)
         let bound: PreviewBound = cleaner == .mole ? .atLeast : .about
-        for (i, line) in Self.previewLines(cleaner, settings: settings, bytes: bytes).enumerated() {
+        var lines = custom.map { Self.customPreviewLines($0, bytes: bytes) } ?? Self.previewLines(cleaner, settings: settings, bytes: bytes)
+        if let line = ScriptRunner.handOverLine(cleaner, settings: settings, moleActive: moleInstalled && settings.enabledCleaners.contains(.mole)) {
+            lines.insert(line, at: 0)
+        }
+        for (i, line) in lines.enumerated() {
             try? await Task.sleep(nanoseconds: UInt64(Self.lineDelay * 1e9))
             onOutput(line)
             if i == 0, hold == cleaner { try? await Task.sleep(nanoseconds: UInt64(Self.holdSeconds * 1e9)) }
@@ -146,8 +160,30 @@ struct DryRunRunner: CleanerRunning {
             return PreviewResult(cleaner: cleaner, outcome: .failed(Self.failureReason(cleaner)), bytes: nil,
                                  seconds: Date().timeIntervalSince(start))
         }
+        if custom?.kind == .command {
+            return PreviewResult(cleaner: cleaner, outcome: .success, bytes: nil, seconds: Date().timeIntervalSince(start))
+        }
         return PreviewResult(cleaner: cleaner, outcome: .success, bytes: bytes, bound: bound,
                              seconds: Date().timeIntervalSince(start))
+    }
+
+    /// A custom cleaner's preview, canned: nothing on the Mac is read and no command runs.
+    static func customPreviewLines(_ c: CustomCleaner, bytes: Int64) -> [String] {
+        switch c.kind {
+        case .emptyFolder:
+            return ["==> \(c.name): empty \(c.folder); runs in CleanMyMini, as you [dry run: canned]",
+                    "Would remove 3 items, largest first:",
+                    "     \(size(bytes * 6 / 10))  changed 2026-09-14  modules-2",
+                    "     \(size(bytes * 3 / 10))  changed 2026-10-02  transforms-4",
+                    "     \(size(bytes / 10))  changed 2026-11-20  jars-9",
+                    "Kept: 2 items (48 MB).",
+                    "The folder itself stays. Links are removed as links, never followed.",
+                    "Would free: about \(size(bytes)) (\(bytes / 1024) KB)"]
+        case .command:
+            return ["==> \(c.name): a command you added [dry run: canned]", "$ \(c.command)",
+                    "A command cannot be previewed: CleanMyMini cannot know what it would remove, so this is not a safe preview.",
+                    "Would free: unknown"]
+        }
     }
 
     /// "3.5 GB" for canned lines.
@@ -287,6 +323,19 @@ struct DryRunRunner: CleanerRunning {
                 return "[dry run] \(cleaner.rawValue) line \(i) of \(count): would remove /Users/me/Library/Caches/\(cleaner.rawValue)/store/v10/files/\(String(format: "%02x", i % 256))/\(String(repeating: "abcdef0123456789", count: 5)) (\(i % 900 + 12) KB)"
             }
             return "[dry run] \(cleaner.rawValue) line \(i) of \(count)"
+        }
+    }
+
+    /// A custom cleaner's run, canned (nothing is removed, no command runs).
+    static func customRunLines(_ c: CustomCleaner) -> [String] {
+        switch c.kind {
+        case .emptyFolder:
+            return ["==> \(c.name): empty \(c.folder); runs in CleanMyMini, as you",
+                    "[dry run] would remove modules-2", "[dry run] would remove transforms-4", "[dry run] would remove jars-9",
+                    "[dry run] 2 items kept", "[dry run] nothing was deleted"]
+        case .command:
+            return ["==> \(c.name): your command, run as you with /bin/zsh -f -c from your home folder", "$ \(c.command)",
+                    "[dry run] the command was not run"]
         }
     }
 
@@ -451,10 +500,20 @@ let moleCannedLines: [String] = [
 /// them (`ActivityClassifier`), so the prompt looks as it would (screenshots).
 struct FakeBusyProbe: ActivityProbing {
     let busy: Set<CleanerID>
+    /// `--probe-processes`: process names reported as running.
+    var processNames: Set<String> = []
 
     func probe() async -> ActivityReport {
         var r = ActivityReport()
         r.busy = busy
+        r.processNames = processNames
+        // The user's own cleaners' busy rule, by process name, worded as the real probe words it.
+        for d in CleanerRegistry.custom where !d.busyProcessNames.isEmpty {
+            if let name = d.busyProcessNames.first(where: { n in processNames.contains { $0.lowercased() == n.lowercased() } }) {
+                r.busy.insert(d.id)
+                r.reasons[d.id] = "\(name) is running."
+            }
+        }
         r.agentSessions = ["Claude Code"]
         r.secondsSinceUserInput = 12
         if busy.contains(.orbstack) {

@@ -17,7 +17,7 @@ extension ScriptRunner {
         case .script:
             guard let run = userScriptArguments(cleaner, settings: settings, moleActive: moleActive) else { return nil }
             return run.filter { $0 != "--yes" && $0 != "--force" } + ["--dry-run"]
-        case .rootHelper, .mole, .trash:
+        case .rootHelper, .mole, .trash, .customFolder, .customCommand:
             return nil
         }
     }
@@ -49,6 +49,7 @@ extension ScriptRunner {
                 onOutput(Self.moleHandlesLine(cleaner, settings: settings))
                 result = PreviewResult(cleaner: cleaner, outcome: .success, bytes: 0, leftToMole: true)
             } else {
+                if let line = Self.handOverLine(cleaner, settings: settings, moleActive: moleActive(settings)) { onOutput(line) }
                 switch kind {
                 case .script:
                     result = await previewUserScript(cleaner, settings: settings, timeout: configuration.previewTimeout, onOutput: onOutput)
@@ -60,6 +61,14 @@ extension ScriptRunner {
                     result = await previewMole(settings: settings, onOutput: onOutput)
                 case .trash:
                     result = previewTrash(settings: settings, onOutput: onOutput)
+                case .customFolder, .customCommand:
+                    if let custom = settings.custom(cleaner) {
+                        result = kind == .customFolder
+                            ? previewCustomFolder(custom, settings: settings, onOutput: onOutput)
+                            : await previewCustomCommand(custom, onOutput: onOutput)
+                    } else {
+                        result = PreviewResult(cleaner: cleaner, outcome: .failed("unknown cleaner"), bytes: nil)
+                    }
                 case nil:
                     result = PreviewResult(cleaner: cleaner, outcome: .failed("unknown cleaner"), bytes: nil)
                 }
@@ -217,7 +226,9 @@ extension ScriptRunner {
             let args = userScriptArguments(.pnpm, settings: settings) ?? []
             return CleanerScript(
                 cleaner: cleaner,
-                summary: "Runs as you, from your home folder. Prunes the pnpm store, clears its caches, then deletes the store and cache folders (--all); packages are downloaded again when needed.",
+                summary: settings.pnpmKeepStore
+                    ? "Runs as you, from your home folder. Keeps the package store: prunes what no project uses and clears pnpm's caches."
+                    : "Runs as you, from your home folder. Prunes the pnpm store, clears its caches, then deletes the store and cache folders (--all); packages are downloaded again when needed.",
                 command: "\(name) \(args.joined(separator: " "))", fileName: name, text: text(name))
         case .orbstack:
             let name = scriptNames[.orbstack]!
@@ -234,9 +245,13 @@ extension ScriptRunner {
             let summary: String
             switch cleaner {
             case .xcode:
-                summary = "Runs as you. Removes derived data, deletes unavailable simulators with xcrun simctl, removes device support for all but the two newest OS versions (and none used in the last 90 days), and clears simulator caches while no simulator runs. Archives are never touched."
+                let keep = settings.xcodeKeepDerivedDays > 0 ? " (keeping that of projects built in the last \(settings.xcodeKeepDerivedDays) days)" : ""
+                summary = "Runs as you. Removes derived data\(keep), deletes unavailable simulators with xcrun simctl, removes device support for all but the two newest OS versions (and none used in the last 90 days), and clears simulator caches while no simulator runs. Archives are never touched."
             case .homebrew:
-                summary = "Runs as you. Uses Homebrew's own brew cleanup --prune=all: old versions of formulae and casks, and every cached download. Installed versions are kept."
+                let prune = settings.brewPruneDays > 0
+                    ? "--prune=\(settings.brewPruneDays): downloads older than \(settings.brewPruneDays) days"
+                    : "--prune=all: every cached download"
+                summary = "Runs as you. Uses Homebrew's own brew cleanup \(prune), and old versions of formulae and casks. Installed versions are kept."
             default:
                 summary = "Runs as you, only while Docker Desktop is already running (it is never started), and only against Docker Desktop's own engine. Removes unused images, stopped containers, unused networks and the build cache; volumes are never touched."
             }
@@ -300,12 +315,21 @@ extension ScriptRunner {
             } else {
                 lines += ["Leave the Trash alone is off: Mole empties the Trash when it runs."]
             }
+            let keep = MoleKeepPaths.cleaned(settings.moleKeepPaths)
+            if !keep.isEmpty {
+                lines += ["", "Your keep list (Settings › Mole) is added the same way, one entry per path, and removed",
+                          "right after the run:", ""] + keep.map { "    \($0)" }
+            }
+            lines += ["", "When Xcode is open, Mole skips derived data and device support. Then the Xcode step",
+                      "removes them in that clean and they are added to the whitelist the same way, so",
+                      "they still have one owner."]
             lines += ["", "The preview uses \(exe) clean --dry-run, with the same Trash protection."]
             return CleanerScript(
                 cleaner: cleaner,
                 summary: "Runs your installed Mole as you. The command line is fixed; only the Trash protection changes around it.",
                 command: "\(exe) \(args)", fileName: nil, text: lines.joined(separator: "\n") + "\n")
         default:
+            if let custom = settings.custom(cleaner) { return customScript(custom) }
             return CleanerScript(cleaner: cleaner, summary: "This version of CleanMyMini does not know this cleaner, so it never runs.",
                                  command: "", fileName: nil, text: "")
         }

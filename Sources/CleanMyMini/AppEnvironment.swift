@@ -62,7 +62,7 @@ final class AppEnvironment {
             logStore = FileLogStore()              // ~/Library/Application Support/CleanMyMini/logs
         }
         if dryRun, options.firstPreview != nil || options.orbMode != nil || options.cleaners != nil
-            || options.newCleanersNote != nil || options.moleLeaveTrash != nil {
+            || options.newCleanersNote != nil || options.moleLeaveTrash != nil || options.customCleaners != nil {
             // `--first-preview needed|seen`, `--orb-mode`, `--cleaners`, `--new-cleaners-note`,
             // `--mole-leave-trash`: what a dry run starts with (dry-run suite only).
             var s = settingsStore.load()
@@ -71,6 +71,7 @@ final class AppEnvironment {
             if let set = options.cleaners { s.enabledCleaners = set }
             if let note = options.newCleanersNote { s.newCleanersNotice = note }
             if let leave = options.moleLeaveTrash { s.moleLeaveTrash = leave }
+            if let file = options.customCleaners { Self.stageCustomCleaners(file, into: &s) }
             settingsStore.save(s)
         }
         let threshold = ThresholdBox(settingsStore.load().thresholdGB)
@@ -88,8 +89,8 @@ final class AppEnvironment {
         }
 
         // Probe
-        let probe: ActivityProbing = (dryRun && !options.probeBusy.isEmpty)
-            ? FakeBusyProbe(busy: options.probeBusy)
+        let probe: ActivityProbing = (dryRun && (!options.probeBusy.isEmpty || !options.probeProcesses.isEmpty))
+            ? FakeBusyProbe(busy: options.probeBusy, processNames: options.probeProcesses)
             : SystemActivityProbe()
 
         // Runner
@@ -212,6 +213,9 @@ final class AppEnvironment {
             if let w = options.welcomeWalk { msg += " Welcome walk every \(w) s." }
             if let d = options.detect { msg += " Detection faked: \(d.isEmpty ? "none" : d.map(\.rawValue).joined(separator: ","))." }
             if options.settingsCheck { msg += " Settings self-check." }
+            if let c = options.customCleaners { msg += " Custom cleaners from \(c)." }
+            if let e = options.customEdit { msg += " Opens the editor of \(e)." }
+            if !options.probeProcesses.isEmpty { msg += " Processes running: \(options.probeProcesses.sorted().joined(separator: ","))." }
             trace(msg)
         } else {
             if let b = options.simulatedFreeBytes {
@@ -315,6 +319,9 @@ final class AppEnvironment {
             if cleaner == nil && raw != "all" { trace("--open-preview: unknown cleaner \(raw)") }
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { coordinator.preview(cleaner) }
         }
+        if let edit = options.customEdit {
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { menuBar.windows.showCustomEditor(edit) }
+        }
         if let cleaner = options.showScript {
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { menuBar.windows.showScript(cleaner) }
         }
@@ -336,6 +343,36 @@ final class AppEnvironment {
         if options.dryRun { observePreview() }
         coordinator.start()
         permissions.start()
+    }
+
+    /// `--custom-cleaners <file>`: a recipe (`.cleanmymini-recipe`) or a JSON list of cleaners
+    /// replaces the dry run's own cleaners; every one starts switched on. `none` removes them.
+    static func stageCustomCleaners(_ file: String, into s: inout Settings) {
+        for c in s.customCleaners { s.removeCustom(c.id) }
+        guard file != "none" else { return }
+        guard let data = FileManager.default.contents(atPath: (file as NSString).expandingTildeInPath) else {
+            FileHandle.standardError.write(Data("--custom-cleaners: cannot read \(file)\n".utf8))
+            return
+        }
+        var staged: [(CustomCleaner, Int64?)] = []
+        if let list = try? JSONDecoder().decode([CustomCleaner].self, from: data) {
+            staged = list.map { ($0, nil) }
+        } else if let recipe = try? CustomCleanerRecipe.read(data) {
+            // Stable ids, so other flags (--open-log, --custom-edit) can name them: custom-1, custom-2, …
+            staged = recipe.importedCleaners().enumerated().map { i, pair in
+                var c = pair.cleaner
+                c.id = CleanerID("custom-\(i + 1)")
+                return (c, pair.minimumBytes)
+            }
+        } else {
+            FileHandle.standardError.write(Data("--custom-cleaners: \(file) is neither a recipe nor a list of cleaners\n".utf8))
+            return
+        }
+        for (c, minimum) in staged.prefix(CustomCleaner.maximumCount) {
+            s.customCleaners.append(c)
+            s.enabledCleaners.insert(c.id)
+            s.setMinimum(c.id, minimum)
+        }
     }
 
     // MARK: Welcome

@@ -270,6 +270,7 @@ public struct ActivityClassifier: Sendable {
         r.orbStackRunning = orbStackRunning || processes.contains(where: isOrbStackVMManager)
         r.runningContainers = max(0, runningContainers)
         r.secondsSinceUserInput = secondsSinceUserInput
+        r.processNames = Set(processes.map(\.executableName).filter { !$0.isEmpty })
 
         var builds: [ProcessSummary] = []
         var xcodeBuilds: [ProcessSummary] = []
@@ -312,8 +313,8 @@ public struct ActivityClassifier: Sendable {
         brews.removeAll { b in Self.hasAncestor(b.pid, in: brewPIDs, table: table) }
         let dockerDesktopUp = processes.contains(where: isDockerDesktopBackend)
 
-        // Each cleaner's busy rule (CleanerRegistry), with one sentence for the user.
-        for d in CleanerRegistry.builtIn {
+        // Each cleaner's busy rule (CleanerRegistry, the user's own cleaners included), with one sentence for the user.
+        for d in CleanerRegistry.all {
             let reason: String?
             switch d.busy {
             case .none:
@@ -335,6 +336,11 @@ public struct ActivityClassifier: Sendable {
                 // A docker command may talk to either engine; while Docker Desktop runs it counts here too.
                 reason = dockerDesktopContainers > 0 || (dockerDesktopUp && !r.dockerCommands.isEmpty)
                     ? Self.dockerDesktopReason(containers: dockerDesktopContainers, docker: r.dockerCommands) : nil
+            case .processNames:
+                let matching = Self.processesNamed(d.busyProcessNames, in: processes)
+                reason = matching.isEmpty ? nil : Self.buildReason(matching.map {
+                    ProcessSummary(pid: $0.pid, command: $0.executableName, startedBy: startedBy($0, table: table))
+                })
             }
             if let reason {
                 r.busy.insert(d.id)
@@ -342,6 +348,13 @@ public struct ActivityClassifier: Sendable {
             }
         }
         return r
+    }
+
+    /// Processes whose executable name is one of `names` (case-insensitive), outermost first.
+    static func processesNamed(_ names: [String], in processes: [ProcessEntry]) -> [ProcessEntry] {
+        let wanted = Set(names.map { $0.lowercased() })
+        guard !wanted.isEmpty else { return [] }
+        return processes.filter { wanted.contains($0.executableName.lowercased()) }
     }
 
     static func hasAncestor(_ pid: Int32, in set: Set<Int32>, table: [Int32: ProcessEntry]) -> Bool {

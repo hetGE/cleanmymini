@@ -131,6 +131,12 @@ public struct StatusReport: Sendable {
                 }
             }
             if settings.newCleanersNotice.contains(c) { state += ", new in this version" }
+            if let custom = settings.custom(c) {
+                state += ", yours: " + (custom.kind == .emptyFolder ? "empty \(custom.summary)" : "command")
+                if custom.kind == .command { state += custom.ranByHand ? ", run by hand" : ", not yet run by hand (left out of automatic cleaning)" }
+                if !custom.busyProcessNames.isEmpty { state += ", busy while \(custom.busyProcessNames.joined(separator: ", ")) runs" }
+            }
+            if let min = settings.minimum(c) { state += ", skipped under \(Self.decimalSize(min))" }
             out.append("  " + Self.pad(c.title, 16) + state)
         }
 
@@ -142,6 +148,8 @@ public struct StatusReport: Sendable {
         out.append("  Automatic cleaning \(Self.onOff(s.autoCleanEnabled)), launch at login \(Self.onOff(s.launchAtLogin))")
         out.append("  OrbStack mode \(s.orbMode.rawValue), Apple AI model bundles \(Self.onOff(s.appleAIIncludeModelBundles)), Mole leaves the Trash \(Self.onOff(s.moleLeaveTrash))")
         out.append("  Trash: items older than \(s.trashMinAgeDays) days")
+        out.append("  Xcode keeps derived data \(s.xcodeKeepDerivedDays == 0 ? "of no project" : "built in the last \(s.xcodeKeepDerivedDays) days"), Homebrew prune \(s.brewPruneDays == 0 ? "all" : "\(s.brewPruneDays) days"), pnpm keeps the store \(Self.onOff(s.pnpmKeepStore)), Mole keeps \(s.moleKeepPaths.count) extra path\(s.moleKeepPaths.count == 1 ? "" : "s")")
+        out.append("  Custom cleaners \(s.customCleaners.count) of \(CustomCleaner.maximumCount)")
         out.append("  Cleaning reviewed \(s.cleaningReviewed ? "yes" : "no"), welcome done \(welcomeDone ? "yes" : "no"), history \(historyCount) clean\(historyCount == 1 ? "" : "s")")
         if !interface.isEmpty {
             out.append("  " + interface.map { "\($0.0) \($0.1)" }.joined(separator: ", "))
@@ -151,6 +159,12 @@ public struct StatusReport: Sendable {
             while l.hasSuffix(" ") { l.removeLast() }
             return l
         }.joined(separator: "\n") + "\n"
+    }
+
+    /// "200 MB", "1.5 GB" (decimal, as minimums are chosen).
+    static func decimalSize(_ bytes: Int64) -> String {
+        let b = Double(bytes)
+        return b >= 1e9 ? String(format: "%g GB", (b / 1e8).rounded() / 10) : String(format: "%.0f MB", b / 1e6)
     }
 
     static func permissionName(_ id: PermissionID) -> String {

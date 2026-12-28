@@ -6,7 +6,8 @@
 #   tools/screenshots.sh ask log      capture only these images (names below)
 #
 # Images: popover-light popover-dark cleaning ask log preview script settings-general
-#         settings-cleaners settings-developer settings-orbstack settings-permissions about welcome
+#         settings-cleaners settings-developer settings-custom settings-orbstack settings-permissions
+#         about welcome
 #
 # Every instance runs with --dry-run (nothing is cleaned, the dry-run defaults suite is used).
 # Only that instance's own window is captured (screencapture -l <window id> -o, no shadow), found
@@ -25,7 +26,7 @@ ONLY=()
 for arg in "$@"; do
     case "$arg" in
         --no-build) BUILD=0 ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
         -*) echo "error: unknown option $arg" >&2; exit 2 ;;
         *) ONLY+=("$arg") ;;
     esac
@@ -93,10 +94,14 @@ shot() {
 
 # An install that has seen its first preview, with the default OrbStack mode (prune) and a new
 # install's cleaners (the Trash is opt-in; Mole is on, so it takes the Xcode and Homebrew piles).
-# Detection is faked (--detect) so the images do not depend on what is installed on this Mac.
+# Detection and the running processes are faked (--detect, --probe-processes) so the images do not
+# depend on what is installed or running on this Mac (an open Xcode would hand derived data from Mole
+# to the Xcode step). No cleaners of your own, except in settings-custom.
 DETECT="xcode,homebrew,pnpm,npm,orbstack,docker,mole"
-COMMON=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune --detect "$DETECT"
-        --cleaners defaults --new-cleaners-note none --mole-leave-trash on)
+BASE=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune --detect "$DETECT"
+      --cleaners defaults --new-cleaners-note none --mole-leave-trash on --probe-processes Finder)
+COMMON=("${BASE[@]}" --custom-cleaners none)
+CUSTOM_COMMON=("${BASE[@]}" --custom-cleaners "$ROOT/tools/fixtures/custom-cleaners.json")
 
 # The menu bar panel, idle: 38.2 GB free of the disk.
 shot popover-light 4 "${COMMON[@]}" --appearance light --simulate-free-gb 38.2 --open-popover
@@ -130,6 +135,11 @@ for pane in general cleaners developer orbstack permissions about; do
         --open-window settings --open-window-after 1 --settings-tab "$pane"
 done
 
+# Settings › Your Cleaners with the sample cleaners (three folders, two commands, one not yet run by hand).
+shot settings-custom 5 "${CUSTOM_COMMON[@]}" --appearance dark --simulate-free-gb 38.2 \
+    --open-window settings --open-window-after 1 --settings-tab custom
+
 # The first-run welcome on its "Found on this Mac" step (a fresh install).
 PICK_WIDTH=620 shot welcome 5 --icon-device mini --show-in menubar --first-preview needed --orb-mode prune \
-    --detect "$DETECT" --cleaners defaults --new-cleaners-note none --appearance dark --simulate-free-gb 38.2 --welcome-step 2
+    --detect "$DETECT" --cleaners defaults --new-cleaners-note none --custom-cleaners none --probe-processes Finder \
+    --appearance dark --simulate-free-gb 38.2 --welcome-step 2

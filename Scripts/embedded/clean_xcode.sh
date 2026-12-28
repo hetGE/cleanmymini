@@ -19,6 +19,9 @@
 # NEVER touched: Archives (your shipped builds and their dSYMs), Products, available
 # simulators and their data, UserData, anything outside ~/Library/Developer.
 #
+# --keep-derived-days N keeps the derived data of every project with anything changed in
+# the last N days (its folder, looked at three levels deep); older projects' go.
+#
 # --skip <pile> leaves one of the piles above alone (the app passes the piles Mole
 # removes in the same clean). --dry-run is a read-only preview: it lists each pile
 # with sizes and ends with one line
@@ -27,7 +30,7 @@
 #
 # sudo is NOT required: everything here belongs to your user.
 #
-# Usage: ./clean_xcode.sh [-y|--yes] [-n|--dry-run] [--skip <pile>]... [-h|--help]
+# Usage: ./clean_xcode.sh [-y|--yes] [-n|--dry-run] [--skip <pile>]... [--keep-derived-days N] [-h|--help]
 
 set -euo pipefail
 
@@ -36,6 +39,7 @@ DRY_RUN=0
 SKIP=" "
 KEEP_VERSIONS=2
 KEEP_DAYS=90
+KEEP_DERIVED_DAYS=0
 
 usage() {
   cat <<'EOF'
@@ -49,6 +53,8 @@ Options:
   -n, --dry-run        Preview: list what would be removed, with sizes; change nothing
       --skip <pile>    Leave a pile alone: derived-data, unavailable-simulators,
                        device-support, simulator-caches (repeatable)
+      --keep-derived-days N
+                       Keep the derived data of projects changed in the last N days
   -h, --help           Show this help
 EOF
 }
@@ -58,6 +64,7 @@ while (( $# )); do
     -y|--yes)     ASSUME_YES=1 ;;
     -n|--dry-run) DRY_RUN=1 ;;
     --skip)       shift; [[ $# -gt 0 ]] || { usage >&2; exit 2; }; SKIP+="$1 " ;;
+    --keep-derived-days) shift; [[ "${1:-}" =~ ^[0-9]{1,4}$ ]] || { usage >&2; exit 2; }; KEEP_DERIVED_DAYS=$(( 10#$1 )) ;;
     -h|--help)    usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -164,16 +171,43 @@ old_device_support() {
   shopt -u nullglob
 }
 
+# The derived data folders a run removes, one per line: all of them, or with
+# --keep-derived-days those of projects with nothing changed in the last N days.
+derived_targets() {
+  local p
+  [[ -d "$DERIVED" ]] || return 0
+  shopt -s nullglob dotglob
+  for p in "$DERIVED"/*; do
+    if (( KEEP_DERIVED_DAYS > 0 )) && [[ -d "$p" && ! -L "$p" ]] &&
+       [[ -n "$(find "$p" -maxdepth 3 -mtime -"$KEEP_DERIVED_DAYS" -print -quit 2>/dev/null || true)" ]]; then
+      continue
+    fi
+    printf '%s\n' "$p"
+  done
+  shopt -u nullglob dotglob
+}
+
 # --- gather -------------------------------------------------------------------
 TOTAL_KB=0
 echo "Xcode: $DEV"
 
 DERIVED_KB=0
+DERIVED_LIST=""
 if skipped derived-data; then
   echo "Derived data: Mole handles this."
 else
-  DERIVED_KB=$(children_kb "$DERIVED")
-  echo "Derived data: $(human "$DERIVED_KB")  (~/Library/Developer/Xcode/DerivedData)"
+  DERIVED_LIST=$(derived_targets)
+  if [[ -n "$DERIVED_LIST" ]]; then
+    while IFS= read -r p; do DERIVED_KB=$(( DERIVED_KB + $(path_kb "$p") )); done <<< "$DERIVED_LIST"
+  fi
+  if (( KEEP_DERIVED_DAYS > 0 )); then
+    n_all=0; n_go=0
+    shopt -s nullglob dotglob; for p in "$DERIVED"/*; do n_all=$(( n_all + 1 )); done; shopt -u nullglob dotglob
+    [[ -n "$DERIVED_LIST" ]] && n_go=$(printf '%s\n' "$DERIVED_LIST" | wc -l | tr -d ' ')
+    echo "Derived data: $(human "$DERIVED_KB")  (~/Library/Developer/Xcode/DerivedData; keeps $(( n_all - n_go )) project(s) changed in the last $KEEP_DERIVED_DAYS days)"
+  else
+    echo "Derived data: $(human "$DERIVED_KB")  (~/Library/Developer/Xcode/DerivedData)"
+  fi
   TOTAL_KB=$(( TOTAL_KB + DERIVED_KB ))
 fi
 
@@ -232,7 +266,10 @@ if (( DRY_RUN )); then
     echo "Nothing to remove."
   else
     echo "A clean would run:"
-    (( DERIVED_KB > 0 )) && echo "  rm -rf ~/Library/Developer/Xcode/DerivedData/*"
+    if (( DERIVED_KB > 0 )); then
+      if (( KEEP_DERIVED_DAYS > 0 )); then echo "  rm -rf <the derived data of projects not changed in the last $KEEP_DERIVED_DAYS days>"
+      else echo "  rm -rf ~/Library/Developer/Xcode/DerivedData/*"; fi
+    fi
     [[ -n "$UNAVAILABLE" ]] && echo "  xcrun simctl delete unavailable"
     [[ -n "$OLD_DS" ]] && echo "  rm -rf <the old device support folders above>"
     (( CACHES_KB > 0 )) && echo "  rm -rf ~/Library/Developer/CoreSimulator/Caches/*"
@@ -248,9 +285,14 @@ if (( ! ASSUME_YES )); then
 fi
 
 FAILED=0
-if ! skipped derived-data && (( DERIVED_KB > 0 )); then
+if ! skipped derived-data && [[ -n "$DERIVED_LIST" ]]; then
   echo "==> Removing derived data"
-  remove_children "$DERIVED"
+  guard "$DERIVED"
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    guard "$p"
+    rm -rf -- "$p" || echo "    could not remove $p"
+  done <<< "$DERIVED_LIST"
 fi
 if ! skipped unavailable-simulators && [[ -n "$UNAVAILABLE" ]]; then
   echo "==> Deleting unavailable simulators (xcrun simctl delete unavailable)"

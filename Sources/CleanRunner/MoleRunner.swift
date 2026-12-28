@@ -62,8 +62,15 @@ extension ScriptRunner {
         return e
     }
 
-    func trashGuard(for exe: String) -> MoleTrashGuard {
-        MoleTrashGuard(home: home, moleBaseScript: MoleLocator.baseScript(forExecutable: exe))
+    func trashGuard(for exe: String, settings: Settings = Settings()) -> MoleTrashGuard {
+        MoleTrashGuard(home: home, moleBaseScript: MoleLocator.baseScript(forExecutable: exe),
+                       leaveTrash: settings.moleLeaveTrash, keepPaths: Self.moleKeepPaths(settings))
+    }
+
+    /// What Mole keeps in a run with these settings: the user's keep list, and the paths of piles
+    /// the app's own step took over in this clean (one owner per pile).
+    static func moleKeepPaths(_ settings: Settings) -> [String] {
+        MoleKeepPaths.cleaned(settings.moleKeepPaths) + CleanerRegistry.pathsHandedFromMole(settings)
     }
 
     var moleOperationsLog: String { "\(home)/Library/Logs/mole/operations.log" }
@@ -174,12 +181,15 @@ extension ScriptRunner {
                                      onOutput: (@Sendable (String) -> Void)? = nil,
                                      failure: ((String) -> Void)? = nil,
                                      _ body: () async -> T) async -> T? {
-        let guardian = trashGuard(for: exe)
-        guard settings.moleLeaveTrash else {
+        let guardian = trashGuard(for: exe, settings: settings)
+        guard settings.moleLeaveTrash || !guardian.keepPaths.isEmpty else {
             guardian.removeLeftovers()
             return await body()
         }
+        // The Trash goes in this run: no entry for it may be left over from an earlier run.
+        if !settings.moleLeaveTrash { guardian.removeLeftovers() }
         var change: MoleTrashGuard.Change = .none
+        let trashAlreadyProtected = guardian.isProtected()
         do {
             change = try guardian.protect()
         } catch {
@@ -187,14 +197,27 @@ extension ScriptRunner {
             if strict { failure?(why); return nil }
             return await body()
         }
-        if strict && !verifyTrashProtection(guardian) {
+        if strict && settings.moleLeaveTrash && !verifyTrashProtection(guardian) {
             guardian.restore(change)
             failure?("\(guardian.whitelistPath) does not list \(guardian.trashPath)")
             return nil
         }
-        if strict {
+        if strict && !guardian.keepsAll() {
+            guardian.restore(change)
+            failure?("\(guardian.whitelistPath) does not list every path Mole must keep")
+            return nil
+        }
+        if strict && !guardian.keepPaths.isEmpty {
+            let handed = CleanerRegistry.pathsHandedFromMole(settings)
+            if !handed.isEmpty {
+                onOutput?("Mole keeps \(handed.joined(separator: ", ")) in this clean: Xcode is open, so Mole would skip it and the Xcode step took it.")
+            }
+            let own = MoleKeepPaths.cleaned(settings.moleKeepPaths).count
+            if own > 0 { onOutput?("Mole keeps \(own) path\(own == 1 ? "" : "s") from your keep list (Settings › Mole) for this run.") }
+        }
+        if strict && settings.moleLeaveTrash {
             switch change {
-            case .none: onOutput?("Trash left alone: your Mole whitelist already protects \(guardian.trashPath).")
+            case _ where trashAlreadyProtected, .none: onOutput?("Trash left alone: your Mole whitelist already protects \(guardian.trashPath).")
             case .appended: onOutput?("Trash left alone: \(guardian.trashPath) is added to \(guardian.whitelistPath) for this run.")
             case .created: onOutput?("Trash left alone: \(guardian.whitelistPath) is created for this run with Mole's defaults and \(guardian.trashPath).")
             }

@@ -86,7 +86,10 @@ public enum Texts {
         case .failed:
             return RowTrailing("Failed", .failure)       // the reason is in the tooltip and the log
         case .skipped(let why):
-            return RowTrailing(why == moleHandlesThis ? moleHandlesThis : "Skipped", .secondary)
+            if why == moleHandlesThis { return RowTrailing(moleHandlesThis, .secondary) }
+            // A minimum: "under 200 MB" says why at a glance (the tooltip has the sentence).
+            if why.hasPrefix("would free less than ") { return RowTrailing("under " + why.dropFirst("would free less than ".count), .secondary) }
+            return RowTrailing("Skipped", .secondary)
         case .held:
             return RowTrailing("in use", .warning)
         }
@@ -348,9 +351,10 @@ public enum Texts {
     /// "Power log: freed 1.9 GB", "OrbStack: skipped (in use)", "pnpm store: failed (exit 1)".
     public static func outcomeLine(_ r: CleanerResult) -> String {
         switch r.outcome {
-        case .success: "\(r.cleaner.title): \(freedWithToolReport(r.cleaner, freed: r.freedBytes, reported: r.toolReportedBytes))"
-        case .failed(let why): "\(r.cleaner.title): failed (\(why))"
-        case .skipped(let why): "\(r.cleaner.title): skipped (\(why))"
+        // `title`: the name a custom cleaner had when it ran, also after it was renamed or deleted.
+        case .success: "\(r.title): \(freedWithToolReport(r.cleaner, freed: r.freedBytes, reported: r.toolReportedBytes))"
+        case .failed(let why): "\(r.title): failed (\(why))"
+        case .skipped(let why): "\(r.title): skipped (\(why))"
         }
     }
 
@@ -599,16 +603,20 @@ extension Texts {
     // MARK: Popover notice
 
     /// What an outstanding permission stops, in plain words. Order follows PermissionID.
-    static func permissionEffects(_ outstanding: Set<PermissionID>) -> (skipped: [String], other: [String]) {
+    /// - appleAIOn / trashOn: which cleaners that need the app's Full Disk Access are on.
+    static func permissionEffects(_ outstanding: Set<PermissionID>, appleAIOn: Bool = true,
+                                  trashOn: Bool = false) -> (skipped: [String], other: [String]) {
         var skipped: [String] = []
         let rootMissing = outstanding.contains(.rootHelper) || outstanding.contains(.helperFullDisk)
-        if rootMissing && outstanding.contains(.appFullDisk) {
+        let fullDisk = outstanding.contains(.appFullDisk)
+        if rootMissing && fullDisk && appleAIOn {
             skipped = ["Power log", "Apple AI data"]      // model bundles are part of Apple AI data
         } else if rootMissing {
             skipped = ["Power log", "AI model bundles"]
-        } else if outstanding.contains(.appFullDisk) {
+        } else if fullDisk && appleAIOn {
             skipped = ["Apple AI data"]
         }
+        if fullDisk && trashOn { skipped.append("Trash") }
         var other: [String] = []
         if outstanding.contains(.notifications) { other.append("can't ask before cleaning") }
         if outstanding.contains(.launchAtLogin) { other.append("won't start at login") }
@@ -617,12 +625,13 @@ extension Texts {
 
     /// "2 permissions missing. Power log and AI model bundles are skipped." nil when nothing is outstanding.
     /// Kept short enough for two lines in the popover; the window has the full story.
-    public static func permissionNotice(_ report: PermissionReport?) -> String? {
+    public static func permissionNotice(_ report: PermissionReport?, appleAIOn: Bool = true,
+                                        trashOn: Bool = false) -> String? {
         guard let report, !report.outstanding.isEmpty else { return nil }
         let ids = Set(report.outstanding.map(\.id))
         let n = report.outstanding.count
         let head = "\(n) permission\(n == 1 ? "" : "s") missing."
-        let effects = permissionEffects(ids)
+        let effects = permissionEffects(ids, appleAIOn: appleAIOn, trashOn: trashOn)
         let tail: String
         if !effects.skipped.isEmpty {
             let names = effects.skipped
@@ -947,11 +956,74 @@ extension Texts {
 // MARK: - OrbStack mode wording
 
 extension Texts {
+    // MARK: Your cleaners
+
+    public static let customEmptyHint =
+        "Add one to empty a cache folder, like ~/.gradle/caches, or to run a command of your own. Recipes from others are shown in full before anything is added."
+    public static let customFolderRulesSummary =
+        "Empty a folder: only inside your home folder, two levels down or more. Never Desktop, Documents, Downloads or other personal folders, ~/Library itself (only its Caches, Logs and Developer folders), iCloud Drive, the Trash, key folders, git working trees or what another cleaner already handles. Checked again on the real path before every run; links are never followed."
+    public static let customCommandRulesSummary =
+        "Run a command: runs as you with zsh, never as root. It cannot be previewed and joins automatic cleaning once you have run it by hand."
+    public static let commandWarning =
+        "A command runs as you, with your permissions. CleanMyMini cannot check or preview what it removes. It joins automatic cleaning only after you have run it once by hand."
+    /// A command of your own outside an automatic clean (it has not run by hand yet).
+    public static let byHandOnly = "by hand only"
+    public static let notRunByHandHelp =
+        "Left out of automatic cleaning until you run it once from its row in the panel and it finishes without an error."
+    public static let importedCommandNote =
+        "Added switched off. It runs only when you turn it on, and joins automatic cleaning after you have run it once by hand."
+
+    /// The second line of a custom cleaner in Settings: what it does, and its minimum.
+    public static func customRowDetail(_ c: CustomCleaner, minimum: Int64?) -> String {
+        var s = c.summary
+        if let minimum { s += " · skipped under \(MinimumChoice.title(minimum))" }
+        if !c.busyProcessNames.isEmpty { s += " · busy while \(c.busyProcessNames.joined(separator: ", ")) runs" }
+        return s
+    }
+
+    /// "Off", "Xcode, Mole" (the cleaners with a minimum).
+    public static func minimumsSummary(_ settings: Settings) -> String {
+        let ids = CleanerID.allCases.filter { settings.minimum($0) != nil }
+        switch ids.count {
+        case 0: return "Off"
+        case 1, 2: return ids.map { shortName($0) }.joined(separator: ", ")
+        default: return "\(ids.count) cleaners"
+        }
+    }
+
+    /// The extra helper text of an option row: what the option does right now.
+    @MainActor
+    public static func optionNote(_ id: SettingID, state: AppState) -> String? {
+        let s = state.settings
+        switch id {
+        case .xcodeKeepDerived:
+            if state.pilesLeftToMole(.xcode).contains(where: { $0.id == "derived-data" }) { return "Mole handles derived data while Xcode is closed" }
+            return nil
+        case .brewPruneAge:
+            if state.entirelyLeftToMole(.homebrew) { return moleHandlesThis }
+            return s.brewPruneDays == 0 ? "Every cached download goes" : nil
+        default:
+            return nil
+        }
+    }
+
+    public static let moleKeepExplanation =
+        "Mole has no option that is safe to add to its command line, so these paths are added to its whitelist for each run, next to the Trash entry, and removed right after. A path here can only make Mole remove less."
+
+    /// "None", "1 path", "3 paths".
+    public static func moleKeepSummary(_ paths: [String]) -> String {
+        let n = MoleKeepPaths.cleaned(paths).count
+        return n == 0 ? "None" : "\(n) path\(n == 1 ? "" : "s")"
+    }
+
     /// The order the Settings picker lists the modes in (gentlest first).
     public static let orbModesInMenu: [OrbMode] = [.prune, .fullReset, .confirmFirst]
 
     /// Popover row subtitle: what this OrbStack mode removes.
     public static func subtitle(_ id: CleanerID, settings: Settings) -> String {
+        if let custom = settings.custom(id) {
+            return custom.allowedInAutomaticCleaning ? custom.summary : "Not in automatic cleaning until run by hand · " + custom.summary
+        }
         switch id {
         case .orbstack:
             return settings.orbMode == .prune ? "Unused images and build cache" : "Everything: images, volumes, machines"

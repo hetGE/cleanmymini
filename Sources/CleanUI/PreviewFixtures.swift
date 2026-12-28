@@ -84,7 +84,33 @@ public enum PreviewFixtures {
         s.permissions = permissionsAllMissing()
         s.lastError = "Could not enable the root helper: Operation not permitted"
         s.history = (0..<12).map { sampleRecord(daysAgo: Double($0) + 0.5) }
+        // The most own cleaners there can be (their list scrolls inside its own box).
+        s.settings.customCleaners = customCleaners(CustomCleaner.maximumCount)
+        s.settings.moleKeepPaths = ["~/.cache/huggingface", "~/Projects/datasets"]
+        s.settings.setMinimum(.mole, 500_000_000)
         return s
+    }
+
+    /// `n` custom cleaners, folders and commands, one not yet run by hand.
+    public static func customCleaners(_ n: Int) -> [CustomCleaner] {
+        let samples: [CustomCleaner] = [
+            CustomCleaner(id: "custom-gradle", name: "Gradle cache", folder: "~/.gradle/caches", olderThanDays: 30,
+                          busyProcessNames: ["gradle", "java"]),
+            CustomCleaner(id: "custom-hf", name: "Hugging Face models", folder: "~/.cache/huggingface/hub", olderThanDays: 60),
+            CustomCleaner(id: "custom-logs", name: "Old build logs", folder: "~/Library/Logs/Builds", namePattern: "*.log"),
+            CustomCleaner(id: "custom-cargo", name: "Cargo cache", kind: .command, command: "cargo cache --autoclean",
+                          ranByHand: true, busyProcessNames: ["cargo"]),
+            CustomCleaner(id: "custom-go", name: "Go build cache", kind: .command, command: "go clean -cache"),
+        ]
+        return (0..<n).map { i in
+            var c = samples[i % samples.count]
+            if i >= samples.count {
+                c.id = CleanerID("custom-extra\(i)")
+                c.name += " \(i / samples.count + 1)"
+                if c.kind == .emptyFolder { c.folder += "-\(i)" }
+            }
+            return c
+        }
     }
 
     public static func permissionsState(_ report: PermissionReport) -> AppState {

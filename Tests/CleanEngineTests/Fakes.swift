@@ -73,8 +73,12 @@ final class FakeRunner: CleanerRunning, @unchecked Sendable {
         return estimates.value[cleaner]
     }
 
+    /// The settings each cleaner's last run was handed.
+    let runSettings = Locked<[CleanerID: Settings]>([:])
+
     func run(_ cleaner: CleanerID, settings: Settings, onOutput: @escaping @Sendable (String) -> Void) async -> CleanerResult {
         calls.mutate { $0.append(cleaner) }
+        runSettings.mutate { $0[cleaner] = settings }
         onOutput("running \(cleaner.rawValue)")
         for line in output.value[cleaner] ?? [] { onOutput(line) }
         if let hook = duringRun { await hook(cleaner) }

@@ -60,6 +60,39 @@ public struct PopoverView: View {
     /// stays usable on a small display.
     private var compact: Bool { visible.count > Self.compactAbove }
     static let compactAbove = 6
+    /// Beyond this many rows the list scrolls inside a fixed height instead of growing off screen
+    /// (the built-ins, Mole and five cleaners of your own still fit without scrolling).
+    static let maxRows = 14
+    /// Rows a scrolling list shows: the half row says there is more.
+    static let scrollingRows: CGFloat = 13.5
+
+    /// The cleaner rows in their rounded box; with more than `maxRows` they scroll, following the
+    /// running step during a clean.
+    @ViewBuilder
+    private func rowsBox<Row: View>(following current: CleanerID? = nil, @ViewBuilder row: @escaping (CleanerID) -> Row) -> some View {
+        let ids = visible
+        let rows = VStack(spacing: 0) {
+            ForEach(ids) { id in
+                row(id).id(id)
+                if id != ids.last { Divider().padding(.leading, 30) }
+            }
+        }
+        if ids.count > Self.maxRows {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    rows
+                }
+                .scrollIndicators(.visible)
+                .frame(height: Self.scrollingRows * (CleanerRow<EmptyView>.compactHeight + 1))
+                .onChange(of: current) { _, id in
+                    if let id { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+        } else {
+            rows.background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+        }
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -137,7 +170,9 @@ public struct PopoverView: View {
     // MARK: Monitoring
 
     @ViewBuilder private var monitoringBody: some View {
-        if let notice = Texts.permissionNotice(state.permissions) {
+        if let notice = Texts.permissionNotice(state.permissions,
+                                               appleAIOn: state.settings.enabledCleaners.contains(.appleAI),
+                                               trashOn: state.settings.enabledCleaners.contains(.trash) && state.unavailable[.trash] == nil) {
             Notice(systemImage: "lock.shield", tint: .orange, text: notice) {
                 Button(Texts.permissionNoticeButton) { openPermissions() }
                     .controlSize(.small)
@@ -174,17 +209,13 @@ public struct PopoverView: View {
             }
         }
 
-        VStack(spacing: 0) {
-            ForEach(visible) { id in
-                if id == .orbstack && ui.confirmingOrb {
-                    orbConfirmRow
-                } else {
-                    monitoringRow(id)
-                }
-                if id != visible.last { Divider().padding(.leading, 30) }
+        rowsBox { id in
+            if id == .orbstack && ui.confirmingOrb {
+                orbConfirmRow
+            } else {
+                monitoringRow(id)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
 
         HStack(spacing: 8) {
             Button("Clean all now") { actions.cleanAllNow() }
@@ -301,21 +332,20 @@ public struct PopoverView: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.35)))
 
-        VStack(spacing: 0) {
-            ForEach(visible) { id in
-                let status = report.busy.contains(id) ? .held(report.reasons[id] ?? "") : (state.steps[id] ?? .idle)
-                let enabled = state.settings.enabledCleaners.contains(id)
-                CleanerRow(id: id, trailing: enabled || status != .idle
-                               ? Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking)
-                               : RowTrailing("off", .secondary),
-                           subtitle: Texts.subtitle(id, state: state), compact: compact) {
-                    EmptyView()
-                }
-                .opacity(enabled || status != .idle ? 1 : 0.45)
-                if id != visible.last { Divider().padding(.leading, 30) }
+        rowsBox { id in
+            let status = report.busy.contains(id) ? .held(report.reasons[id] ?? "") : (state.steps[id] ?? .idle)
+            let enabled = state.settings.enabledCleaners.contains(id)
+            // A command of your own left out of this (automatic) clean until it ran by hand.
+            let byHandOnly = enabled && status == .idle && !(state.settings.custom(id)?.allowedInAutomaticCleaning ?? true)
+            CleanerRow(id: id, trailing: byHandOnly ? RowTrailing(Texts.byHandOnly, .secondary)
+                           : enabled || status != .idle
+                           ? Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .asking)
+                           : RowTrailing("off", .secondary),
+                       subtitle: Texts.subtitle(id, state: state), compact: compact) {
+                EmptyView()
             }
+            .opacity(enabled || status != .idle ? 1 : 0.45)
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
 
         HStack(spacing: 8) {
             Button("Clean everything") { actions.answer(.cleanEverything) }
@@ -341,21 +371,22 @@ public struct PopoverView: View {
 
     // MARK: Cleaning
 
+    private var currentStep: CleanerID? {
+        if case .cleaning(_, let current) = state.phase { return current }
+        return nil
+    }
+
     @ViewBuilder private var cleaningBody: some View {
-        VStack(spacing: 0) {
-            ForEach(visible) { id in
-                let status = state.steps[id] ?? .idle
-                let pos = Texts.stepPosition(of: id, steps: state.steps)
-                CleanerRow(id: id,
-                           trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .cleaning,
-                                                       stepNumber: pos.number, stepCount: pos.count),
-                           running: status == .running,
-                           subtitle: Texts.subtitle(id, state: state), compact: compact) { EmptyView() }
-                    .opacity(status == .idle ? 0.45 : 1)
-                if id != visible.last { Divider().padding(.leading, 30) }
-            }
+        rowsBox(following: currentStep) { id in
+            let status = state.steps[id] ?? .idle
+            let pos = Texts.stepPosition(of: id, steps: state.steps)
+            CleanerRow(id: id,
+                       trailing: Texts.rowTrailing(status: status, estimate: state.estimates[id], mode: .cleaning,
+                                                   stepNumber: pos.number, stepCount: pos.count),
+                       running: status == .running,
+                       subtitle: Texts.subtitle(id, state: state), compact: compact) { EmptyView() }
+                .opacity(status == .idle ? 0.45 : 1)
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
 
         LogBox(lines: state.logTail, onExpand: { openLog(LogWindowRequest()) })
 
@@ -435,8 +466,12 @@ struct CleanerRow<Accessory: View>: View {
             accessory()
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, compact ? 5 : 7)
+        .padding(.vertical, compact ? 0 : 7)
+        .frame(height: compact ? Self.compactHeight : nil)
     }
+
+    /// A one-line row's height (the scrolling list counts on it).
+    static var compactHeight: CGFloat { 26 }
 
     static func icon(_ id: CleanerID) -> String {
         id.descriptor?.symbol ?? "gearshape"

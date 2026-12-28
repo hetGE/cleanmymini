@@ -115,11 +115,14 @@ public struct SystemPermissionChecker: PermissionChecking {
         return [biome] + AppleAIUserPaths.biomeSubdirs.map { "\(biome)/\($0)" }
     }
 
+    /// Needed for the Apple AI data (Biome) and for the Trash cleaner (macOS keeps ~/.Trash private).
     func appFullDisk(settings: Settings) -> PermissionItem {
-        guard settings.enabledCleaners.contains(.appleAI) else {
+        let appleAI = settings.enabledCleaners.contains(.appleAI), trash = settings.enabledCleaners.contains(.trash)
+        guard appleAI || trash else {
             return PermissionItem(id: .appFullDisk, state: .notNeeded)
         }
-        for dir in appleAIProtectedDirectories where listDirectory(dir) == .denied {
+        let dirs = (appleAI ? appleAIProtectedDirectories : []) + (trash ? ["\(home)/.Trash"] : [])
+        for dir in dirs where listDirectory(dir) == .denied {
             return PermissionItem(id: .appFullDisk, state: .needsAction, detail: "Cannot list \(abbreviate(dir))")
         }
         return PermissionItem(id: .appFullDisk, state: .granted)

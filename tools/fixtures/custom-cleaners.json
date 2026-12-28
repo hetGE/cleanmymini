@@ -1,0 +1,11 @@
+[
+  {"id": "custom-gradle", "name": "Gradle cache", "kind": "emptyFolder", "folder": "~/.gradle/caches",
+   "olderThanDays": 30, "busyProcessNames": ["gradle", "java"]},
+  {"id": "custom-hf", "name": "Hugging Face models", "kind": "emptyFolder", "folder": "~/.cache/huggingface/hub",
+   "olderThanDays": 60},
+  {"id": "custom-logs", "name": "Old build logs", "kind": "emptyFolder", "folder": "~/Library/Logs/Builds",
+   "namePattern": "*.log"},
+  {"id": "custom-cargo", "name": "Cargo cache", "kind": "command", "command": "cargo cache --autoclean",
+   "ranByHand": true, "busyProcessNames": ["cargo"]},
+  {"id": "custom-go", "name": "Go build cache", "kind": "command", "command": "go clean -cache"}
+]

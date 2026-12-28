@@ -20,6 +20,8 @@ public final class SettingsNavigation {
     public private(set) var searchFocusRequest = 0
     /// A cleaner whose script the Cleaners pane should show (the viewer opens and clears it).
     public var scriptRequest: CleanerID?
+    /// Opens the editor of this custom cleaner in Settings › Your Cleaners ("new" for a new one).
+    public var customEditRequest: String?
     /// How long a revealed row stays highlighted.
     public var highlightSeconds: Double = 1.6
 

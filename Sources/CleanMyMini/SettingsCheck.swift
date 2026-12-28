@@ -56,7 +56,7 @@ struct SettingsCheck {
         steps.append { nav.open(start); trace("settings-check: done") }
 
         for (i, step) in steps.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * Double(i)) { MainActor.assumeIsolated { step() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8 * Double(i)) { MainActor.assumeIsolated { step() } }
         }
     }
 

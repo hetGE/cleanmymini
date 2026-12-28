@@ -94,6 +94,9 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
     <td align="center" width="50%"><img src="docs/images/script.png" width="400" alt="The read-only script viewer showing clean_pnpm.sh"><br>Script…: the exact command and the script behind each step, read-only.</td>
   </tr>
   <tr>
+    <td align="center" colspan="2"><img src="docs/images/settings-custom.png" width="520" alt="Settings, Your Cleaners: a Gradle cache, Hugging Face models and build logs emptied as folders, two commands, one not yet run by hand, and the safety rules"><br>Your Cleaners: empty a cache folder or run a command of your own, with the safety rules right there.</td>
+  </tr>
+  <tr>
     <td align="center" width="50%"><img src="docs/images/settings-orbstack.png" width="400" alt="Settings, OrbStack: the cleaning mode, prune by default"><br>OrbStack: prune by default; a full reset is your choice.</td>
     <td align="center" width="50%"><img src="docs/images/settings-permissions.png" width="400" alt="Settings, Permissions: the root helper and other permissions"><br>Permissions: one row per permission, each with what to do.</td>
   </tr>
@@ -110,12 +113,13 @@ Cleaners run in this order. Every step except the first two runs as you.
 |---|---|---|
 | Power log | macOS power log databases | Root helper |
 | Apple AI data | Apple Intelligence caches and, optionally, downloaded model bundles | Root helper for model bundles |
-| Xcode | Derived data, unavailable simulators (`xcrun simctl delete unavailable`), device support except the two newest OS versions (and any used in the last 90 days), simulator caches while no simulator runs. Archives are never touched | Xcode |
-| Homebrew | Old versions and cached downloads (`brew cleanup --prune=all`); installed versions are kept | Homebrew |
-| pnpm store | Unreferenced packages in the pnpm store (`pnpm store prune`) | pnpm |
+| Xcode | Derived data (optionally keeping that of projects changed in the last few days), unavailable simulators (`xcrun simctl delete unavailable`), device support except the two newest OS versions (and any used in the last 90 days), simulator caches while no simulator runs. Archives are never touched | Xcode |
+| Homebrew | Old versions and cached downloads (`brew cleanup --prune=all`, or `--prune=N` to keep recent downloads); installed versions are kept | Homebrew |
+| pnpm store | The package store and pnpm's caches (`pnpm store prune`, then the store and cache folders; packages are downloaded again when needed), or with "keep the package store" only the prune and the caches | pnpm |
 | OrbStack | By default a prune: unused images, stopped containers and the build cache; volumes and Linux machines are kept. A full reset (everything, volumes included) is a choice in Settings, optionally always asking first | OrbStack |
 | Docker Desktop | Unused images, stopped containers, unused networks and the build cache (`docker system prune -af`, `docker builder prune -af`), only while Docker Desktop is already running; volumes are never touched | Docker Desktop |
-| Trash | Only items that went to the Trash more than 30 days ago (you choose the age). Off until you turn it on | — |
+| Trash | Only items that went to the Trash more than 30 days ago (you choose the age). Off until you turn it on | Full Disk Access |
+| Your cleaners | What you set up: the items inside a folder you chose, or a command you wrote (see [Your own cleaners](#your-own-cleaners)) | — |
 | Mole | Whatever `mo clean` removes; the Trash is left alone by default | [Mole](https://mole.fit) (`brew install mole`) |
 
 Steps whose tool is not installed are left out: the app looks for each tool where it is usually
@@ -125,7 +129,13 @@ Settings, and Preview shows what it would remove on your Mac before it runs.
 **One owner per pile.** Mole also clears derived data, old simulators, device support, simulator
 caches, Homebrew's cleanup and Docker's build cache. While Mole is installed and on, the app's own
 step leaves those to Mole and says "Mole handles this", so nothing is cleaned twice; with Mole off or
-missing, the app's step does them.
+missing, the app's step does them. Mole skips derived data and device support while Xcode is open;
+when a clean starts with Xcode open, the Xcode step removes those two itself and Mole is told to keep
+them for that run, so they still have one owner and still get cleaned.
+
+**Skip small steps.** In Settings > Cleaner Options you can give any cleaner a minimum: in a clean of
+several, a cleaner whose estimate is under it is skipped and its row says so ("under 200 MB"). A
+cleaner without an estimate runs, and a cleaner you run on its own always runs.
 
 Updating from 0.3 or earlier? The Xcode, Homebrew, Docker Desktop and Trash cleaners start **off**
 for you; the panel and Settings mention them once.
@@ -160,13 +170,19 @@ for you; the panel and Settings mention them once.
   installing, or a build is running, you choose: clean everything, skip the busy ones, or not now.
 - **Developer tools.** Xcode, Homebrew and Docker Desktop are cleaned with each tool's own commands
   (Settings > Developer Tools), and the Trash cleaner removes only items trashed a while ago.
+- **Your own cleaners.** Empty a cache folder or run a command of your own, next to the built-ins:
+  in the panel, Preview, the log and History. Share them as a small recipe file; importing one shows
+  exactly what it would add first.
+- **Options instead of edits.** Keep recent Xcode projects' derived data, keep recent Homebrew
+  downloads, keep the pnpm store, give Mole a list of paths to keep, and skip steps that would free
+  less than you care about. The built-in scripts stay read-only.
 - **Show script.** Settings > Cleaners and Developer Tools > Script… (and the Cleaning log) shows what
   each step runs: the embedded script, how the Trash step decides an item is old, or Mole's fixed
   command and how the Trash is protected. Read-only, with Copy.
 - **Live log.** A log window follows every cleaner's output, for the whole run or one step.
 - **History.** Every clean is recorded with how much each step freed.
-- **Settings with search.** Thresholds, cleaners, OrbStack mode, Mole options, permissions and
-  history, all in one window.
+- **Settings with search.** Thresholds, cleaners, your own cleaners, options, OrbStack mode, Mole
+  options, permissions and history, all in one window.
 
 ## Requirements
 
@@ -211,11 +227,56 @@ requests only from the app, only for a fixed list of paths, and can be turned of
 Settings > Permissions. Everything else runs as you. macOS keeps the Trash private: the Trash
 cleaner needs Full Disk Access for the app (Settings > Permissions).
 
+## Your own cleaners
+
+Settings > Your Cleaners holds up to 20 cleaners of your own. They run after the built-in cleaners
+and before Mole, always as you; the root helper never runs anything you add. Each can be busy while
+a process you name runs (then the app asks first, as for the built-ins) and can have a minimum.
+
+**Empty a folder** (the default) removes the items directly inside one folder; the folder itself
+stays. Optionally only items not changed for N days (the newest date of anything inside an item
+counts) or whose name matches a pattern like `*.log`. It runs inside the app, without a shell. The
+folder is checked when you save it and again before every preview and run, on its real path with
+links resolved. These are refused, with the reason shown:
+
+- anything outside your home folder, the home folder itself, `/` or another volume, and any folder
+  less than two levels inside your home folder (`~/.gradle/caches`, not `~/.gradle`);
+- Desktop, Documents, Downloads, Pictures, Movies, Music, Public and Applications, and everything in
+  them; sync folders in your home folder (Dropbox, Google Drive, OneDrive, Box);
+- `~/Library` itself and its folders, except inside Caches, Logs and Developer (`~/Library/Caches/<app>`)
+  and folders named as caches inside Application Support (`Cache`, `CachedData`, `GPUCache`…); never
+  Keychains, iCloud Drive (`~/Library/Mobile Documents`) or `~/Library/CloudStorage`;
+- the Trash (its own cleaner keeps recent items), `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`,
+  `.docker`, `.password-store` and other credential folders, Xcode archives and Xcode's UserData;
+- a repository (git, Mercurial, Subversion or Jujutsu; bare git repositories too) or a folder inside
+  one, unless you tick "This is a build folder" (its `.git` is then still kept); a folder with a
+  repository one or two levels down; anything inside a `.git` folder; a mount point;
+- a path whose links cannot be resolved safely (too many, too long, or pointing nowhere), and a path
+  that starts or ends with a space;
+- a folder a built-in cleaner, Mole or another of your cleaners already handles ("already handled by …").
+
+Each item is checked again just before it is removed (still in the same folder, still old enough).
+Removing works from the folder opened by its checked real path, never by following a path again:
+links are removed as links and never followed, and other volumes are never entered.
+
+**Run a command** runs one command line with `/bin/zsh -f -c`, as you, from your home folder, with
+a minimal environment and a time limit, its output in the log. CleanMyMini cannot know what a
+command removes: it shows a warning when you add one, Preview only shows the command (or runs a
+preview command you supply), and the command is left out of automatic cleaning until you have run it
+once by hand and it finished without an error. Changing the command asks for that again.
+
+**Recipes.** Export… saves cleaners as a small `.cleanmymini-recipe` file (JSON) to share. Import…
+always shows exactly what a recipe would add, folders and commands in full, before anything is
+added. Folders that break a rule are not added; imported commands start switched off and unproven.
+
 ## Mole
 
 Mole is a third-party tool and is not bundled; CleanMyMini runs the copy you installed. Mole
 normally empties the Trash. With "Leave the Trash alone" on (the default), the app adds `~/.Trash`
-to Mole's whitelist for the duration of each run and removes exactly that entry afterwards.
+to Mole's whitelist for the duration of each run and removes exactly that entry afterwards. Mole's
+`clean` command has no option that is safe to add, so Settings > Mole offers a keep list instead:
+paths added to the whitelist the same way, for each run only. A path there can only make Mole remove
+less.
 
 ## Uninstall
 

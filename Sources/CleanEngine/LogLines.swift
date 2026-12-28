@@ -32,8 +32,19 @@ public enum LogLines {
         case "disabled": "it is turned off in Settings."
         case "stopped": "you stopped the run before this step."
         case "target reached": "free space reached the target in Settings before this step."
-        default: reason
+        case notRunByHandYet: "a command you added joins automatic cleaning once you have run it by hand (its row’s run button)."
+        default: reason.hasPrefix("would free less than") ? "its estimate is under the minimum you set (\(reason))." : reason
         }
+    }
+
+    /// Reason of a custom command left out of automatic cleaning.
+    public static let notRunByHandYet = "not run by hand yet"
+
+    /// "would free less than 200 MB" (decimal, as the minimums are chosen).
+    public static func underMinimum(_ bytes: Int64) -> String {
+        let b = Double(bytes)
+        let size = b >= 1e9 ? String(format: "%g GB", (b / 1e8).rounded() / 10) : String(format: "%.0f MB", b / 1e6)
+        return "would free less than \(size)"
     }
 
     /// "Preview 27 Dec 2026 at 14:35:03: nothing is deleted."

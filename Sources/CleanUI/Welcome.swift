@@ -214,6 +214,7 @@ private struct WelcomeIntro: View {
 private struct WelcomeFound: View {
     let state: AppState
     let actions: any AppActions
+    static let gridRowsShown = 5
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -238,11 +239,18 @@ private struct WelcomeFound: View {
             }
             // Two columns of the cleaners that can run here; the others are named underneath.
             let runnable = CleanerID.allCases.filter { state.unavailable[$0] == nil }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 8) {
+            let grid = LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 8) {
                 ForEach(runnable) { id in
                     WelcomeCleanerRow(state: state, actions: actions, id: id)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.5)))
                 }
+            }
+            // With many cleaners of your own the grid scrolls inside the step instead of overflowing it.
+            if runnable.count > Self.gridRowsShown * 2 {
+                ScrollView { grid }
+                    .frame(height: CGFloat(Self.gridRowsShown) * 44)
+            } else {
+                grid
             }
             if let missing = Texts.welcomeNotInstalled(state) {
                 Text(missing)
