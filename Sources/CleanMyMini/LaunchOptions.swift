@@ -1,6 +1,7 @@
 import Foundation
 import CleanCore
 import CleanEngine
+import CleanUI
 
 /// Launch flags. Test flags only take effect together with `--dry-run`.
 struct LaunchOptions {
@@ -78,6 +79,17 @@ struct LaunchOptions {
     var showScript: CleanerID? = nil
     /// `--orb-mode prune|fullReset|confirmFirst` (dry run only): the OrbStack mode a dry run starts with.
     var orbMode: OrbMode? = nil
+    /// `--welcome` (dry run only): open the welcome at launch, as on a fresh install.
+    var welcome = false
+    /// `--welcome-step N` (dry run only): open the welcome on step N (1 to 4); implies `--welcome`.
+    var welcomeStep: Int? = nil
+    /// `--welcome-walk N` (dry run only): with the welcome open, press Continue every N s, then Done
+    /// once the preview has finished (traces each step).
+    var welcomeWalk: Double? = nil
+    /// `--detect xcode,homebrew|none|all` (dry run only): pretend detection found exactly these tools.
+    var detect: [DevTool]? = nil
+    /// `--print-status`: print a read-only status report and exit (works without `--dry-run`).
+    var printStatus = false
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -212,6 +224,23 @@ struct LaunchOptions {
         if let raw = Self.value(after: "--show-script", in: arguments) {
             if dryRun { showScript = CleanerID(rawValue: raw) } else { ignored.append("--show-script") }
         }
+        printStatus = arguments.contains("--print-status")
+        if arguments.contains("--welcome") {
+            if dryRun { welcome = true } else { ignored.append("--welcome") }
+        }
+        if let raw = Self.value(after: "--welcome-step", in: arguments) {
+            if dryRun {
+                if let n = Int(raw), (1...WelcomeStep.allCases.count).contains(n) { welcomeStep = n; welcome = true }
+            } else {
+                ignored.append("--welcome-step")
+            }
+        }
+        if let raw = Self.value(after: "--welcome-walk", in: arguments) {
+            if dryRun { if let v = Double(raw), v > 0 { welcomeWalk = v; welcome = true } } else { ignored.append("--welcome-walk") }
+        }
+        if let raw = Self.value(after: "--detect", in: arguments) {
+            if dryRun { detect = Self.parseTools(raw) } else { ignored.append("--detect") }
+        }
         if let raw = Self.value(after: "--fake-permissions", in: arguments) {
             if dryRun {
                 fakePermissions = Set(raw.split(separator: ",").compactMap {
@@ -221,6 +250,13 @@ struct LaunchOptions {
                 ignored.append("--fake-permissions")
             }
         }
+    }
+
+    /// "xcode,homebrew" → those tools; "none" → none; "all" → every tool. Unknown names are dropped.
+    static func parseTools(_ raw: String) -> [DevTool] {
+        let names = raw.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if names.contains("all") { return DevTool.allCases }
+        return DevTool.allCases.filter { names.contains($0.rawValue) }
     }
 
     static func value(after flag: String, in arguments: [String]) -> String? {

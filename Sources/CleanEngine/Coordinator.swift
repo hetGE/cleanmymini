@@ -15,6 +15,8 @@ public final class Coordinator: AppActions {
     private let clock: CleanCore.Clock
     private let registerDaemon: () async -> Void
     private let unregisterDaemon: () async -> Void
+    /// What is on this Mac; nil: availability comes from the runner alone.
+    private let detector: ToolDetecting?
 
     public static let logTailLimit = 200
     public static let historyLimit = 50
@@ -49,7 +51,9 @@ public final class Coordinator: AppActions {
                 notifier: Notifying,
                 clock: CleanCore.Clock,
                 registerDaemon: @escaping () async -> Void = {},
-                unregisterDaemon: @escaping () async -> Void = {}) {
+                unregisterDaemon: @escaping () async -> Void = {},
+                detector: ToolDetecting? = nil) {
+        self.detector = detector
         self.state = state
         self.disk = disk
         self.probe = probe
@@ -213,11 +217,18 @@ public final class Coordinator: AppActions {
         CleanerID.allCases.filter { state.unavailable[$0] == nil }
     }
 
-    /// Asks the runner which cleaners can run, and publishes the answer.
+    /// Looks at what is on this Mac (when a detector was given), asks the runner which cleaners
+    /// can run, and publishes both. A cleaner whose tool is not installed is unavailable.
     public func refreshAvailability() async {
+        var detected: Detected? = nil
+        if let detector {
+            let found = await detector.detect()
+            detected = found
+            if state.detected != found { state.detected = found }
+        }
         var out: [CleanerID: String] = [:]
         for c in CleanerID.allCases {
-            if let why = await runner.availability(c) { out[c] = why }
+            if let why = await runner.availability(c) ?? detected?.unavailableReason(c) { out[c] = why }
         }
         if state.unavailable != out { state.unavailable = out }
         for c in out.keys { state.estimates[c] = nil }

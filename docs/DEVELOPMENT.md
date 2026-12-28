@@ -45,13 +45,56 @@ Show script (Settings › Cleaners › Script…, and the Cleaning log's header)
 step's command line and the embedded script (`ScriptRunner.script`), or for Mole its fixed command
 line and how the Trash is protected. Copy puts the text on the clipboard; nothing can be edited.
 
+### Welcome and detection
+
+Detection (`ToolDetector` in CleanRunner; the model `Detected` / `DevTool` in CleanCore `Detection.swift`)
+looks for Xcode, Homebrew, pnpm, npm, Bun, Yarn, OrbStack, Docker Desktop and Mole. It is read-only and
+launches nothing: app bundles at their usual paths or wherever LaunchServices knows their bundle id
+(`com.apple.dt.Xcode`, `dev.kdrag0n.MacVirt`, `com.docker.docker`), executables in the usual Homebrew and
+user folders (nvm and Volta for npm and Yarn), and data folders that exist (DerivedData, `~/.npm`,
+`~/Library/pnpm/store`, …). A tool is installed when its app or an executable exists; data folders alone
+are "leftovers". pnpm is looked for only on the cleaners' own PATH (`ToolDetector.cleanerPath` =
+`ScriptRunner.searchPath`, checked by a test), so "installed" means the pnpm step can find it. Docker
+Desktop is the app only (OrbStack ships a `docker` command too). Every lookup goes through `FileLookup`,
+so the tests run on fixtures. The recipe per tool (`ToolDetector.recipe`) is where 0.4's cleaners add theirs.
+
+The coordinator runs detection with every availability check (launch, popover, preview) and publishes
+`AppState.detected`; a cleaner whose tool (`CleanerID.requiredTool`) is not installed is unavailable with
+the reason "<tool> is not installed": hidden in the panel, never run or estimated, and shown as
+"Not installed" in Settings › Cleaners (no switch) and under its own pane.
+
+The welcome (`Sources/CleanUI/Welcome.swift`, window `AppWindows.Kind.welcome`, 620×500) opens by itself
+once, on a fresh install: no `welcomeDone` flag, no history and `cleaningReviewed` false
+(`WelcomeRules.showsAtLaunch`). Installs from 0.1 or 0.2 that have cleaned or previewed never see it.
+Four steps, each skippable (Skip, or the close button): welcome (the chosen Mac's app icon); Found on this
+Mac (chips for what is installed, a switch per cleaner or "Not installed"; switches write
+`enabledCleaners` at once); Permissions (the Settings rows, re-checked every 2 s; Enable registers the root
+helper right there; Later goes on); preview (starts a Preview of every enabled cleaner, shows the figures
+and the "could free" total next to the Mac's face; finishing it sets `cleaningReviewed`; while the welcome
+is open the preview does not open the Cleaning log, Show details does). Closing it in any way sets
+`welcomeDone`. It is reopened from Settings › General › Welcome (Show Welcome…). The window is brought to
+the front and made key in all three Show app in modes. Step changes fade only when Reduce Motion is off.
+
+### Status for checking an install
+
+`CleanMyMini.app/Contents/MacOS/CleanMyMini --print-status` prints a report and exits, before any window,
+status item or engine is created (`StatusCommand`, rendered by `StatusReport` in CleanEngine): version and
+build, free space, every permission's state, whether the root helper answers the read-only `version`
+handshake (and with which protocol), what detection found (paths under the home folder as `~`), each
+cleaner on, off or unavailable, and a settings summary (levels, timing, automatic cleaning, OrbStack mode,
+Apple AI bundles, Mole's Trash setting, `cleaningReviewed`, `welcomeDone`, history count, icon and Show app
+in). It works without `--dry-run`, against the real settings, and is read-only by construction: it writes
+no setting, registers nothing, deletes nothing, launches no tool, and does not quit or disturb a copy that
+is already running (the single-instance check comes after it). With `--dry-run` it reads the dry-run suite
+and honours `--detect`.
+
 ### Mole
 
 [Mole](https://mole.fit) (`brew install mole`) is a third-party cleaning CLI. When `mo` (or `mole`)
 is found in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin, it runs as the fifth step:
 `mo clean`, as you, without a terminal, so it skips its sudo-only section. Its output is shown live
 and the size it reports ("Removed: …") is kept next to the app's own free-space measurement. Not
-installed: the row is hidden. The estimate is `mo clean --dry-run` (at most every 30 min, and after
+installed: the panel hides the row and Settings › Cleaners shows "Not installed". The estimate is `mo clean --dry-run` (at most every 30 min, and after
 a run, and after a Preview); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a
 lower bound ("747 MB+").
 
@@ -204,6 +247,11 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--settings-reveal moleLeaveTrash` | Dry run only: shortly after the first `--open-window`, open that setting's pane and highlight its row (held 30 s for screenshots). Names are the `SettingID` cases in `Sources/CleanUI/SettingsCatalog.swift`. |
 | `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. |
 | `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |
+| `--welcome` | Dry run only: open the welcome about 1 s after launch, as on a fresh install (a dry run never opens it by itself). Closing it sets `welcomeDone` in the dry-run suite. |
+| `--welcome-step N` | Dry run only: open the welcome on step N (1 welcome, 2 found on this Mac, 3 permissions, 4 preview: starts the preview). Implies `--welcome`. |
+| `--welcome-walk N` | Dry run only: with the welcome open, press Continue every N s and Done once its preview has finished; `welcome walk:` lines report the step, whether the window is key, detection and unavailable cleaners. Implies `--welcome`. |
+| `--detect xcode,homebrew,…\|none\|all` | Dry run only: detection finds exactly these tools (`xcode`, `homebrew`, `pnpm`, `npm`, `bun`, `yarn`, `orbstack`, `docker`, `mole`); nothing on the Mac is looked at. `none` is a Mac with no developer tools: only the power log and Apple AI data can run. |
+| `--print-status` | Print the read-only status report and exit (see "Status for checking an install"). Works without `--dry-run`. |
 
 In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), as are
 the app icon file (`app icon: …`), visibility changes (`visibility: …`), Dock clicks (`reopen: …`), the
@@ -219,6 +267,7 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
   icon's Mac: key `iconDevice` (`auto`, `mini`, `studio`, `macbook`, `imac`); App icon style: key
   `iconStyle` (`auto`, `light`, `dark`); Show app in: key `showIn` (`both`, `menubar`, `dock`). Unknown
   values read as the default (Automatic; Menu bar only). Dry runs keep all three in `com.hetge.CleanMyMini.dryrun`.
+  The welcome was closed once: key `welcomeDone` (Bool) in the same domain.
 - History: `~/Library/Application Support/CleanMyMini/history.jsonl`
 - Last log of each cleaner (shown in the Cleaning log window): `~/Library/Application Support/CleanMyMini/logs/<cleaner>.json`
 - Logs: `log stream --predicate 'subsystem BEGINSWITH "com.hetge.CleanMyMini"'`
@@ -235,12 +284,12 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 
 The README images in `docs/images/` (`popover-light`, `popover-dark`, `cleaning`, `ask`, `log`,
 `preview`, `script`, `settings-general`, `settings-cleaners`, `settings-orbstack`, `settings-permissions`,
-`about`; not the `icon-*.gif`) come from
+`about`, `welcome`; not the `icon-*.gif`) come from
 dry-run instances of the debug build, one window each, captured by window id (`screencapture -l -o`, no
 shadow) and rewritten as 256-colour sRGB PNGs by `tools/quantize-png.swift`:
 
 ```
-tools/screenshots.sh                 # build (debug), then capture all twelve
+tools/screenshots.sh                 # build (debug), then capture all thirteen
 tools/screenshots.sh --no-build ask  # recapture some, by name
 ```
 
@@ -254,4 +303,5 @@ whatever is behind it). Two dry-run-only flags exist for it:
 | `--dry-run-hold appleAI` | Dry run only: that cleaner pauses 60 s after its first output line (a step in progress). |
 
 `--appearance` also sets the popover's appearance (NSPopover otherwise follows the menu bar), and
-`--probe-busy` reasons are worded like the real probe's ("pnpm install is running, started by Claude Code.").
+The script fakes detection (`--detect xcode,homebrew,pnpm,npm,orbstack,mole`), so the images do not depend
+on what is installed on the Mac that takes them. `--probe-busy` reasons are worded like the real probe's ("pnpm install is running, started by Claude Code.").

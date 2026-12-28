@@ -6,7 +6,7 @@
 #   tools/screenshots.sh ask log      capture only these images (names below)
 #
 # Images: popover-light popover-dark cleaning ask log preview script settings-general
-#         settings-cleaners settings-orbstack settings-permissions about
+#         settings-cleaners settings-orbstack settings-permissions about welcome
 #
 # Every instance runs with --dry-run (nothing is cleaned, the dry-run defaults suite is used).
 # Only that instance's own window is captured (screencapture -l <window id> -o, no shadow), found
@@ -91,8 +91,10 @@ shot() {
     echo "==> $OUT/$name.png ($(sips -g pixelWidth -g pixelHeight "$OUT/$name.png" | awk '/pixel/ {printf "%s ", $2}')px, $(($(stat -f %z "$OUT/$name.png") / 1024)) KB)"
 }
 
-# An install that has seen its first preview, with the default OrbStack mode (prune).
-COMMON=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune)
+# An install that has seen its first preview, with the default OrbStack mode (prune). Detection
+# is faked (--detect) so the images do not depend on what is installed on this Mac.
+DETECT="xcode,homebrew,pnpm,npm,orbstack,mole"
+COMMON=(--icon-device mini --show-in menubar --first-preview seen --orb-mode prune --detect "$DETECT")
 
 # The menu bar panel, idle: 38.2 GB free of the disk.
 shot popover-light 4 "${COMMON[@]}" --appearance light --simulate-free-gb 38.2 --open-popover
@@ -125,3 +127,7 @@ for pane in general cleaners orbstack permissions about; do
     shot "$file" 5 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 \
         --open-window settings --open-window-after 1 --settings-tab "$pane"
 done
+
+# The first-run welcome on its "Found on this Mac" step (a fresh install).
+PICK_WIDTH=620 shot welcome 5 --icon-device mini --show-in menubar --first-preview needed --orb-mode prune \
+    --detect "$DETECT" --appearance dark --simulate-free-gb 38.2 --welcome-step 2

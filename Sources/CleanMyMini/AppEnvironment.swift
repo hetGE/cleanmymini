@@ -93,8 +93,14 @@ final class AppEnvironment {
         let runner: CleanerRunning = dryRun
             ? DryRunRunner(real: realRunner, disk: simulated, currentEstimate: { state.estimates[$0] },
                            fastLines: options.dryRunLogLines, failing: options.dryRunFail,
-                           unavailable: options.dryRunUnavailable, hold: options.dryRunHold, estimates: options.simulatedEstimates)
+                           unavailable: options.dryRunUnavailable, hold: options.dryRunHold, estimates: options.simulatedEstimates,
+                           fakeDetection: options.detect != nil)
             : realRunner
+
+        // Detection: what is on this Mac (read-only); faked in a dry run with --detect.
+        let detector: ToolDetecting = (dryRun && options.detect != nil)
+            ? FakeDetector(tools: options.detect!)
+            : ToolDetector()
 
         // Clock
         let clock: CleanCore.Clock = (dryRun && options.tickSeconds != nil)
@@ -142,7 +148,8 @@ final class AppEnvironment {
         let coordinator = Coordinator(state: state, disk: disk, probe: probe, runner: runner,
                                       settingsStore: settingsStore, history: historyStore,
                                       logStore: logStore, notifier: notifier, clock: clock,
-                                      registerDaemon: register, unregisterDaemon: unregister)
+                                      registerDaemon: register, unregisterDaemon: unregister,
+                                      detector: detector)
         weakCoordinator = coordinator
         self.coordinator = coordinator
 
@@ -190,6 +197,9 @@ final class AppEnvironment {
             if let p = options.openPreview { msg += " Opens a preview of \(p) after \(Int(options.openWindowAfter)) s." }
             if let c = options.showScript { msg += " Shows the script of \(c.rawValue)." }
             if let r = options.settingsReveal { msg += " Settings reveals \(r)." }
+            if options.welcome { msg += " Welcome opens on step \(options.welcomeStep ?? 1)." }
+            if let w = options.welcomeWalk { msg += " Welcome walk every \(w) s." }
+            if let d = options.detect { msg += " Detection faked: \(d.isEmpty ? "none" : d.map(\.rawValue).joined(separator: ","))." }
             if options.settingsCheck { msg += " Settings self-check." }
             trace(msg)
         } else {
@@ -245,6 +255,7 @@ final class AppEnvironment {
         if options.iconTour { menuBar.startIconTour() }
         // "Dock only": nothing in the menu bar, so the window opens at launch.
         if !menuBar.hasStatusItem { menuBar.showMainInterface() }
+        setUpWelcome(menuBar: menuBar)
         NSWindow.allowsAutomaticWindowTabbing = false      // no Show Tab Bar items: the windows are single panels
         MainMenuTidy.start()
         if options.dryRun { traceMainMenu() }
@@ -314,6 +325,56 @@ final class AppEnvironment {
         if options.dryRun { observePreview() }
         coordinator.start()
         permissions.start()
+    }
+
+    // MARK: Welcome
+
+    /// The defaults the welcome's "done" flag lives in (the dry-run suite in a dry run).
+    private var welcomeDefaults: UserDefaults {
+        options.dryRun ? (UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard) : .standard
+    }
+
+    /// Opens the welcome on a fresh install (a dry run: only with --welcome), and records that it
+    /// was seen when it closes, however it was closed.
+    private func setUpWelcome(menuBar: MenuBarController) {
+        let defaults = welcomeDefaults
+        menuBar.windows.onWelcomeClosed = { [weak self] in
+            defaults.set(true, forKey: WelcomeRules.doneKey)
+            self?.trace("welcome: done (detected \(self?.state.detected?.installed.map(\.rawValue).joined(separator: ",") ?? "-"), cleaners on \(self?.state.settings.enabledCleaners.map(\.rawValue).sorted().joined(separator: ",") ?? "-"), reviewed \(self?.state.settings.cleaningReviewed ?? false))")
+        }
+        let shows: Bool
+        if options.dryRun {
+            shows = options.welcome
+        } else {
+            shows = WelcomeRules.showsAtLaunch(welcomeDone: defaults.bool(forKey: WelcomeRules.doneKey),
+                                               settings: state.settings, hasHistory: !state.history.isEmpty)
+        }
+        guard shows else { return }
+        let step = options.welcomeStep.flatMap(WelcomeStep.init(number:)) ?? .welcome
+        // After the status item and the Dock icon are in place, so the window can come to the front.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            menuBar.windows.showWelcome(step: step)
+        }
+        if let every = options.welcomeWalk {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8 + every) { [weak self] in
+                self?.walkWelcome(menuBar: menuBar, every: every)
+            }
+        }
+    }
+
+    /// Dry run (`--welcome-walk N`): Continue every N s; Done once the welcome's preview has finished.
+    private func walkWelcome(menuBar: MenuBarController, every: Double) {
+        guard let step = menuBar.windows.welcomeStep else { trace("welcome walk: closed"); return }
+        let window = NSApp.windows.first { $0.identifier?.rawValue == "welcome" }
+        trace("welcome walk: step \(step.rawValue + 1) key \(window?.isKeyWindow ?? false) active \(NSApp.isActive) detected \(state.detected?.installed.map(\.rawValue).joined(separator: ",") ?? "-") unavailable \(state.unavailable.keys.map(\.rawValue).sorted().joined(separator: ","))")
+        if step != WelcomeStep.allCases.last {
+            menuBar.windows.advanceWelcome()
+        } else if let p = state.preview, !p.isRunning {
+            trace("welcome walk: preview \(Texts.welcomeTotal(p)) of \(p.cleaners.map(\.rawValue).joined(separator: ",")); Done")
+            menuBar.windows.closeWelcome()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + every) { [weak self] in self?.walkWelcome(menuBar: menuBar, every: every) }
     }
 
     /// The app menu's "About CleanMyMini": Settings › About.

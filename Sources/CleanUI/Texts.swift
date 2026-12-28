@@ -227,6 +227,12 @@ public enum Texts {
         "Mole will empty the Trash (~/.Trash) every time CleanMyMini runs it."
     public static let moleNotInstalledCaption = "Not installed — brew install mole"
 
+    /// What a cleaner row shows instead of its switch when the cleaner cannot run here:
+    /// "Not installed" for a missing tool ("pnpm is not installed"), else the reason itself.
+    public static func unavailableLabel(_ reason: String) -> String {
+        reason.hasSuffix(" is not installed") ? "Not installed" : reason
+    }
+
     /// "Mole 1.78.0 · /opt/homebrew/bin/mo", or the install hint when Mole is missing.
     public static func moleCaption(description: String?, unavailable: String?) -> String {
         if unavailable != nil { return moleNotInstalledCaption }

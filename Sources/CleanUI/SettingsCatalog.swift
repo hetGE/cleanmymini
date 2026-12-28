@@ -89,7 +89,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
 /// label text comes from `SettingsCatalog`), so a row cannot exist without a search entry.
 public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // General
-    case launchAtLogin, iconDevice, iconStyle, showIn, permissionStatus
+    case launchAtLogin, showWelcome, iconDevice, iconStyle, showIn, permissionStatus
     // Disk space
     case warnGB, thresholdGB, stopAtTarget, targetGB
     // Automatic cleaning
@@ -162,6 +162,10 @@ public enum SettingsCatalog {
         case .launchAtLogin:
             return e(.general, "Launch at login", "Watches free space from the moment you log in.",
                      ["startup", "start", "login items", "boot", "open at login"])
+        case .showWelcome:
+            return e(.general, "Welcome", "What was found on this Mac, permissions and what a clean could free.",
+                     ["welcome", "onboarding", "setup", "set up", "tour", "first run", "start", "detect", "found",
+                      "xcode", "homebrew", "docker", "getting started"])
         case .iconDevice:
             return e(.general, "Icon", "The Mac in the menu bar, the Dock and the app’s windows.",
                      ["icon", "mac", "mac mini", "mac studio", "macbook", "imac", "menu bar", "status bar",

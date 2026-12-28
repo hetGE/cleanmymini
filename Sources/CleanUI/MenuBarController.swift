@@ -494,12 +494,15 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         /// The popover's content in a window, for "Dock only" (no status item to anchor a popover).
         case main
         case settings, permissions, log
+        /// The first-run welcome (also from Settings › General).
+        case welcome
 
         var title: String {
             switch self {
             case .main: Texts.appName
             case .settings, .permissions: "CleanMyMini Settings"
             case .log: Texts.logWindowTitle
+            case .welcome: Texts.welcomeWindowTitle
             }
         }
     }
@@ -528,6 +531,10 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     /// Shows the popover (or the main window); the preview's footer uses it while the app asks.
     var showPanel: (() -> Void)?
     private var lastPreviewID: UUID?
+    /// The step the next opening of the welcome starts on.
+    private var welcomeModel = WelcomeModel()
+    /// Called when the welcome window closes (Done, Skip or its close button).
+    public var onWelcomeClosed: (() -> Void)?
 
     /// Every new Preview opens the log window on it, wherever it was started (popover, Dock
     /// menu, Settings, or a first clean that shows the preview first).
@@ -539,6 +546,11 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         let first = lastPreviewID == nil && state.preview?.isRunning == false
         lastPreviewID = id
         if first { return }               // a finished preview from before the observation started
+        if isVisible(.welcome) {
+            // The welcome shows the preview itself; its "Show details" opens the log.
+            trace?("window: preview shown in the welcome")
+            return
+        }
         showLog(LogWindowRequest(preview: true))
     }
     var trace: ((String) -> Void)?
@@ -564,6 +576,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     /// `.log` opens the log window following the current run; `.permissions` opens Settings on that pane.
     public func show(_ kind: Kind) {
         switch kind {
+        case .welcome: showWelcome()
         case .log: showLog(LogWindowRequest())
         case .permissions: showSettings(.permissions)
         case .settings: present(.settings)
@@ -573,6 +586,25 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             present(.main)
         }
     }
+
+    /// Opens the welcome on `step`, in front, even without a Dock icon (menu bar only).
+    public func showWelcome(step: WelcomeStep = .welcome) {
+        if !isVisible(.welcome) {
+            welcomeModel = WelcomeModel(step: step)
+            windows[.welcome]?.contentViewController = nil      // new content for the new model
+        } else {
+            welcomeModel.step = step
+        }
+        permissions.refreshPermissions()
+        present(.welcome)
+    }
+
+    /// Dry run (`--welcome-walk`): the welcome's Continue, and its Done.
+    public func advanceWelcome() { welcomeModel.next() }
+    public func closeWelcome() { windows[.welcome]?.performClose(nil) }
+
+    /// The welcome's step right now (dry-run diagnostics); nil when it is closed.
+    public var welcomeStep: WelcomeStep? { isVisible(.welcome) ? welcomeModel.step : nil }
 
     /// Opens Settings on `pane` (the current pane when nil), with the search cleared.
     public func showSettings(_ pane: SettingsPane? = nil) {
@@ -630,6 +662,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         if kind == .log { return makeLogWindow() }
         if kind == .settings { return makeSettingsWindow() }
         if kind == .main { return makeMainWindow() }
+        if kind == .welcome { return makeWelcomeWindow() }
         let window = NSWindow(contentViewController: makeContent(kind))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = kind.title
@@ -701,6 +734,24 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         return window
     }
 
+    /// Fixed size, the content running under a transparent title bar (as Settings).
+    private func makeWelcomeWindow() -> NSWindow {
+        let size = WelcomeView.windowSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .fullSizeContentView],
+                              backing: .buffered, defer: true)
+        window.title = Kind.welcome.title
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier(Kind.welcome.rawValue)
+        window.delegate = self
+        window.contentViewController = makeContent(.welcome)
+        window.setContentSize(size)
+        window.center()
+        return window
+    }
+
     private func makeLogWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.logDefaultSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -737,6 +788,14 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             // The window follows the content's height, as the popover does.
             controller.sizingOptions = .preferredContentSize
             return controller
+        case .welcome:
+            let controller = NSHostingController(rootView: WelcomeView(
+                state: state, actions: actions, permissions: permissions, preferences: preferences,
+                model: welcomeModel,
+                showPreviewLog: { [weak self] in self?.showLog(LogWindowRequest(preview: true)) },
+                close: { [weak self] in self?.windows[.welcome]?.performClose(nil) }))
+            controller.sizingOptions = []
+            return controller
         case .log:
             let controller = NSHostingController(rootView: LogWindowView(
                 state: state, model: logModel, actions: actions, toolInfo: toolInfo,
@@ -750,6 +809,10 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         guard let window = notification.object as? NSWindow else { return }
         if window === windows[.settings] { settingsNavigation.clearSearch() }
         if window === windows[.main] { mainUI.popoverClosed() }
+        if window === windows[.welcome] {
+            trace?("window: welcome closed on step \(welcomeModel.step.rawValue + 1)")
+            onWelcomeClosed?()
+        }
         // Drop the SwiftUI content (stops its tasks); the window itself is kept for reuse.
         DispatchQueue.main.async { window.contentViewController = nil }
     }

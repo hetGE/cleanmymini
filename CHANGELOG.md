@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 (build 3) — Hello, Mac
+
+- Welcome: on a new install a short four-step welcome looks at what is on the Mac, switches on the
+  cleaners that fit, asks for permissions where it explains them, and ends with a preview of what
+  you could free. Every step can be skipped; Settings › General › Welcome opens it again.
+- Detection: Xcode, Homebrew, pnpm, npm, Bun, Yarn, OrbStack, Docker Desktop and Mole are found from
+  their apps, commands and data folders. It only looks: nothing is opened or run.
+- Settings follow detection: pnpm, OrbStack and Mole show "Not installed" when their tool is missing,
+  instead of a switch that could do nothing. Installs that have cleaned before see no welcome.
+- `CleanMyMini --print-status` prints the version, free space, permissions (including whether the
+  root helper answers), what was found and the settings, and exits. It only reads.
+
 ## 0.2.0 (build 2) — Look before you sweep
 
 - Preview: see what a clean would remove, cleaner by cleaner, with sizes and a total, before

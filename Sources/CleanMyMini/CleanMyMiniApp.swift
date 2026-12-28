@@ -9,6 +9,10 @@ struct CleanMyMiniApp: App {
     private let env: AppEnvironment
 
     init() {
+        // Read-only report for checking an install; runs before anything else and exits.
+        if CommandLine.arguments.contains("--print-status") {
+            StatusCommand.runAndExit(arguments: CommandLine.arguments)
+        }
         Self.exitIfAlreadyRunning()
         env = AppEnvironment.shared
     }

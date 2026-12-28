@@ -30,6 +30,9 @@ public final class AppState {
     /// Cleaners that cannot run on this Mac, with a short reason ("Mole is not installed").
     /// They are hidden, never run or estimated. Written by the coordinator from `CleanerRunning.availability`.
     public var unavailable: [CleanerID: String] = [:]
+    /// What is on this Mac (developer tools), nil until the first detection. Written by the
+    /// coordinator together with `unavailable`.
+    public var detected: Detected? = nil
     public var activity: ActivityReport? = nil
     public var logTail: [String] = []            // last lines of the running script's output (cap ~200)
     /// Last log of each cleaner: live during its run, kept afterwards. Written by the coordinator.

@@ -1,0 +1,154 @@
+import Foundation
+import CleanCore
+
+/// What `CleanMyMini --print-status` prints: a read-only snapshot for checking an install.
+/// Paths under the home folder are shown as `~`; nothing personal beyond that is included.
+public struct StatusReport: Sendable {
+    /// The root helper's answer to the version handshake (the read-only `version` verb).
+    public enum HelperPing: Equatable, Sendable {
+        case answered(version: String, milliseconds: Int)
+        case failed(String)
+    }
+
+    public var version: String
+    public var build: String
+    /// Where settings were read: the app's defaults domain or the dry-run suite.
+    public var settingsSource: String
+    public var disk: DiskReading?
+    public var permissions: PermissionReport?
+    public var helperPing: HelperPing
+    /// The protocol version this build speaks.
+    public var expectedProtocol: String
+    public var detected: Detected
+    public var unavailable: [CleanerID: String]
+    public var settings: Settings
+    public var hasSavedSettings: Bool
+    public var historyCount: Int
+    public var welcomeDone: Bool
+    /// Icon, app icon style, show app in (raw stored values, "default" when unset).
+    public var interface: [(String, String)]
+    public var home: String
+
+    public init(version: String, build: String, settingsSource: String, disk: DiskReading?,
+                permissions: PermissionReport?, helperPing: HelperPing, expectedProtocol: String,
+                detected: Detected, unavailable: [CleanerID: String], settings: Settings,
+                hasSavedSettings: Bool, historyCount: Int, welcomeDone: Bool,
+                interface: [(String, String)], home: String) {
+        self.version = version; self.build = build; self.settingsSource = settingsSource; self.disk = disk
+        self.permissions = permissions; self.helperPing = helperPing; self.expectedProtocol = expectedProtocol
+        self.detected = detected; self.unavailable = unavailable; self.settings = settings
+        self.hasSavedSettings = hasSavedSettings; self.historyCount = historyCount; self.welcomeDone = welcomeDone
+        self.interface = interface; self.home = home
+    }
+
+    /// `/Users/x/Library` → `~/Library`.
+    public func abbreviate(_ path: String) -> String {
+        guard !home.isEmpty else { return path }
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    }
+
+    /// Every home path inside a line of text, shortened the same way.
+    public func abbreviateText(_ text: String) -> String {
+        guard !home.isEmpty else { return text }
+        return text.replacingOccurrences(of: home + "/", with: "~/")
+    }
+
+    static func gb(_ bytes: Int64) -> String {
+        String(format: "%.1f GB", Double(bytes) / 1_000_000_000)
+    }
+
+    static func gbSetting(_ v: Double) -> String {
+        v == v.rounded() ? "\(Int(v)) GB" : String(format: "%.1f GB", v)
+    }
+
+    static func pad(_ s: String, _ width: Int) -> String {
+        s.count >= width ? s + " " : s + String(repeating: " ", count: width - s.count)
+    }
+
+    static func onOff(_ b: Bool) -> String { b ? "on" : "off" }
+
+    public func render() -> String {
+        var out: [String] = []
+        out.append("CleanMyMini \(version) (build \(build)) — status, read-only")
+        out.append("Settings from: \(settingsSource)\(hasSavedSettings ? "" : " (nothing saved yet: defaults)")")
+        if let disk {
+            out.append("Free space: \(Self.gb(disk.freeBytes)) of \(Self.gb(disk.totalBytes))")
+        } else {
+            out.append("Free space: could not be read")
+        }
+
+        out.append("")
+        out.append("Permissions")
+        if let permissions {
+            for item in permissions.items {
+                var line = "  " + Self.pad(Self.permissionName(item.id), 26) + item.state.rawValue
+                if let d = item.detail { line += " (\(abbreviateText(d)))" }
+                out.append(line)
+            }
+        } else {
+            out.append("  not checked")
+        }
+        switch helperPing {
+        case .answered(let v, let ms):
+            let match = v == expectedProtocol ? "matches this build" : "this build speaks \(expectedProtocol)"
+            out.append("  " + Self.pad("Root helper ping", 26) + "answered: protocol \(v) (\(match)), \(ms) ms")
+        case .failed(let why):
+            out.append("  " + Self.pad("Root helper ping", 26) + "no answer: \(abbreviateText(why))")
+        }
+
+        out.append("")
+        out.append("Detected")
+        for tool in DevTool.allCases {
+            let t = detected.tools[tool]
+            let state: String
+            var where_: [String] = []
+            if let t, t.isInstalled {
+                state = "installed"
+                if let a = t.app { where_.append(abbreviate(a)) }
+                if let e = t.executable { where_.append(abbreviate(e)) }
+            } else if let t, !t.dataFolders.isEmpty {
+                state = "data only"
+            } else {
+                state = "not found"
+            }
+            if let t { where_ += t.dataFolders.map(abbreviate) }
+            out.append("  " + Self.pad(tool.title, 16) + Self.pad(state, 11) + where_.joined(separator: ", "))
+        }
+
+        out.append("")
+        out.append("Cleaners")
+        for c in CleanerID.allCases {
+            let state: String
+            if let why = unavailable[c] { state = "unavailable: \(why)" } else { state = Self.onOff(settings.enabledCleaners.contains(c)) }
+            out.append("  " + Self.pad(c.title, 16) + state)
+        }
+
+        out.append("")
+        out.append("Settings")
+        let s = settings
+        out.append("  Warn under \(Self.gbSetting(s.warnGB)), clean under \(Self.gbSetting(s.thresholdGB)), stop at target \(s.stopAtTargetGB.map(Self.gbSetting) ?? "off")")
+        out.append("  Cooldown \(Int(s.cooldownHours)) h, snooze \(Int(s.snoozeMinutes)) min")
+        out.append("  Automatic cleaning \(Self.onOff(s.autoCleanEnabled)), launch at login \(Self.onOff(s.launchAtLogin))")
+        out.append("  OrbStack mode \(s.orbMode.rawValue), Apple AI model bundles \(Self.onOff(s.appleAIIncludeModelBundles)), Mole leaves the Trash \(Self.onOff(s.moleLeaveTrash))")
+        out.append("  Cleaning reviewed \(s.cleaningReviewed ? "yes" : "no"), welcome done \(welcomeDone ? "yes" : "no"), history \(historyCount) clean\(historyCount == 1 ? "" : "s")")
+        if !interface.isEmpty {
+            out.append("  " + interface.map { "\($0.0) \($0.1)" }.joined(separator: ", "))
+        }
+        return out.map { line in
+            var l = line
+            while l.hasSuffix(" ") { l.removeLast() }
+            return l
+        }.joined(separator: "\n") + "\n"
+    }
+
+    static func permissionName(_ id: PermissionID) -> String {
+        switch id {
+        case .rootHelper: "Root helper"
+        case .helperFullDisk: "Helper Full Disk Access"
+        case .appFullDisk: "App Full Disk Access"
+        case .notifications: "Notifications"
+        case .launchAtLogin: "Launch at login"
+        }
+    }
+}

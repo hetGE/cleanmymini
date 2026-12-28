@@ -22,7 +22,7 @@ let package = Package(
         // Root launch daemon.
         .executableTarget(name: "CleanMyMiniDaemon", dependencies: ["CleanRootProtocol"], swiftSettings: v5),
         // The menu bar app.
-        .executableTarget(name: "CleanMyMini", dependencies: ["CleanCore", "CleanEngine", "CleanRunner", "CleanUI"], swiftSettings: v5),
+        .executableTarget(name: "CleanMyMini", dependencies: ["CleanCore", "CleanEngine", "CleanRunner", "CleanRootProtocol", "CleanUI"], swiftSettings: v5),
         .testTarget(name: "CleanEngineTests", dependencies: ["CleanEngine"], swiftSettings: v5),
         .testTarget(name: "CleanRunnerTests", dependencies: ["CleanRunner"], swiftSettings: v5),
         .testTarget(name: "CleanUITests", dependencies: ["CleanUI"], swiftSettings: v5),

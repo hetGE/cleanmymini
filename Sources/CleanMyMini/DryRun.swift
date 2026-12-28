@@ -1,5 +1,6 @@
 import Foundation
 import CleanCore
+import CleanRunner
 
 /// Disk reader with a mutable free-space figure (dry run + `--simulate-free-gb`).
 /// Total bytes come from the real disk.
@@ -43,6 +44,8 @@ struct DryRunRunner: CleanerRunning {
     static let holdSeconds: Double = 60
     /// `--simulate-estimates`: fixed estimates (bytes) for these cleaners.
     var estimates: [CleanerID: Int64] = [:]
+    /// `--detect`: detection is faked, so the real runner is not asked whether Mole is installed.
+    var fakeDetection = false
 
     static let fastRate: Double = 200
     /// Pause between lines of the normal output (20 to 30 lines, so 3 to 4 s per cleaner).
@@ -65,6 +68,7 @@ struct DryRunRunner: CleanerRunning {
 
     func availability(_ cleaner: CleanerID) async -> String? {
         if unavailable.contains(cleaner) { return cleaner == .mole ? "Mole is not installed" : "\(cleaner.title) is not available" }
+        if fakeDetection { return nil }        // the fake detection decides (Coordinator.refreshAvailability)
         return await real.availability(cleaner)
     }
 
@@ -404,5 +408,20 @@ struct FixedTickClock: CleanCore.Clock {
     func now() -> Date { Date() }
     func sleep(seconds _: Double) async {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+}
+
+
+/// `--detect xcode,homebrew|none|all`: detection that finds exactly these tools, at their usual
+/// places (nothing on the Mac is looked at).
+struct FakeDetector: ToolDetecting {
+    let tools: [DevTool]
+
+    func detect() async -> Detected {
+        Detected(tools: Dictionary(uniqueKeysWithValues: tools.map { tool in
+            let recipe = ToolDetector.recipe(tool)
+            return (tool, DetectedTool(tool: tool, app: recipe.appPaths.first,
+                                       executable: recipe.appPaths.isEmpty ? recipe.executables.first : nil))
+        }))
     }
 }

@@ -193,11 +193,20 @@ struct GeneralPane: View {
     let actions: any AppActions
     let navigation: SettingsNavigation
     @Bindable var preferences: UIPreferences
+    @Environment(\.openAppWindow) private var openAppWindow
 
     var body: some View {
         Form {
             Section("Startup") {
                 SettingToggle(id: .launchAtLogin, isOn: settingBinding(state, actions, \.launchAtLogin))
+                SettingRow(.showWelcome) {
+                    LabeledContent {
+                        Button(Texts.showWelcomeButton) { openAppWindow(.welcome) }
+                    } label: {
+                        // Title only: General has no room for a helper line (no pane may scroll).
+                        SettingLabel(.showWelcome, showsDetail: false)
+                    }
+                }
             }
             Section("Appearance") {
                 SettingRow(.iconDevice) {
@@ -353,8 +362,8 @@ struct CleanersPane: View {
                 ForEach(CleanerID.allCases) { id in
                     let unavailable = state.unavailable[id]
                     let notes = [id.needsRoot ? "needs root helper" : nil,
-                                 id == .orbstack ? (state.settings.orbMode == .prune ? "keeps volumes" : "full reset, deletes volumes") : nil,
-                                 unavailable.map { $0.lowercased().hasPrefix("mole") ? "not installed" : $0 }]
+                                 id == .orbstack && unavailable == nil
+                                    ? (state.settings.orbMode == .prune ? "keeps volumes" : "full reset, deletes volumes") : nil]
                         .compactMap { $0 }.joined(separator: " · ")
                     let isOn = Binding(
                         get: { state.settings.enabledCleaners.contains(id) },
@@ -372,10 +381,16 @@ struct CleanersPane: View {
                                         .help(Texts.showScriptHelp(id))
                                         .accessibilityLabel(Texts.showScriptHelp(id))
                                 }
-                                Toggle(SettingsCatalog[.cleaner(id)].title, isOn: isOn)
-                                    .toggleStyle(.switch)
-                                    .labelsHidden()
-                                    .disabled(unavailable != nil)
+                                if let unavailable {
+                                    // No dead switch: the tool is not on this Mac (Settings follow detection).
+                                    Text(Texts.unavailableLabel(unavailable))
+                                        .foregroundStyle(.secondary)
+                                        .help(unavailable)
+                                } else {
+                                    Toggle(SettingsCatalog[.cleaner(id)].title, isOn: isOn)
+                                        .toggleStyle(.switch)
+                                        .labelsHidden()
+                                }
                             }
                         } label: {
                             SettingLabel(.cleaner(id), extraDetail: notes.isEmpty ? nil : notes)
@@ -407,9 +422,18 @@ private struct CleanerOffFooter: View {
     let state: AppState
     let cleaner: CleanerID
     let navigation: SettingsNavigation
+    /// Say so when the cleaner's tool is not on this Mac (the Mole pane says it in its Tool row).
+    var showsUnavailable = true
 
     var body: some View {
-        if !state.settings.enabledCleaners.contains(cleaner) {
+        if let reason = state.unavailable[cleaner] {
+            if showsUnavailable {
+                Text("\(reason). Its settings apply once it is installed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else if !state.settings.enabledCleaners.contains(cleaner) {
             HStack(spacing: 4) {
                 Text("\(cleaner.title) is turned off.")
                 Button("Cleaners…") { navigation.open(.cleaners) }
@@ -525,7 +549,7 @@ struct MolePane: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     FormFooter("Mole is a separate open-source tool (GPL-3.0). CleanMyMini runs your installed copy and does not include it.")
-                    CleanerOffFooter(state: state, cleaner: .mole, navigation: navigation)
+                    CleanerOffFooter(state: state, cleaner: .mole, navigation: navigation, showsUnavailable: false)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

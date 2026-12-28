@@ -55,6 +55,11 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 
 ## In action
 
+<p align="center">
+  <img src="docs/images/welcome.png" width="520" alt="The welcome window, Found on this Mac: chips for Xcode, Homebrew, pnpm, npm, OrbStack and Mole, and a switch for each cleaner"><br>
+  First run: a short welcome finds what is on your Mac, switches on the cleaners that fit, asks for permissions, and ends with a preview.
+</p>
+
 <table>
   <tr>
     <td align="center" width="50%"><img src="docs/images/popover-light.png" width="340" alt="The menu bar panel in light mode, listing the five cleaners with their estimates"><br>Click the icon: free space, and what each cleaner could win back.</td>
@@ -81,7 +86,7 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/images/settings-general.png" width="400" alt="Settings, General: launch at login, icon, app icon style, show app in"><br>General: pick your Mac, a light or dark app icon, and where the app shows up.</td>
+    <td align="center" width="50%"><img src="docs/images/settings-general.png" width="400" alt="Settings, General: launch at login, the welcome, icon, app icon style, show app in"><br>General: pick your Mac, a light or dark app icon, and where the app shows up.</td>
     <td align="center" width="50%"><img src="docs/images/settings-cleaners.png" width="400" alt="Settings, Cleaners: switch each cleaner on or off, and see its script"><br>Cleaners: switch each one on or off, and see what it runs.</td>
   </tr>
   <tr>
@@ -104,8 +109,9 @@ With Reduce Motion on, the icon shows still pictures instead of animations.
 | OrbStack | By default a prune: unused images, stopped containers and the build cache; volumes and Linux machines are kept. A full reset (everything, volumes included) is a choice in Settings, optionally always asking first | OrbStack |
 | Mole | Whatever `mo clean` removes; the Trash is left alone by default | [Mole](https://mole.fit) (`brew install mole`) |
 
-Steps whose tool is not installed are skipped. Each cleaner can be switched off in Settings, and
-Preview shows what it would remove on your Mac before it runs.
+Steps whose tool is not installed are left out: the app looks for pnpm, OrbStack and Mole where they
+are usually installed, and Settings shows those cleaners as "Not installed". Each cleaner can be
+switched off in Settings, and Preview shows what it would remove on your Mac before it runs.
 
 > [!WARNING]
 > The OrbStack step keeps volumes and Linux machines by default ("Prune — keeps volumes"). If you
@@ -116,6 +122,10 @@ Preview shows what it would remove on your Mac before it runs.
 
 ## Features
 
+- **Welcome.** On a new install a four-step welcome looks at what is on the Mac (Xcode, Homebrew,
+  pnpm, npm, Bun, Yarn, OrbStack, Docker Desktop, Mole), switches on the cleaners that fit, asks for
+  permissions where it explains them, and ends with a preview of what you could free. Every step can
+  be skipped; it is in Settings > General > Welcome. Looking is read-only: nothing is opened.
 - **Menu bar monitor.** Free space next to a small animated Mac: calm when all is well, worried
   when space is low, sad when it is critical, sweeping while a clean runs, happy when it worked.
   The icon follows your Mac (Mac mini, Mac Studio, MacBook or iMac) or the one you pick.
@@ -164,11 +174,14 @@ tools/build-app.sh --install    # builds, signs and copies to /Applications/Clea
 
 ### Then, either way
 
-1. Open CleanMyMini from `/Applications`. It appears in the menu bar (no Dock icon by default).
-   Click Preview to see what a clean would remove; automatic cleaning starts after that.
-2. Open Settings > Permissions and follow each row. The root helper is approved in
-   System Settings > General > Login Items.
-3. Optionally turn on Launch at login in Settings > General.
+1. Open CleanMyMini from `/Applications`. It appears in the menu bar (no Dock icon by default) and
+   opens its welcome: what it found, permissions, then a preview of what a clean would remove.
+   Automatic cleaning starts after that preview.
+2. Anything you skipped is in Settings > Permissions: follow each row. The root helper is approved
+   in System Settings > General > Login Items.
+3. To check an install from Terminal: `/Applications/CleanMyMini.app/Contents/MacOS/CleanMyMini --print-status`
+   prints the version, free space, permissions (including whether the root helper answers),
+   what was found and the settings. It only reads.
 
 ## Permissions
 
