@@ -11,6 +11,8 @@ final class WelcomeTests: XCTestCase {
         XCTAssertTrue(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: fresh, hasHistory: false))
         XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: true, settings: fresh, hasHistory: false), "seen or skipped once")
         XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: fresh, hasHistory: true), "an install that has cleaned")
+        XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: fresh, hasHistory: false, existingInstall: true),
+                       "an install from an earlier version that never cleaned (0.9)")
         var reviewed = Settings()
         reviewed.cleaningReviewed = true
         XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: reviewed, hasHistory: false), "a preview was seen")

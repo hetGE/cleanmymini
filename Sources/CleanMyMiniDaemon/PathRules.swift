@@ -223,9 +223,29 @@ enum PathRules {
         return result
     }
 
+    /// Processes holding the deleted power log database open, from `lsof -n -P +L1 -F pn`. Only an
+    /// exact path of that database (or its -wal / -shm) counts: a file of the same name elsewhere
+    /// never gets a process stopped (0.9).
+    static func powerlogHolders(lsofFields out: String, ownPID: pid_t) -> Set<pid_t> {
+        let wanted: Set<String> = [powerlogDB, powerlogDB + "-wal", powerlogDB + "-shm"]
+        var pids = Set<pid_t>()
+        var current: pid_t = 0
+        for line in out.split(separator: "\n") {
+            if line.hasPrefix("p") {
+                current = pid_t(line.dropFirst()) ?? 0
+            } else if line.hasPrefix("n"), current > 1, current != ownPID {
+                var name = String(line.dropFirst())
+                if name.hasPrefix("/var/") { name = "/private" + name }
+                if wanted.contains(name) { pids.insert(current) }
+            }
+        }
+        return pids
+    }
+
+    /// Decimal units, as the app shows sizes (CleanCore `ByteSize`).
     static func human(_ bytes: Int64) -> String {
-        let kb = Double(bytes) / 1024
-        if kb >= 1_048_576 { return String(format: "%.1f GB", kb / 1_048_576) }
-        return String(format: "%.1f MB", kb / 1024)
+        let b = Double(bytes)
+        if b >= 1e9 { return String(format: "%.1f GB", b / 1e9) }
+        return String(format: "%.1f MB", b / 1e6)
     }
 }

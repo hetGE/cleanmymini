@@ -15,8 +15,12 @@ public enum SettingsLayoutProbe {
         }
     }
 
-    /// Every visible NSScrollView under `view` with a document view.
+    /// Every visible NSScrollView under `view` with a document view. Lays the window out first:
+    /// SwiftUI updates a hosting view's frames lazily, so without it a pane just opened was
+    /// measured with the previous pane's sizes (0.9).
     public static func measure(_ view: NSView) -> [Measurement] {
+        view.window?.contentView?.layoutSubtreeIfNeeded()
+        view.layoutSubtreeIfNeeded()
         var out: [Measurement] = []
         func walk(_ v: NSView) {
             if let scroll = v as? NSScrollView, !scroll.isHiddenOrHasHiddenAncestor, let doc = scroll.documentView {

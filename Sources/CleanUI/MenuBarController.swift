@@ -95,7 +95,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
         popover.contentViewController = hosting
         popover.behavior = .transient
-        popover.animates = true
+        popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         popover.delegate = self
 
         // `.preferredContentSize` is what keeps the popover exactly as big as its content, growing
@@ -116,6 +116,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.icon.setReduceMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                self?.popover.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             }
         }
         observeVisibility()
@@ -283,6 +284,36 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         }
     }
 
+    /// Gives the cleaner rows the room the screen leaves (0.9): measures the panel, takes away the
+    /// rows' box, and lets the rows scroll when the rest would not fit. Followed while the panel is
+    /// open, since a question or a clean changes its height.
+    private func fitPanelToScreen() {
+        let count = Texts.visibleCleaners(state.unavailable).count
+        let ui = popoverUI
+        _ = withObservationTracking { () -> Int in
+            _ = state.phase; _ = state.unavailable; _ = state.trend.count; _ = state.lastError
+            return 0
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                guard let self, self.popover.isShown else { return }
+                self.fitPanelToScreen()
+            } }
+        }
+        guard ui.maxHeight.isFinite, count > PopoverView.compactAbove else {
+            if ui.rowsRoom != nil { ui.rowsRoom = nil }
+            return
+        }
+        let total = hosting.view.fittingSize.height
+        let others = total - PopoverView.rowsBoxHeight(rows: count, room: ui.rowsRoom)
+        let room = ui.maxHeight - others
+        let natural = CGFloat(count) * (CleanerRow<EmptyView>.compactHeight + 1)
+        let wanted: CGFloat? = natural > room ? room.rounded(.down) : nil
+        if wanted != ui.rowsRoom {
+            ui.rowsRoom = wanted
+            trace?("popover: rows room \(wanted.map { "\(Int($0)) pt" } ?? "unlimited") (screen allows \(Int(ui.maxHeight)) pt)")
+        }
+    }
+
     /// Mirrors what `MenuBarLabel` shows: the Mac icon (animated) and the free-space text.
     private func updateStatusItem() {
         let content = withObservationTracking {
@@ -295,9 +326,30 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func show(_ content: MenuBarLabel.Content) {
+        announceChange(from: currentContent, to: content)
         currentContent = content
         icon.update(content.icon)
         applyContent()
+    }
+
+    /// VoiceOver hears a clean start and end and a question appear, wherever focus is (0.9).
+    private func announceChange(from old: MenuBarLabel.Content?, to new: MenuBarLabel.Content) {
+        guard let old else { return }
+        var text: String?
+        if !old.icon.cleaning && new.icon.cleaning {
+            text = "CleanMyMini is cleaning"
+        } else if old.icon.cleaning && !new.icon.cleaning {
+            if let last = state.history.first {
+                text = "Clean finished, freed \(Format.bytes(Texts.freedBytes(last))). \(new.title) free"
+            } else {
+                text = "Clean finished. \(new.title) free"
+            }
+        } else if !old.asking && new.asking, case .asking(let report) = state.phase {
+            text = Texts.bannerTitle(report, scheduled: state.askingFor == .scheduled) + ". CleanMyMini is waiting for your answer"
+        }
+        guard let text else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     /// Puts the current content on the status item's button, if there is one.
@@ -399,6 +451,9 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         permissions.refreshPermissions()
         // LSUIElement app: activate so the popover window becomes key (buttons, Return, Esc, ⌘Q).
         NSApp.activate(ignoringOtherApps: true)
+        // The panel never gets taller than the screen under the menu bar (0.9).
+        if let screen = button.window?.screen ?? NSScreen.main { popoverUI.maxHeight = screen.visibleFrame.height - 24 }
+        fitPanelToScreen()
         // Start at the content's size so the first opening does not animate from NSPopover's default.
         let fitting = hosting.view.fittingSize
         if fitting.width > 0, fitting.height > 0 { popover.contentSize = fitting }
@@ -567,6 +622,9 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         showLog(LogWindowRequest(preview: true))
     }
     var trace: ((String) -> Void)?
+    /// Whether the log window remembers its frame (in the standard defaults). Off in a dry run, which
+    /// must not write to the real app's preferences (0.9).
+    public var autosavesFrames = true
 
     init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
          preferences: UIPreferences, quit: @escaping () -> Void = {}) {
@@ -811,7 +869,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         window.setContentSize(Self.logDefaultSize)
         window.center()
         // Restores the saved frame when there is one, and saves every change from now on.
-        window.setFrameAutosaveName(Self.logAutosaveName)
+        if autosavesFrames { window.setFrameAutosaveName(Self.logAutosaveName) }
         return window
     }
 

@@ -43,6 +43,29 @@ final class CustomCleanersUITests: XCTestCase {
         XCTAssertLessThanOrEqual(popoverHeight(cleaning), 660, "fits a 1280×720 display (about 696 pt under the menu bar)")
     }
 
+    /// 0.9: on a short screen the rows scroll, so the question's buttons stay on screen.
+    func testThePanelNeverGetsTallerThanTheScreen() {
+        let asking = stateWithCustoms(5)                       // 14 rows: no scrolling by count
+        var report = ActivityReport()
+        report.busy = [.pnpm, .orbstack, .docker]
+        report.reasons = [.pnpm: "pnpm install is running", .orbstack: "2 containers are running", .docker: "1 container is running"]
+        asking.phase = .asking(report)
+        let ui = PopoverUIState()
+        let view = NSHostingView(rootView: PopoverView(state: asking, actions: MockActions(state: asking), ui: ui))
+        let free = view.fittingSize.height
+        let count = Texts.visibleCleaners(asking.unavailable).count
+        XCTAssertEqual(count, 14)
+        XCTAssertGreaterThan(free, 600, "the case is taller than the budget without it (\(free))")
+        // What MenuBarController.fitPanelToScreen does for a screen that leaves 600 pt.
+        let others = free - PopoverView.rowsBoxHeight(rows: count, room: nil)
+        ui.rowsRoom = 600 - others
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        view.layoutSubtreeIfNeeded()
+        let capped = view.fittingSize.height
+        XCTAssertLessThanOrEqual(capped, 601, "capped at the screen's room: \(capped) (was \(free))")
+        XCTAssertNil(PopoverView.scrollHeight(rows: 9, room: 2000), "rows that fit do not scroll")
+    }
+
     func testRowsOfCustomCleaners() {
         let s = stateWithCustoms(5)
         XCTAssertEqual(CleanerRow<EmptyView>.icon("custom-gradle"), "folder.badge.minus")

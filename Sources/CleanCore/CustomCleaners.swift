@@ -254,7 +254,13 @@ public enum MoleKeepPaths {
         let t = line.trimmingCharacters(in: .whitespaces)
         if t.isEmpty { return nil }
         if !(t.hasPrefix("/") || t.hasPrefix("~/")) { return "\(t): start with / or ~/" }
-        if t.contains("\0") || t.count > 1024 { return "\(t): not a usable path" }
+        if t.count > 1024 || t.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            return "\(t): not a usable path"
+        }
+        // Mole drops such whitelist lines without a word ("Path traversal not allowed",
+        // "Consecutive slashes"), so the path would not be kept at all.
+        if t.contains("..") { return "\(t): Mole ignores paths with .. in them" }
+        if t.contains("//") { return "\(t): Mole ignores paths with // in them" }
         return nil
     }
 

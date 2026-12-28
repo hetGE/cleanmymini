@@ -77,7 +77,7 @@ final class RemoteControlTests: XCTestCase {
     func testACleanFromTheCommandLineRunsWhatCleanAllNowRuns() async {
         let s = makeSUT()
         var events: [String] = []
-        let o = outcome(await s.c.remoteClean(RemoteCleanRequest()) { e in
+        let o = outcome(await s.c.remoteClean(RemoteCleanRequest(), observer: { e in
             switch e {
             case .stepStarted(let c): events.append("start \(c.rawValue)")
             case .stepFinished(let r): events.append("done \(r.cleaner.rawValue)")
@@ -85,7 +85,7 @@ final class RemoteControlTests: XCTestCase {
             case .finished: events.append("finished")
             default: break
             }
-        })
+        }))
         XCTAssertEqual(s.runner.calls.value, all)
         XCTAssertEqual(o?.record.trigger, .commandLine)
         XCTAssertEqual(s.history.records.value.last?.trigger, .commandLine)
@@ -149,9 +149,9 @@ final class RemoteControlTests: XCTestCase {
         let probe = SequenceProbe([SequenceProbe.busy([.pnpm]), SequenceProbe.busy([.pnpm]), ActivityReport()])
         let s = makeSUT(probe: probe)
         var waits: [Int] = []
-        let o = outcome(await s.c.remoteClean(RemoteCleanRequest(busy: .wait(seconds: 60))) { e in
+        let o = outcome(await s.c.remoteClean(RemoteCleanRequest(busy: .wait(seconds: 60)), observer: { e in
             if case .waiting(let busy, let left) = e { XCTAssertEqual(Set(busy.keys), [.pnpm]); waits.append(left) }
-        })
+        }))
         XCTAssertEqual(waits, [60, 55])
         XCTAssertEqual(s.clock.sleeps.value, [5, 5])
         XCTAssertEqual(s.runner.calls.value, all)
@@ -177,6 +177,19 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(s.c.remoteStop(), "Stopped waiting; nothing was cleaned.")
         let stopped = await task.value
         XCTAssertEqual(refusal(stopped), .stoppedWhileWaiting)
+        XCTAssertEqual(s.runner.calls.value, [])
+        XCTAssertFalse(s.c.remoteWaiting)
+    }
+
+    func testAWaitEndsWhenTheCommandWentAway() async {
+        let probe = FakeProbe()
+        probe.setBusy([.pnpm])
+        let s = makeSUT(probe: probe)
+        var waits = 0
+        let r = await s.c.remoteClean(RemoteCleanRequest(cleaners: [.pnpm], busy: .wait(seconds: 600)),
+                                      abandoned: { waits >= 2 }) { e in if case .waiting = e { waits += 1 } }
+        XCTAssertEqual(refusal(r), .stoppedWhileWaiting)
+        XCTAssertEqual(s.clock.sleeps.value, [5, 5])
         XCTAssertEqual(s.runner.calls.value, [])
         XCTAssertFalse(s.c.remoteWaiting)
     }

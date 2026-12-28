@@ -118,7 +118,8 @@ usage_kb() {
   echo "$total"
 }
 
-human() { awk -v kb="$1" 'BEGIN { if (kb >= 1048576) printf "%.1f GB", kb/1048576; else printf "%.1f MB", kb/1024 }'; }
+# Sizes in decimal units, as Finder and the app show them (KB here are 1024 bytes, as du counts).
+human() { awk -v kb="$1" 'BEGIN { b = kb * 1024; if (b >= 1e9) printf "%.1f GB", b / 1e9; else printf "%.1f MB", b / 1e6 }'; }
 
 orb_running() {
   [[ -n "$ORBCTL" ]] && [[ "$("$ORBCTL" status 2>/dev/null)" == "Running" ]] && return 0
@@ -159,6 +160,10 @@ find_docker() {
   echo "$d"
 }
 
+# Every docker command goes to OrbStack's own engine, whatever the current docker context is: with
+# Docker Desktop as the context, a plain `docker system prune` would prune Docker Desktop instead (0.9).
+ORB_SOCKET="$HOME/.orbstack/run/docker.sock"
+
 # du exits 1 on an unreadable entry but still prints the total; never let that end the preview.
 path_kb() { { du -sk "$1" 2>/dev/null || true; } | awk '{ kb = $1 } END { print kb + 0 }'; }
 
@@ -192,7 +197,7 @@ orb_preview() {
 
   docker="$(find_docker)"
   if (( running )) && [[ -n "$docker" ]]; then
-    df_out="$("$docker" system df --format '{{.Type}}\t{{.TotalCount}}\t{{.Size}}\t{{.Reclaimable}}' 2>/dev/null || true)"
+    df_out="$("$docker" --host "unix://$ORB_SOCKET" system df --format '{{.Type}}\t{{.TotalCount}}\t{{.Size}}\t{{.Reclaimable}}' 2>/dev/null || true)"
     if [[ -n "$df_out" ]]; then
       echo
       echo "Docker data (docker system df):"
@@ -270,12 +275,14 @@ if (( PRUNE )); then
     run "$ORBCTL" start
     STARTED_BY_US=1
   fi
+  # Its engine's socket appears a moment after it starts.
+  for _ in {1..30}; do [[ -S "$ORB_SOCKET" ]] && break; sleep 1; done
 
   PRUNE_OK=1
   echo "==> Removing unused images, stopped containers and networks"
-  run "$DOCKER" system prune -af || { echo "    'docker system prune' failed"; PRUNE_OK=0; }
+  run "$DOCKER" --host "unix://$ORB_SOCKET" system prune -af || { echo "    'docker system prune' failed"; PRUNE_OK=0; }
   echo "==> Removing build cache"
-  run "$DOCKER" builder prune -af || { echo "    'docker builder prune' failed"; PRUNE_OK=0; }
+  run "$DOCKER" --host "unix://$ORB_SOCKET" builder prune -af || { echo "    'docker builder prune' failed"; PRUNE_OK=0; }
 
   if (( STARTED_BY_US && ! START_AFTER )); then
     echo "==> Stopping OrbStack again (this script started it)"

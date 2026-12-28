@@ -1,21 +1,10 @@
 import Foundation
 import CleanCore
 
-/// Pure formatting helpers. Units are binary (GiB shown as "GB"), as `df -h` does.
+/// Pure formatting helpers. Units are decimal, as Finder and About This Mac show them (`ByteSize`).
 public enum Format {
-    static let gib: Double = 1_073_741_824
-    static let mib: Double = 1_048_576
-    static let kib: Double = 1_024
-
     /// "56.0 GB", "1.8 GB", "240 MB", "12 KB", "0 MB".
-    public static func bytes(_ bytes: Int64) -> String {
-        let b = Double(max(0, bytes))
-        if b == 0 { return "0 MB" }
-        if b < mib { return String(format: "%.0f KB", max(1, (b / kib).rounded())) }
-        let mb = (b / mib).rounded()
-        if mb >= 1024 { return String(format: "%.1f GB", b / gib) }
-        return String(format: "%.0f MB", mb)
-    }
+    public static func bytes(_ bytes: Int64) -> String { ByteSize.text(bytes) }
 
     /// Optional bytes; nil renders as an em dash.
     public static func estimate(_ bytes: Int64?) -> String {
@@ -23,9 +12,9 @@ public enum Format {
         return Format.bytes(bytes)
     }
 
-    /// Whole gigabytes for capacity figures: "228 GB".
+    /// Whole gigabytes for capacity figures: "245 GB" (About This Mac: "245.11 GB").
     public static func capacity(_ bytes: Int64) -> String {
-        String(format: "%.0f GB", (Double(max(0, bytes)) / gib).rounded())
+        String(format: "%.0f GB", ByteSize.gigabytes(max(0, bytes)).rounded())
     }
 
     /// Menu bar short form: "56 GB" at or above 10 GB, "8.2 GB" below, "—" when unknown.

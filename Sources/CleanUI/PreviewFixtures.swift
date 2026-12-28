@@ -5,9 +5,9 @@ import CleanCore
 /// Populated states for previews, screenshots and clicking through the interface without the engine.
 @MainActor
 public enum PreviewFixtures {
-    static let gb: Int64 = 1_073_741_824
-    static let mb: Int64 = 1_048_576
-    static let total: Int64 = 228 * gb + 300 * mb
+    static let gb: Int64 = 1_000_000_000
+    static let mb: Int64 = 1_000_000
+    static let total: Int64 = 245_107_195_904   // a 256 GB Mac mini, as About This Mac counts it
 
     static func base(free: Int64) -> AppState {
         let s = AppState()

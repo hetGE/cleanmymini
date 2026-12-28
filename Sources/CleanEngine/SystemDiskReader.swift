@@ -17,7 +17,7 @@ public struct SystemDiskReader: DiskSpaceReading {
     public static func simulatedFreeBytes(from arguments: [String]) -> Int64? {
         guard let i = arguments.firstIndex(of: "--simulate-free-gb"), i + 1 < arguments.count,
               let gb = Double(arguments[i + 1]), gb >= 0 else { return nil }
-        return Int64(gb * 1_073_741_824)
+        return ByteSize.bytes(gigabytes: gb)
     }
 
     public func read() throws -> DiskReading {

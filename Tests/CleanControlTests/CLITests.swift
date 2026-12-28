@@ -105,9 +105,9 @@ final class CLITests: XCTestCase {
 
     func testFormatting() {
         XCTAssertEqual(CLIFormat.bytes(0), "0 MB")
-        XCTAssertEqual(CLIFormat.bytes(3_758_096_384), "3.5 GB")
-        XCTAssertEqual(CLIFormat.bytes(500 * 1_048_576), "500 MB")
-        XCTAssertEqual(CLIFormat.amount(1_073_741_824, bound: "atLeast"), "at least 1.0 GB")
+        XCTAssertEqual(CLIFormat.bytes(3_500_000_000), "3.5 GB")
+        XCTAssertEqual(CLIFormat.bytes(500_000_000), "500 MB")
+        XCTAssertEqual(CLIFormat.amount(1_000_000_000, bound: "atLeast"), "at least 1.0 GB")
         XCTAssertEqual(CLIFormat.amount(nil, bound: "about"), "unknown")
         XCTAssertEqual(CLIFormat.who(.hello(version: "0.7.0", build: "7", dryRun: true, pid: 9)),
                        "CleanMyMini 0.7.0 (build 7, dry run, pid 9)")
@@ -117,9 +117,9 @@ final class CLITests: XCTestCase {
 
     func testPreviewAndCleanText() {
         var p = ControlResult(command: "preview", running: true)
-        p.cleaners = [ControlCleaner(id: "pnpm", title: "pnpm store", outcome: "success", bytes: 3_758_096_384, bound: "about"),
+        p.cleaners = [ControlCleaner(id: "pnpm", title: "pnpm store", outcome: "success", bytes: 3_500_000_000, bound: "about"),
                       ControlCleaner(id: "mole", title: "Mole", outcome: "success", bytes: 821_000_000, bound: "atLeast")]
-        p.bytes = 4_579_096_384
+        p.bytes = 4_321_000_000
         p.bound = "atLeast"
         let text = CLIFormat.result(p)
         XCTAssertTrue(text.contains("pnpm store"))
@@ -134,7 +134,7 @@ final class CLITests: XCTestCase {
         c.skipped = [ControlCleaner(id: "pnpm", title: "pnpm store", outcome: "skipped", reason: "in use (pnpm install is running)")]
         let ct = CLIFormat.result(c)
         XCTAssertTrue(ct.contains("pnpm store      skipped: in use (pnpm install is running)"))
-        XCTAssertTrue(ct.contains("freed 11.6 GB · 49.8 GB free"))
+        XCTAssertTrue(ct.contains("freed 12.5 GB · 53.5 GB free"))
     }
 
     func testProgressLines() {

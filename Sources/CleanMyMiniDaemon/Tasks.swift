@@ -111,12 +111,8 @@ enum PowerlogTask {
 
     /// Returns true when nothing holds the deleted DB (script: release_handles).
     static func releaseHandles(_ r: inout TaskReply) -> Bool {
-        let (_, out) = runSystemTool("/usr/sbin/lsof", ["+L1"])
-        var pids = Set<pid_t>()
-        for line in out.split(separator: "\n") where line.contains("CurrentBackgroundProcessingDB") {
-            let cols = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            if cols.count > 1, let pid = pid_t(cols[1]), pid > 1 { pids.insert(pid) }
-        }
+        let (_, out) = runSystemTool("/usr/sbin/lsof", ["-n", "-P", "+L1", "-F", "pn"])
+        let pids = PathRules.powerlogHolders(lsofFields: out, ownPID: getpid())
         if pids.isEmpty { return true }
         for pid in pids.sorted() {
             r.lines.append("Releasing deleted DB held by: \(processName(pid)) (pid \(pid))")

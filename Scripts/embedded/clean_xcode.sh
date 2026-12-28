@@ -83,7 +83,8 @@ SIM_DEVICES="$DEV/CoreSimulator/Devices"
 
 skipped() { [[ "$SKIP" == *" $1 "* ]]; }
 
-human() { awk -v kb="$1" 'BEGIN { if (kb >= 1048576) printf "%.1f GB", kb/1048576; else printf "%.1f MB", kb/1024 }'; }
+# Sizes in decimal units, as Finder and the app show them (KB here are 1024 bytes, as du counts).
+human() { awk -v kb="$1" 'BEGIN { b = kb * 1024; if (b >= 1e9) printf "%.1f GB", b / 1e9; else printf "%.1f MB", b / 1e6 }'; }
 # du exits 1 on an unreadable entry but still prints the total; never let that end the script.
 path_kb() { [[ -e "$1" ]] || { echo 0; return; }; { du -sk "$1" 2>/dev/null || true; } | awk '{ kb = $1 } END { print kb + 0 }'; }
 children_kb() {

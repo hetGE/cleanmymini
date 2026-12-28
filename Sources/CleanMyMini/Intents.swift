@@ -178,7 +178,7 @@ struct GetFreeSpaceIntent: AppIntent {
             throw CleanMyMiniIntentError(message: "Could not read the free space.")
         }
         let value = Measurement(value: Double(disk.free), unit: UnitInformationStorage.bytes)
-        let text = ByteCountFormatter.string(fromByteCount: disk.free, countStyle: .file)
+        let text = ByteSize.text(disk.free)
         return .result(value: value, dialog: "\(text) free")
     }
 }

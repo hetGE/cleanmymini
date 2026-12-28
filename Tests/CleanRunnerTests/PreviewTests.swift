@@ -231,7 +231,9 @@ final class EmbeddedPreviewTests: XCTestCase {
         try writeScript(bin, "orbctl", """
         case "$1" in status) echo "${FAKE_ORB_STATUS:-Running}";; list) echo "ubuntu  running";; *) \(log);; esac
         """, executable: true)
+        // Only OrbStack's own engine may be asked (0.9): a docker command without its socket is recorded.
         try writeScript(bin, "docker", """
+        if [ "$1 $2" = "--host unix://\(home.path)/.orbstack/run/docker.sock" ]; then shift 2; else echo "docker without OrbStack's socket: $*" >> '\(calls.path)'; fi
         if [ "$1 $2" = "system df" ]; then printf 'Images\\t5\\t2.5GB\\t1.2GB (48%%)\\nContainers\\t3\\t12.3MB\\t4.1MB (33%%)\\nLocal Volumes\\t2\\t800MB\\t700MB (87%%)\\nBuild Cache\\t20\\t700MB\\t650.5MB\\n'; exit 0; fi
         \(log)
         """, executable: true)

@@ -140,7 +140,9 @@ public enum Texts {
     public static func skipLabel(_ busy: Set<CleanerID>) -> String {
         if busy.isEmpty { return "Skip busy" }
         if busy.count >= 3 { return "Skip the \(busy.count) busy" }
-        return "Skip \(list(busy))"
+        // Long names (your own cleaners) would be cut off in the button (0.9).
+        let named = "Skip \(list(busy))"
+        return named.count > 26 ? "Skip the \(busy.count) busy" : named
     }
 
     /// "OrbStack is in use", "pnpm and OrbStack are in use"; a scheduled clean's question:
@@ -427,7 +429,10 @@ public enum Texts {
         var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = t.first else { return t }
         let firstWord = String(t.prefix { $0 != " " })
-        if !lowercaseNames.contains(firstWord) { t = first.uppercased() + t.dropFirst() }
+        // A process name ("qemu-system-aarch64 is running") keeps its spelling (0.9).
+        let looksLikeCommand = firstWord == firstWord.lowercased()
+            && firstWord.contains { $0 == "-" || $0 == "_" || $0 == "." || $0.isNumber }
+        if !lowercaseNames.contains(firstWord) && !looksLikeCommand { t = first.uppercased() + t.dropFirst() }
         if let last = t.last, !".!?".contains(last) { t += "." }
         return t
     }

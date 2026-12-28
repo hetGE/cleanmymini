@@ -147,6 +147,13 @@ struct LaunchOptions {
     var whatsNew = false
     /// `--print-status`: print a read-only status report and exit (works without `--dry-run`).
     var printStatus = false
+    /// `--data-dir <dir>` (dry run only, 0.9): a fresh install's data in a folder of its own: the
+    /// settings in `<dir>/defaults.plist` (a defaults suite of its own) and history, totals and trend
+    /// in `<dir>`. Starts empty when the folder is new, so fresh-install paths run end to end.
+    var dataDir: String? = nil
+    /// `--no-stall-monitor` (dry run only, 0.9): no 50 ms main-thread probe, so idle CPU and
+    /// wake-ups can be measured as a release build has them.
+    var noStallMonitor = false
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -277,6 +284,12 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--orb-mode", in: arguments) {
             if dryRun { orbMode = OrbMode(rawValue: raw) } else { ignored.append("--orb-mode") }
+        }
+        if arguments.contains("--no-stall-monitor") {
+            if dryRun { noStallMonitor = true } else { ignored.append("--no-stall-monitor") }
+        }
+        if let raw = Self.value(after: "--data-dir", in: arguments) {
+            if dryRun, raw.hasPrefix("/") { dataDir = (raw as NSString).standardizingPath } else { ignored.append("--data-dir") }
         }
         if let raw = Self.value(after: "--show-script", in: arguments) {
             if dryRun { showScript = CleanerID(known: raw) } else { ignored.append("--show-script") }

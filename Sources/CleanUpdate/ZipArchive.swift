@@ -1,4 +1,5 @@
 import Foundation
+import Compression
 
 /// One entry of a zip's central directory.
 public struct ZipEntry: Equatable, Sendable {
@@ -131,6 +132,115 @@ public enum ZipArchive {
         if !hasInfoPlist { throw Failure.unexpectedLayout("no \(top)/Contents/Info.plist") }
     }
 
+    // MARK: Local records
+
+    /// Every central-directory entry's local record: same name, method stored (0) or deflate (8),
+    /// data that inflates to exactly the announced size with the announced CRC, records back to
+    /// back from offset 0 to the central directory (no hidden records in between).
+    public static func checkLocalRecords(of url: URL) throws {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped) else { throw Failure.notAZip }
+        try checkLocalRecords(in: data)
+    }
+
+    public static func checkLocalRecords(in data: Data) throws {
+        let bytes = [UInt8](data)
+        func u16(_ o: Int) -> Int { Int(bytes[o]) | Int(bytes[o + 1]) << 8 }
+        func u32(_ o: Int) -> UInt32 {
+            UInt32(bytes[o]) | UInt32(bytes[o + 1]) << 8 | UInt32(bytes[o + 2]) << 16 | UInt32(bytes[o + 3]) << 24
+        }
+        // The end record was validated by `entries(in:)`; find it again.
+        var eocd = bytes.count - 22
+        while eocd >= 0, !(u32(eocd) == 0x0605_4b50 && eocd + 22 + u16(eocd + 20) == bytes.count) { eocd -= 1 }
+        guard eocd >= 0 else { throw Failure.notAZip }
+        let total = u16(eocd + 10), cdOffset = Int(u32(eocd + 16))
+        var p = cdOffset
+        var expectedLocal = 0
+        for _ in 0..<total {
+            guard p + 46 <= eocd, u32(p) == 0x0201_4b50 else { throw Failure.notAZip }
+            let flags = u16(p + 8), method = u16(p + 10)
+            let crc = u32(p + 16), compressed = Int(u32(p + 20)), uncompressed = Int(u32(p + 24))
+            let nameLength = u16(p + 28), extraLength = u16(p + 30), commentLength = u16(p + 32)
+            let local = Int(u32(p + 42))
+            let name = Array(bytes[(p + 46)..<(p + 46 + nameLength)])
+            p += 46 + nameLength + extraLength + commentLength
+            let shown = String(decoding: name, as: UTF8.self)
+            guard local == expectedLocal, local + 30 <= cdOffset, u32(local) == 0x0403_4b50 else {
+                throw Failure.unsafeEntry(shown, reason: "the archive has records the directory does not list")
+            }
+            let localNameLength = u16(local + 26), localExtra = u16(local + 28)
+            let start = local + 30 + localNameLength + localExtra
+            guard start <= cdOffset, Array(bytes[(local + 30)..<(local + 30 + localNameLength)]) == name,
+                  u16(local + 8) == method else {
+                throw Failure.unsafeEntry(shown, reason: "its local header differs from the directory")
+            }
+            guard start + compressed <= cdOffset else { throw Failure.notAZip }
+            let payload = data[(data.startIndex + start)..<(data.startIndex + start + compressed)]
+            let out: Data
+            switch method {
+            case 0:
+                guard flags & 0x08 == 0, compressed == uncompressed else { throw Failure.unsafeEntry(shown, reason: "a stored size that does not add up") }
+                out = Data(payload)
+            case 8:
+                guard let inflated = inflate(payload, limit: uncompressed) else { throw Failure.unsafeEntry(shown, reason: "larger than announced") }
+                out = inflated
+            default:
+                throw Failure.unsupported("compression method \(method)")
+            }
+            guard out.count == uncompressed, crc32(out) == crc else { throw Failure.unsafeEntry(shown, reason: "its content is not what the directory announces") }
+            var next = start + compressed
+            if flags & 0x08 != 0 {                          // data descriptor: [signature] crc csize usize
+                if next + 4 <= cdOffset, u32(next) == 0x0807_4b50 { next += 4 }
+                guard next + 12 <= cdOffset, u32(next) == crc, Int(u32(next + 4)) == compressed, Int(u32(next + 8)) == uncompressed else {
+                    throw Failure.unsafeEntry(shown, reason: "its data descriptor differs from the directory")
+                }
+                next += 12
+            }
+            expectedLocal = next
+        }
+        guard expectedLocal == cdOffset else { throw Failure.unsafeEntry("?", reason: "the archive has records the directory does not list") }
+    }
+
+    /// Raw deflate, at most `limit` bytes out; nil when the stream would give more, or is broken
+    /// or does not end within `input`.
+    static func inflate(_ input: Data, limit: Int) -> Data? {
+        if input.isEmpty { return limit == 0 ? Data() : nil }
+        var out = Data()
+        let chunk = 64 * 1024
+        let dst = UnsafeMutablePointer<UInt8>.allocate(capacity: chunk)
+        defer { dst.deallocate() }
+        var stream = compression_stream(dst_ptr: dst, dst_size: 0, src_ptr: dst, src_size: 0, state: nil)
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else { return nil }
+        defer { compression_stream_destroy(&stream) }
+        return input.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Data? in
+            stream.src_ptr = raw.bindMemory(to: UInt8.self).baseAddress!
+            stream.src_size = raw.count
+            while true {
+                stream.dst_ptr = dst
+                stream.dst_size = chunk
+                let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                out.append(dst, count: chunk - stream.dst_size)
+                if out.count > limit { return nil }
+                switch status {
+                case COMPRESSION_STATUS_END: return stream.src_size == 0 ? out : nil
+                case COMPRESSION_STATUS_OK: if stream.src_size == 0 && stream.dst_size == chunk { return nil }
+                default: return nil
+                }
+            }
+        }
+    }
+
+    static func crc32(_ data: Data) -> UInt32 {
+        struct Table { static let values: [UInt32] = (0..<256).map { i in
+            var c = UInt32(i)
+            for _ in 0..<8 { c = c & 1 != 0 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+            return c
+        } }
+        var crc: UInt32 = 0xFFFF_FFFF
+        let t = Table.values
+        for b in data { crc = t[Int((crc ^ UInt32(b)) & 0xff)] ^ (crc >> 8) }
+        return crc ^ 0xFFFF_FFFF
+    }
+
     // MARK: Unpacking
 
     /// Checks the archive, unpacks it into the empty folder `destination` with `ditto` (which keeps
@@ -140,6 +250,10 @@ public enum ZipArchive {
     public static func unpack(_ zip: URL, into destination: URL, top: String = "CleanMyMini.app") throws -> URL {
         let entries = try entries(of: zip)
         try check(entries, top: top)
+        // ditto extracts by the local headers, not by the central directory checked above: they
+        // must say the same, cover the file with nothing between them, and inflate to exactly the
+        // announced sizes (a lying size would otherwise fill the disk before `checkTree` runs).
+        try checkLocalRecords(of: zip)
         let fm = FileManager.default
         guard (try? fm.contentsOfDirectory(atPath: destination.path))?.isEmpty == true else {
             throw Failure.unpackFailed("the folder is not empty")

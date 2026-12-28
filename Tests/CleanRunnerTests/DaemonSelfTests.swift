@@ -146,8 +146,10 @@ final class DaemonSelfTests: XCTestCase {
         XCTAssertTrue(lines.contains("CLASSIFY 0 protection=true reasons=Read-only file system"), "\(lines)")
         XCTAssertTrue(lines.contains("CLASSIFY 1 protection=true reasons=Operation not permitted"), "\(lines)")
         XCTAssertTrue(lines.contains("CLASSIFY 2 protection=false reasons=Device not configured|Operation not permitted"), "\(lines)")
+        // Only the power log database's own paths count; a same-named file in /tmp, or launchd, never.
+        XCTAssertTrue(lines.contains("HOLDERS 121,122"), "\(lines)")
         XCTAssertTrue(lines.contains(
-            "SUMMARY Removed 14 bundles (558.3 MB). 4 left alone: protected by macOS (Read-only file system)."), "\(lines)")
+            "SUMMARY Removed 14 bundles (585.4 MB). 4 left alone: protected by macOS (Read-only file system)."), "\(lines)")
     }
 
     func testPowerlogRegularFileThreshold() async throws {

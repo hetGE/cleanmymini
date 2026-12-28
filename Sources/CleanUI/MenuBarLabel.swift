@@ -25,22 +25,29 @@ struct MenuBarLabel: View {
     struct Content: Equatable {
         let icon: MiniIconAnimator.Inputs
         let title: String
+        /// A question is waiting for an answer (0.9: VoiceOver says so on the menu bar item).
+        var asking = false
 
-        /// "4.2 GB free", "4.2 GB free, cleaning", "4.2 GB free, last clean failed".
+        /// "4.2 GB free", "4.2 GB free, cleaning", "4.2 GB free, waiting for your answer",
+        /// "4.2 GB free, low on space", "4.2 GB free, last clean failed".
         var accessibilityLabel: String {
             if icon.cleaning { return "\(title) free, cleaning" }
+            if asking { return "\(title) free, waiting for your answer" }
             if icon.lastRun?.failed == true { return "\(title) free, last clean failed" }
+            if icon.level == .critical { return "\(title) free, low on space" }
             return "\(title) free"
         }
 
         @MainActor init(state: AppState) {
             icon = MiniIconAnimator.Inputs(state: state)
             title = Format.menuBar(state.disk)
+            if case .asking = state.phase { asking = true }
         }
 
-        init(icon: MiniIconAnimator.Inputs, title: String) {
+        init(icon: MiniIconAnimator.Inputs, title: String, asking: Bool = false) {
             self.icon = icon
             self.title = title
+            self.asking = asking
         }
     }
 

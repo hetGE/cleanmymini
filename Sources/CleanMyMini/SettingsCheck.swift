@@ -12,25 +12,26 @@ struct SettingsCheck {
 
     func run() {
         var steps: [() -> Void] = []
+        var pending: [SettingsLayoutProbe.Measurement] = []
         let nav = windows.settingsNavigation
         let start = nav.pane
         for pane in SettingsPane.allCases {
             steps.append { nav.open(pane) }
             steps.append {
                 guard let view = windows.settingsWindow?.contentView else { return trace("settings-check: no window") }
-                let m = SettingsLayoutProbe.measure(view)
-                guard !m.allSatisfy(\.fits) else {
-                    return trace("settings-check: pane \(pane.rawValue) fits: " + m.map(\.description).joined(separator: "; "))
-                }
-                // Switching from History's list to a form can leave the list's table measured for a
-                // moment: measure once more before calling it a scroll.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    MainActor.assumeIsolated {
-                        let again = SettingsLayoutProbe.measure(view)
-                        let verdict = again.allSatisfy(\.fits) ? "fits (settled; first \(m.map(\.description).joined(separator: "; ")))" : "SCROLLS"
-                        trace("settings-check: pane \(pane.rawValue) \(verdict): " + again.map(\.description).joined(separator: "; "))
-                    }
-                }
+                pending = SettingsLayoutProbe.measure(view)
+            }
+            // Measured twice, a step apart, after a forced layout: the figures count only when both
+            // agree, so a pane is never credited with another pane's height (0.9).
+            steps.append {
+                guard let view = windows.settingsWindow?.contentView else { return }
+                let first = pending
+                let again = SettingsLayoutProbe.measure(view)
+                let stable = first.map(\.description) == again.map(\.description)
+                let verdict = again.allSatisfy(\.fits) ? "fits" : (pane == .history ? "scrolls (a list, allowed)" : "SCROLLS")
+                let spare = again.filter { $0.frame.minX > 0 }.map { "spare \(Int((-$0.overflow).rounded())) pt" }
+                trace("settings-check: pane \(pane.rawValue) \(verdict)\(stable ? "" : " (UNSTABLE: first \(first.map(\.description).joined(separator: "; ")))"): "
+                      + again.map(\.description).joined(separator: "; ") + (spare.isEmpty ? "" : " — " + spare.joined(separator: ", ")))
             }
         }
         steps.append { nav.open(.general) }
@@ -65,9 +66,15 @@ struct SettingsCheck {
         steps.append { trace("settings-check: About item opens pane \(nav.pane.rawValue)") }
         steps.append { nav.open(start); trace("settings-check: done") }
 
-        for (i, step) in steps.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8 * Double(i)) { MainActor.assumeIsolated { step() } }
+        // One step after another, each 0.6 s after the previous one ran (not on a fixed timetable:
+        // a slow step must not let the next one overtake it).
+        func next(_ i: Int) {
+            guard i < steps.count else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                MainActor.assumeIsolated { steps[i](); next(i + 1) }
+            }
         }
+        next(0)
     }
 
     private func key(_ characters: String, modifiers: NSEvent.ModifierFlags = []) {

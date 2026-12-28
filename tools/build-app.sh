@@ -6,6 +6,8 @@
 #   tools/build-app.sh --install  also copy to /Applications (quits a running copy first)
 #
 # Env: SIGN_IDENTITY overrides the signing identity (name or SHA-1).
+#      ARCHS: architectures to build (default: "arm64 x86_64" for release, a universal app since
+#      0.9; this Mac's own for --debug). ARCHS=arm64 builds Apple silicon only.
 #      DEVELOPER_DIR defaults to /Applications/Xcode.app/Contents/Developer.
 set -euo pipefail
 
@@ -41,11 +43,24 @@ plutil -extract constValueProtocols json -o "$PROTOCOLS" "$TOOLCHAIN/usr/share/s
 SWIFT_FLAGS=(-Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file
              -Xswiftc -Xfrontend -Xswiftc "$PROTOCOLS")
 
-echo "==> swift build -c $CONFIG"
-swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --product CleanMyMini
-swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --product CleanMyMiniDaemon
-swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --product CleanMyMiniCLI
-BIN="$(swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --show-bin-path)"
+if [[ -z "${ARCHS:-}" ]]; then
+    if [[ "$CONFIG" == release ]]; then ARCHS="arm64 x86_64"; else ARCHS="$(uname -m)"; fi
+fi
+ARCH_FLAGS=()
+for a in $ARCHS; do ARCH_FLAGS+=(--arch "$a"); done
+
+echo "==> swift build -c $CONFIG (${ARCHS})"
+swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" "${SWIFT_FLAGS[@]}" --product CleanMyMini
+swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" "${SWIFT_FLAGS[@]}" --product CleanMyMiniDaemon
+swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" "${SWIFT_FLAGS[@]}" --product CleanMyMiniCLI
+BIN="$(swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" "${SWIFT_FLAGS[@]}" --show-bin-path)"
+# Every executable must contain exactly the architectures asked for.
+for exe in CleanMyMini CleanMyMiniDaemon CleanMyMiniCLI; do
+    have="$(lipo -archs "$BIN/$exe" | tr ' ' '\n' | sort | xargs)"
+    want="$(printf '%s\n' $ARCHS | sort | xargs)"
+    [[ "$have" == "$want" ]] || { echo "error: $exe has architectures '$have', expected '$want'" >&2; exit 1; }
+done
+echo "    architectures: $ARCHS"
 
 # --- 2. assemble -----------------------------------------------------------
 echo "==> assembling $APP"
@@ -84,7 +99,9 @@ plutil -lint "$APP/Contents/Info.plist" "$APP/Contents/Library/LaunchDaemons/$DA
 # the same inputs: the app module's sources, the compiler's constant values and the binary.
 echo "==> App Intents metadata"
 CONFIG_DIR="$([[ "$CONFIG" == debug ]] && echo Debug || echo Release)"
-CONSTS_DIR="$ROOT/.build/out/Intermediates.noindex/CleanMyMini.build/$CONFIG_DIR/CleanMyMini-p.build/Objects-normal/$(uname -m)"
+# The constant values are the same for every architecture: use the first one built.
+INTENTS_ARCH="${ARCHS%% *}"
+CONSTS_DIR="$ROOT/.build/out/Intermediates.noindex/CleanMyMini.build/$CONFIG_DIR/CleanMyMini-p.build/Objects-normal/$INTENTS_ARCH"
 INTENTS_TMP="$ROOT/build/appintents"
 rm -rf "$INTENTS_TMP"
 mkdir -p "$INTENTS_TMP"
@@ -104,7 +121,7 @@ xcrun appintentsmetadataprocessor \
     --platform-family macOS \
     --deployment-target 14.0 \
     --bundle-identifier "$APP_ID" \
-    --target-triple "$(uname -m)-apple-macos14.0" \
+    --target-triple "$INTENTS_ARCH-apple-macos14.0" \
     --binary-file "$APP/Contents/MacOS/CleanMyMini" \
     --source-file-list "$INTENTS_TMP/sources.txt" \
     --swift-const-vals-list "$INTENTS_TMP/constvalues.txt" \

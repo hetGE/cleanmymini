@@ -4,6 +4,7 @@ import CleanCore
 
 /// The "Cleaning log" window: the stages of one run on the left, the selected stage's log on the right.
 public struct LogWindowView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let state: AppState
     let model: LogWindowModel
     let actions: (any AppActions)?
@@ -178,7 +179,7 @@ public struct LogWindowView: View {
                 .scrollIndicators(.automatic)
                 .onChange(of: content.selected, initial: true) { _, selected in
                     guard let selected else { return }
-                    withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(selected, anchor: nil) }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { proxy.scrollTo(selected, anchor: nil) }
                 }
             }
         }
@@ -207,8 +208,10 @@ public struct LogWindowView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: CleanerRow<EmptyView>.icon(stage.cleaner))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text(stage.cleaner.title)
                     .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 if let preview {
                     let result = preview.results[stage.cleaner]
                     Text(Texts.previewStatusSentence(stage.status, result: result))
@@ -382,6 +385,7 @@ struct StageRow: View {
                 Spacer(minLength: 4)
                 glyph
                     .frame(width: 16, height: 16)
+                    .accessibilityHidden(true)      // a spinner here took the row's button role (0.9)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)

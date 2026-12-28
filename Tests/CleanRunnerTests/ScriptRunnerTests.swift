@@ -192,7 +192,7 @@ final class ScriptRunnerTests: XCTestCase {
         let orbPrune = await args(.orbstack, s)
         XCTAssertEqual(orbPrune, ["ARGS:--prune --yes"])
         let ai = await args(.appleAI, s)
-        XCTAssertEqual(ai, ["ARGS:--force"])
+        XCTAssertEqual(ai, ["ARGS:--force --user-only"])
     }
 
     func testAppleAIWithDaemonEnabledCallsAssets() async throws {
@@ -202,7 +202,7 @@ final class ScriptRunnerTests: XCTestCase {
         let r = await runner(root: root).run(.appleAI, settings: Settings()) { c.add($0) }
         XCTAssertEqual(r.outcome, .success)
         XCTAssertEqual(root.recorded, ["assets dryRun=false"])
-        XCTAssertEqual(c.lines.first, "ARGS:--force")
+        XCTAssertEqual(c.lines.first, "ARGS:--force --user-only")
         XCTAssertTrue(c.lines.contains("assets line 1") && c.lines.contains("assets line 2"))
     }
 
@@ -380,8 +380,10 @@ final class EmbeddedScriptTests: XCTestCase {
     func testOrbScriptAdvertisesPrune() throws {
         let text = try String(contentsOf: Self.embeddedDir.appendingPathComponent("clean_orb.sh"), encoding: .utf8)
         XCTAssertTrue(text.contains("-p|--prune)   PRUNE=1 ;;"))
-        XCTAssertTrue(text.contains(#"run "$DOCKER" system prune -af"#))
-        XCTAssertTrue(text.contains(#"run "$DOCKER" builder prune -af"#))
+        // Always at OrbStack's own engine, never the current docker context (0.9).
+        XCTAssertTrue(text.contains(#"run "$DOCKER" --host "unix://$ORB_SOCKET" system prune -af"#))
+        XCTAssertTrue(text.contains(#"run "$DOCKER" --host "unix://$ORB_SOCKET" builder prune -af"#))
+        XCTAssertFalse(text.contains(#"run "$DOCKER" system"#))
         XCTAssertFalse(text.contains("volume prune"))
     }
 }

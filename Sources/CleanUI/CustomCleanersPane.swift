@@ -236,6 +236,7 @@ struct CustomCleanersPane: View {
             Image(systemName: c.kind == .emptyFolder ? "folder.badge.minus" : "terminal")
                 .foregroundStyle(.secondary)
                 .frame(width: 20)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(c.name).font(.callout.weight(.medium)).lineLimit(1)
                 Text(Texts.customRowDetail(c, minimum: state.settings.minimum(c.id)))
@@ -249,7 +250,7 @@ struct CustomCleanersPane: View {
             if c.kind == .command && !c.ranByHand {
                 Text("not run by hand yet")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.warningText)
                     .help(Texts.notRunByHandHelp)
             }
             Toggle(c.name, isOn: isOn)
@@ -406,6 +407,7 @@ struct CustomCleanerEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(isNew ? "New cleaner" : "Edit cleaner")
                 .font(.headline)
+                .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
             Form {
@@ -595,6 +597,7 @@ struct RecipeImportSheet: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: c.kind == .emptyFolder ? "folder.badge.minus" : "terminal").foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text(c.name).font(.callout.weight(.semibold))
                 Text(c.kind.title).font(.caption).foregroundStyle(.secondary)
             }
@@ -735,6 +738,7 @@ struct MinimumsSheet: View {
                     ForEach(ids) { id in
                         HStack(spacing: 8) {
                             Image(systemName: CleanerRow<EmptyView>.icon(id)).foregroundStyle(.secondary).frame(width: 20)
+                                .accessibilityHidden(true)
                             Text(id.title).lineLimit(1)
                             Spacer()
                             if let est = state.estimates[id] {

@@ -78,7 +78,8 @@ if [[ "$PUBLISH" == 1 ]]; then
     if [[ "$CHANGES_PLIST" == 1 ]]; then
         die "--publish with a new --version/--build: run once without --publish, commit and push the Info.plist change, then publish"
     fi
-    [[ -z "$(git status --porcelain)" ]] || die "the working tree has uncommitted changes"
+    # The Homebrew cask is rewritten by every build below (step 6b); a change to it alone is fine.
+    [[ -z "$(git status --porcelain | grep -v ' packaging/homebrew/cleanmymini.rb$')" ]] || die "the working tree has uncommitted changes"
     git fetch --quiet origin
     [[ -n "$(git branch -r --contains HEAD)" ]] || die "HEAD ($(git rev-parse --short HEAD)) is not pushed to origin"
     if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || [[ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]]; then
@@ -291,6 +292,26 @@ printf '    $ (cd %q && shasum -a 256 %q > %q)\n' "$OUT" "$NAME.zip" "$NAME.zip.
 if [[ "$DRY_RUN" == 0 ]]; then
     (cd "$OUT" && shasum -a 256 "$NAME.zip" >"$NAME.zip.sha256")
     sed 's/^/    /' "$SHA"
+fi
+
+# --- 6b. Homebrew cask -------------------------------------------------------
+# packaging/homebrew/cleanmymini.rb always names the latest notarised zip: its version and checksum
+# are rewritten here (commit the change with the release; the cask is submitted once the repository
+# is public, see docs/RELEASE-CHECKLIST.md). An -unnotarized zip never goes into the cask.
+CASK="$ROOT/packaging/homebrew/cleanmymini.rb"
+if [[ -f "$CASK" && "$UNNOTARIZED" == 0 ]]; then
+    step "updating $CASK"
+    if [[ "$DRY_RUN" == 0 ]]; then
+        CASK_SHA="$(cut -d' ' -f1 "$SHA")"
+        [[ "$CASK_SHA" =~ ^[0-9a-f]{64}$ ]] || die "unexpected checksum in $SHA"
+        sed -i '' -E -e "s/^  version \"[^\"]*\"/  version \"$VERSION\"/" \
+            -e "s/^  sha256 \"[^\"]*\"/  sha256 \"$CASK_SHA\"/" "$CASK"
+        grep -q "^  version \"$VERSION\"$" "$CASK" && grep -q "^  sha256 \"$CASK_SHA\"$" "$CASK" ||
+            die "could not update $CASK"
+        echo "    version $VERSION, sha256 $CASK_SHA (commit this change)"
+    else
+        echo "    would set version $VERSION and the zip's sha256"
+    fi
 fi
 
 # --- 7. release notes ------------------------------------------------------

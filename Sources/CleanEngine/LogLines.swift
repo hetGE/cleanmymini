@@ -113,12 +113,5 @@ public enum LogLines {
     }
 
     /// Same units as the interface's `Format.bytes`: "2.1 GB", "240 MB", "12 KB", "0 MB".
-    public static func bytes(_ bytes: Int64) -> String {
-        let b = Double(max(0, bytes))
-        if b == 0 { return "0 MB" }
-        if b < 1_048_576 { return String(format: "%.0f KB", max(1, (b / 1_024).rounded())) }
-        let mb = (b / 1_048_576).rounded()
-        if mb >= 1024 { return String(format: "%.1f GB", b / 1_073_741_824) }
-        return String(format: "%.0f MB", mb)
-    }
+    public static func bytes(_ bytes: Int64) -> String { ByteSize.text(bytes) }
 }

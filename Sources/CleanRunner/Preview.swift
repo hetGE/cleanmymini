@@ -139,7 +139,7 @@ extension ScriptRunner {
                 return user
             case .success(let r):
                 for line in r.output.split(separator: "\n").map(String.init) where !line.isEmpty { onOutput(line) }
-                onOutput("Model bundles a clean would remove: \(LogBytes.binary(r.bytes))")
+                onOutput("Model bundles a clean would remove: \(LogBytes.human(r.bytes))")
                 guard user.outcome == .success else { return user }
                 var combined = user
                 combined.bytes = (user.bytes ?? 0) + max(0, r.bytes)
@@ -337,10 +337,10 @@ extension ScriptRunner {
 }
 
 extension LogBytes {
-    /// Binary units, as the rest of the app shows sizes: "4.2 GB", "240 MB".
-    static func binary(_ bytes: Int64) -> String {
+    /// Decimal units, as the rest of the app shows sizes (`ByteSize`): "4.2 GB", "240 MB".
+    static func human(_ bytes: Int64) -> String {
         let b = Double(max(0, bytes))
-        if b >= 1_073_741_824 { return String(format: "%.1f GB", b / 1_073_741_824) }
-        return String(format: "%.0f MB", b / 1_048_576)
+        if b >= ByteSize.gb { return String(format: "%.1f GB", b / ByteSize.gb) }
+        return String(format: "%.0f MB", b / ByteSize.mb)
     }
 }

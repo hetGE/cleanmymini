@@ -148,6 +148,12 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Ask GitHub once a day whether a newer version is out. On by default.
     public var checkForUpdates: Bool = true
 
+    /// Not shown: what this version could not read in the stored blob, written back unchanged on
+    /// every save so a later version's settings survive a trip back to this one. Keys this
+    /// version does not know, and custom cleaners it cannot read (written after the others).
+    public var unknownKeys: [String: JSONValue] = [:]
+    public var unreadableCustomCleaners: [JSONValue] = []
+
     public init() {}
 
     enum CodingKeys: String, CodingKey {
@@ -175,7 +181,9 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(cleaningReviewed, forKey: .cleaningReviewed)
         try c.encode(trashMinAgeDays, forKey: .trashMinAgeDays)
         try c.encode(newCleanersNotice, forKey: .newCleanersNotice)
-        try c.encode(customCleaners, forKey: .customCleaners)
+        var customs = c.nestedUnkeyedContainer(forKey: .customCleaners)
+        for custom in customCleaners { try customs.encode(custom) }
+        for raw in unreadableCustomCleaners { try customs.encode(raw) }
         try c.encode(minimumBytes, forKey: .minimumBytes)
         try c.encode(xcodeKeepDerivedDays, forKey: .xcodeKeepDerivedDays)
         try c.encode(brewPruneDays, forKey: .brewPruneDays)
@@ -184,6 +192,10 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(schedule, forKey: .schedule)
         try c.encodeIfPresent(scheduleLastSlot, forKey: .scheduleLastSlot)
         try c.encode(checkForUpdates, forKey: .checkForUpdates)
+        if !unknownKeys.isEmpty {
+            var extra = encoder.container(keyedBy: AnyCodingKey.self)
+            for (k, v) in unknownKeys where CodingKeys(stringValue: k) == nil { try extra.encode(v, forKey: AnyCodingKey(k)) }
+        }
     }
 
     /// The minimum of a cleaner (bytes), nil when it always runs.
@@ -221,7 +233,9 @@ public struct Settings: Codable, Equatable, Sendable {
         cleaningReviewed = try c.decodeIfPresent(Bool.self, forKey: .cleaningReviewed) ?? d.cleaningReviewed
         trashMinAgeDays = try c.decodeIfPresent(Int.self, forKey: .trashMinAgeDays) ?? d.trashMinAgeDays
         // 0.5. One unreadable custom cleaner (a later version's kind) does not lose the others.
-        customCleaners = (try? c.decodeIfPresent([LossyCustom].self, forKey: .customCleaners))?.compactMap(\.value) ?? []
+        let customs = (try? c.decodeIfPresent([LossyCustom].self, forKey: .customCleaners)) ?? []
+        customCleaners = customs.compactMap(\.value)
+        unreadableCustomCleaners = customs.compactMap(\.raw)
         minimumBytes = (try? c.decodeIfPresent([String: Int64].self, forKey: .minimumBytes)) ?? [:]
         xcodeKeepDerivedDays = (try? c.decodeIfPresent(Int.self, forKey: .xcodeKeepDerivedDays)) ?? d.xcodeKeepDerivedDays
         brewPruneDays = (try? c.decodeIfPresent(Int.self, forKey: .brewPruneDays)) ?? d.brewPruneDays
@@ -246,12 +260,22 @@ public struct Settings: Codable, Equatable, Sendable {
         notice.formUnion(added.filter { !$0.onForExistingInstalls && $0.announceToExistingInstalls }.map(\.id))
         newCleanersNotice = notice
         knownCleaners = Set(CleanerRegistry.builtIn.map(\.id))
+        let all = try decoder.container(keyedBy: AnyCodingKey.self)
+        var unknown: [String: JSONValue] = [:]
+        for k in all.allKeys where CodingKeys(stringValue: k.stringValue) == nil {
+            if let v = try? all.decode(JSONValue.self, forKey: k) { unknown[k.stringValue] = v }
+        }
+        unknownKeys = unknown
     }
 
-    /// Decodes one custom cleaner, or nil when it cannot be read.
+    /// Decodes one custom cleaner; one that cannot be read is kept as it was (when it has an id).
     private struct LossyCustom: Decodable {
         var value: CustomCleaner?
-        init(from decoder: Decoder) throws { value = try? CustomCleaner(from: decoder) }
+        var raw: JSONValue?
+        init(from decoder: Decoder) throws {
+            value = try? CustomCleaner(from: decoder)
+            if value == nil, let r = try? JSONValue(from: decoder), case .object(let o) = r, case .string? = o["id"] { raw = r }
+        }
     }
 
     /// Unknown names are kept (a newer version's or a user-defined cleaner); they simply never run
@@ -277,10 +301,13 @@ public protocol SettingsStoring: Sendable {
     /// Whether a settings value was ever saved (false on a fresh install, and for an older version's
     /// user who never changed a setting).
     var hasSavedSettings: Bool { get }
+    /// Writes again a save that did not reach the disk (it was full). Called after each clean.
+    func retryPendingSave()
 }
 
 extension SettingsStoring {
     public var hasSavedSettings: Bool { true }
+    public func retryPendingSave() {}
 }
 
 // MARK: - Disk
@@ -289,7 +316,7 @@ public struct DiskReading: Equatable, Sendable {
     public var freeBytes: Int64      // real free space as `df` reports it (not Finder's purgeable-inclusive figure)
     public var totalBytes: Int64
     public init(freeBytes: Int64, totalBytes: Int64) { self.freeBytes = freeBytes; self.totalBytes = totalBytes }
-    public var freeGB: Double { Double(freeBytes) / 1_073_741_824 }
+    public var freeGB: Double { ByteSize.gigabytes(freeBytes) }   // decimal, as Finder
 }
 
 public protocol DiskSpaceReading: Sendable {

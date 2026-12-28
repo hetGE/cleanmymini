@@ -232,7 +232,7 @@ struct CommandLineToolSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             if case .installed(let installed, let onPath) = tool.status {
                 Label("Installed in \(tool.display(installed)).", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.freedText)
                 if !onPath { pathHint(installed) }
             } else if let dir {
                 Text("Creates a link named cleanmymini in \(tool.display(dir)). No administrator password is needed.")

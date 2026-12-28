@@ -76,7 +76,7 @@ struct TrendBox: View {
                 Text(Texts.trendTitle)
                 Spacer(minLength: 6)
                 if let total = Texts.totalsCaption(state.totals) {
-                    Text(total).foregroundStyle(.green)
+                    Text(total).foregroundStyle(Color.freedText)
                 }
             }
             .font(.caption)
@@ -90,8 +90,9 @@ struct TrendBox: View {
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Texts.trendAccessibility(points, now: state.disk?.freeBytes))
-        .accessibilityValue(Texts.totalsLine(state.totals) ?? "")
+        // One label with the total too: a value on this element never reached VoiceOver (0.9).
+        .accessibilityLabel([Texts.trendAccessibility(points, now: state.disk?.freeBytes), Texts.totalsLine(state.totals)]
+            .compactMap { $0 }.joined(separator: " "))
     }
 
     /// Shown once there are two readings to draw a line between.

@@ -93,6 +93,7 @@ extension Coordinator {
     /// - minimums, the target and Stop work as in the app; the cooldown does not block it, and a
     ///   cooldown or snooze in progress is kept afterwards.
     public func remoteClean(_ request: RemoteCleanRequest,
+                            abandoned: @escaping () -> Bool = { false },
                             observer: ((RunEvent) -> Void)? = nil) async -> Result<RemoteCleanOutcome, RemoteRefusal> {
         if let why = busyDescription { return .failure(.appBusy(why)) }
         guard state.settings.cleaningReviewed else { return .failure(.notReviewed) }
@@ -100,6 +101,7 @@ extension Coordinator {
         remoteStarting = true
         remoteStopRequested = false
         defer { remoteStarting = false }
+        await settleEstimates()
         await refreshAvailability()
         // Early answers (unknown, off, not here) before probing anything.
         if case .failure(let refusal) = remotePlan(request) { runInProgress = false; return .failure(refusal) }
@@ -128,7 +130,8 @@ extension Coordinator {
                 let step = min(Self.remoteWaitStep, total - waited)
                 await clock.sleep(seconds: step)
                 waited += step
-                if remoteStopRequested { remoteWaiting = false; return .failure(.stoppedWhileWaiting) }
+                // `stop`, or the command that asked went away (nobody is waiting for this clean).
+                if remoteStopRequested || abandoned() || Task.isCancelled { remoteWaiting = false; return .failure(.stoppedWhileWaiting) }
                 if runInProgress || isBusy {
                     remoteWaiting = false
                     return .failure(.appBusy(busyDescription ?? "the app started a clean"))
@@ -142,11 +145,12 @@ extension Coordinator {
             runInProgress = true
             // The app was usable while this waited: look again at what is here and what the
             // settings say now, and probe once more.
+            await settleEstimates()
             await refreshAvailability()
             report = await probe.probe()
             dropStepsLeftToMole(&report)
             guard state.settings.cleaningReviewed else { runInProgress = false; return .failure(.notReviewed) }
-            if remoteStopRequested { runInProgress = false; return .failure(.stoppedWhileWaiting) }
+            if remoteStopRequested || abandoned() || Task.isCancelled { runInProgress = false; return .failure(.stoppedWhileWaiting) }
             switch remotePlan(request) {
             case .failure(let refusal): runInProgress = false; return .failure(refusal)
             case .success(let p): plan = p
@@ -288,8 +292,19 @@ extension Coordinator {
         return reading
     }
 
+    /// Whether an update may swap the app and quit now: nothing cleans, asks, previews, starts or
+    /// waits for busy tools (a command-line or Shortcuts clean included).
+    /// (The update's own hold does not count: the updater asks this to know when to go on.)
+    public var isIdleForUpdate: Bool { activityDescription == nil }
+
     /// Why a remote request cannot start now, or nil.
     var busyDescription: String? {
+        if holdForUpdate { return "CleanMyMini is installing an update" }
+        return activityDescription
+    }
+
+    /// What the app is doing that a remote request or an update must wait for, or nil.
+    private var activityDescription: String? {
         if remoteWaiting { return "another clean from the command line is waiting for busy tools" }
         if state.previewInProgress { return "a preview is running" }
         switch state.phase {

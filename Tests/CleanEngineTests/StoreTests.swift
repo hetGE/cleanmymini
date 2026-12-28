@@ -28,14 +28,16 @@ final class StoreTests: XCTestCase {
     func testSettingsCorruptAndPartial() {
         let d = freshDefaults()
         let store = UserDefaultsSettingsStore(defaults: d)
+        // Unreadable: an existing install's defaults (the cleaners of 0.4 and later off, announced).
         d.set(Data("not json".utf8), forKey: UserDefaultsSettingsStore.defaultKey)
-        XCTAssertEqual(store.load(), Settings())
+        XCTAssertEqual(store.load(), UserDefaultsSettingsStore.unreadableFallback())
         d.set("a string", forKey: UserDefaultsSettingsStore.defaultKey)
-        XCTAssertEqual(store.load(), Settings())
+        XCTAssertEqual(store.load(), UserDefaultsSettingsStore.unreadableFallback())
         // Partial blob from an older version, with one bad value: known good keys survive.
         d.set(Data(#"{"thresholdGB": 3, "orbMode": "bogus", "stopAtTargetGB": 9, "unknown": 1}"#.utf8),
               forKey: UserDefaultsSettingsStore.defaultKey)
         var expected = Settings(); expected.thresholdGB = 3; expected.stopAtTargetGB = 9
+        expected.unknownKeys = ["unknown": .int(1)]   // a later version's key: kept, written back
         expected.applyUpgradeDefaults()          // a blob from before 0.4: its new cleaners stay off
         XCTAssertEqual(store.load(), expected)
     }

@@ -3,7 +3,7 @@ import CleanCore
 @testable import CleanUI
 
 final class MoleTextsTests: XCTestCase {
-    let gb: Int64 = 1_073_741_824
+    let gb: Int64 = 1_000_000_000   // decimal, as the app shows sizes (0.9)
     let utc = TimeZone(identifier: "UTC")!
 
     func testNamesAndConsequence() {
@@ -27,10 +27,10 @@ final class MoleTextsTests: XCTestCase {
     func testEstimateIsALowerBound() {
         XCTAssertTrue(Texts.estimateIsLowerBound(.mole))
         XCTAssertFalse(Texts.estimateIsLowerBound(.pnpm))
-        let est: Int64 = 783_100_000           // Mole's 783.1MB is 747 MiB
+        let est: Int64 = 783_100_000           // Mole's 783.1MB reads 783 MB (decimal units, as Mole counts, 0.9)
         XCTAssertEqual(Texts.rowTrailing(status: .idle, estimate: est, mode: .monitoring, estimateIsLowerBound: true),
-                       RowTrailing("747 MB+", .secondary))
-        XCTAssertEqual(Texts.rowTrailing(status: .idle, estimate: est, mode: .monitoring), RowTrailing("747 MB", .secondary))
+                       RowTrailing("783 MB+", .secondary))
+        XCTAssertEqual(Texts.rowTrailing(status: .idle, estimate: est, mode: .monitoring), RowTrailing("783 MB", .secondary))
         XCTAssertEqual(Texts.rowTrailing(status: .idle, estimate: nil, mode: .monitoring, estimateIsLowerBound: true),
                        RowTrailing("—", .secondary))
         XCTAssertEqual(Texts.rowTrailing(status: .idle, estimate: 0, mode: .monitoring, estimateIsLowerBound: true),
@@ -57,7 +57,7 @@ final class MoleTextsTests: XCTestCase {
     }
 
     func testToolFigure() {
-        XCTAssertEqual(Texts.freedWithToolReport(.mole, freed: Int64(1.4 * Double(gb)), reported: 1_288_490_189),
+        XCTAssertEqual(Texts.freedWithToolReport(.mole, freed: Int64(1.4 * Double(gb)), reported: 1_200_000_000),
                        "freed 1.4 GB · Mole reports 1.2 GB")
         XCTAssertEqual(Texts.freedWithToolReport(.mole, freed: Int64(1.4 * Double(gb)), reported: Int64(1.4 * Double(gb))), "freed 1.4 GB")
         XCTAssertEqual(Texts.freedWithToolReport(.mole, freed: 5, reported: nil), "freed 1 KB")
@@ -69,7 +69,7 @@ final class MoleTextsTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_798_382_103)
         var log = CleanerLog(cleaner: .mole, runID: UUID(), trigger: .manual, startedAt: start)
         log.finishedAt = start.addingTimeInterval(95); log.outcome = .success; log.freedBytes = Int64(1.4 * Double(gb))
-        XCTAssertEqual(Texts.logMeta(log, toolReportedBytes: 1_288_490_189, timeZone: utc),
+        XCTAssertEqual(Texts.logMeta(log, toolReportedBytes: 1_200_000_000, timeZone: utc),
                        "Started 27 Dec, 14:35:03 · 1 min 35 s · freed 1.4 GB · Mole reports 1.2 GB")
         XCTAssertEqual(Texts.logMeta(log, timeZone: utc), "Started 27 Dec, 14:35:03 · 1 min 35 s · freed 1.4 GB")
     }

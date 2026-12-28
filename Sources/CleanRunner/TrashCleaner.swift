@@ -81,6 +81,9 @@ public struct TrashSweeper: Sendable {
     }
 
     public func scan() throws -> Scan {
+        // The Trash folder itself must be a real folder: a link in its place is never followed.
+        var lst = stat()
+        if lstat(trash, &lst) == 0, (lst.st_mode & S_IFMT) != S_IFDIR { throw ScanError.unreadable(trash) }
         let names: [String]
         do {
             names = try FileManager.default.contentsOfDirectory(atPath: trash)
@@ -111,6 +114,15 @@ public struct TrashSweeper: Sendable {
     public func remove(_ items: [Item], onOutput: @Sendable (String) -> Void) -> [String] {
         let limit = cutoff
         var failed: [String] = []
+        // Everything below works relative to the Trash folder opened without following a link.
+        let fd = open(trash, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            onOutput("    kept everything: \(trash) is not a real folder")
+            return items.map(\.name)
+        }
+        defer { close(fd) }
+        var fst = stat()
+        guard fstat(fd, &fst) == 0 else { return items.map(\.name) }
         for item in items {
             // Checked again right before: still in this folder, still old enough.
             guard (item.path as NSString).deletingLastPathComponent == trash,
@@ -119,12 +131,11 @@ public struct TrashSweeper: Sendable {
                 onOutput("    kept (changed since the listing): \(item.name)")
                 continue
             }
-            do {
-                // removeItem deletes a symbolic link itself, never what it points to.
-                try FileManager.default.removeItem(atPath: item.path)
+            // A link is removed as a link; a folder is emptied fd-relative, never leaving the volume.
+            if CustomFolderSweeper.removeEntry(fd, item.name, device: fst.st_dev) {
                 onOutput("    removed \(TrashSweeper.size(item.bytes))  \(item.name)")
-            } catch {
-                onOutput("    could not remove \(item.name): \(error.localizedDescription)")
+            } else {
+                onOutput("    could not remove \(item.name): \(String(cString: strerror(errno)))")
                 failed.append(item.name)
             }
         }
@@ -133,8 +144,8 @@ public struct TrashSweeper: Sendable {
 
     static func size(_ bytes: Int64) -> String {
         let b = Double(max(0, bytes))
-        if b >= 1_073_741_824 { return String(format: "%7.1f GB", b / 1_073_741_824) }
-        return String(format: "%7.1f MB", b / 1_048_576)
+        if b >= ByteSize.gb { return String(format: "%7.1f GB", b / ByteSize.gb) }
+        return String(format: "%7.1f MB", b / ByteSize.mb)
     }
 
     static func day(_ date: Date) -> String {
@@ -175,10 +186,10 @@ extension ScriptRunner {
             if scan.old.count > 40 { onOutput("  … and \(scan.old.count - 40) more") }
         }
         if scan.keptCount > 0 {
-            onOutput("Kept: \(scan.keptCount) newer item\(scan.keptCount == 1 ? "" : "s") (\(LogBytes.binary(scan.keptBytes))).")
+            onOutput("Kept: \(scan.keptCount) newer item\(scan.keptCount == 1 ? "" : "s") (\(LogBytes.human(scan.keptBytes))).")
         }
         let kb = scan.oldBytes / 1024
-        onOutput("Would free: about \(LogBytes.binary(scan.oldBytes)) (\(kb) KB)")
+        onOutput("Would free: about \(LogBytes.human(scan.oldBytes)) (\(kb) KB)")
         return PreviewResult(cleaner: .trash, outcome: .success, bytes: scan.oldBytes)
     }
 

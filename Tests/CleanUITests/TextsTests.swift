@@ -3,8 +3,8 @@ import CleanCore
 @testable import CleanUI
 
 final class TextsTests: XCTestCase {
-    let gb: Int64 = 1_073_741_824
-    let mb: Int64 = 1_048_576
+    let gb: Int64 = 1_000_000_000   // decimal, as the app shows sizes (0.9)
+    let mb: Int64 = 1_000_000
     let utc = TimeZone(identifier: "UTC")!
 
     func orbBusy() -> ActivityReport {
@@ -83,6 +83,7 @@ final class TextsTests: XCTestCase {
         XCTAssertEqual(Texts.skipLabel([.orbstack, .pnpm]), "Skip pnpm and OrbStack")
         // Three names do not fit next to "Clean everything" at 340 pt.
         XCTAssertEqual(Texts.skipLabel([.orbstack, .pnpm, .appleAI]), "Skip the 3 busy")
+        XCTAssertEqual(Texts.skipLabel([.pnpm, CleanerID("custom-0123abcd")]).count <= 26, true)
         XCTAssertEqual(Texts.skipLabel([.orbstack, .pnpm, .mole]), "Skip the 3 busy")
         XCTAssertEqual(Texts.skipLabel([.mole]), "Skip Mole")
         XCTAssertEqual(Texts.skipLabel([.orbstack, .mole]), "Skip OrbStack and Mole")

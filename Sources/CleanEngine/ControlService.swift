@@ -99,7 +99,8 @@ public final class ControlService {
         }
         let remote = RemoteCleanRequest(cleaners: ids(request.cleaners), busy: busy,
                                         forceOrbStackReset: request.forceOrbStackReset ?? false, trigger: trigger)
-        let outcome = await coordinator.remoteClean(remote) { event in
+        let watch = ControlClientWatch.current
+        let outcome = await coordinator.remoteClean(remote, abandoned: { watch?.isGone ?? false }) { event in
             Self.forward(event, preview: false, emit: emit)
         }
         switch outcome {

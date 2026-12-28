@@ -9,6 +9,12 @@ import CleanCore
 public final class PopoverUIState {
     /// The inline "Delete all OrbStack data?" confirmation is showing.
     public var confirmingOrb = false
+    /// The tallest the panel may be: the screen's visible height under the menu bar (0.9). With
+    /// more rows than fit, the cleaner rows scroll so the buttons below them stay on screen.
+    public var maxHeight: CGFloat = .infinity
+    /// The height the cleaner rows may take (set by the menu bar controller from `maxHeight`);
+    /// nil: as tall as they are.
+    public var rowsRoom: CGFloat? = nil
     public init(confirmingOrb: Bool = false) { self.confirmingOrb = confirmingOrb }
     public func popoverClosed() { confirmingOrb = false }
 }
@@ -56,6 +62,7 @@ public struct PopoverView: View {
     }
 
     private var mode: PopoverMode { PopoverMode.of(state.phase) }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Rows to show: cleaners that cannot run here (Mole not installed) are hidden.
     private var visible: [CleanerID] { Texts.visibleCleaners(state.unavailable) }
     private var level: DiskLevel { DiskLevel.of(state.disk, settings: state.settings) }
@@ -70,6 +77,22 @@ public struct PopoverView: View {
     /// Rows a scrolling list shows: the half row says there is more.
     static let scrollingRows: CGFloat = 13.5
 
+    /// The rows' box height when they scroll, or nil when they show in full: beyond `maxRows`, or
+    /// (0.9) when compact rows would need more than `room` (the screen's height allows).
+    static func scrollHeight(rows: Int, room: CGFloat?) -> CGFloat? {
+        let rowHeight = CleanerRow<EmptyView>.compactHeight + 1
+        let byCount = scrollingRows * rowHeight
+        if let room, rows > compactAbove, CGFloat(rows) * rowHeight > room + 0.5 {
+            return min(byCount, max(4 * rowHeight, room))
+        }
+        return rows > maxRows ? byCount : nil
+    }
+
+    /// The rows' box height as shown (full or scrolling); compact rows only.
+    static func rowsBoxHeight(rows: Int, room: CGFloat?) -> CGFloat {
+        scrollHeight(rows: rows, room: room) ?? CGFloat(rows) * (CleanerRow<EmptyView>.compactHeight + 1)
+    }
+
     /// The cleaner rows in their rounded box; with more than `maxRows` they scroll, following the
     /// running step during a clean.
     @ViewBuilder
@@ -81,18 +104,20 @@ public struct PopoverView: View {
                 if id != ids.last { Divider().padding(.leading, 30) }
             }
         }
-        if ids.count > Self.maxRows {
+        if let height = Self.scrollHeight(rows: ids.count, room: ui.rowsRoom) {
             ScrollViewReader { proxy in
                 ScrollView {
                     rows
                 }
                 .scrollIndicators(.visible)
-                .frame(height: Self.scrollingRows * (CleanerRow<EmptyView>.compactHeight + 1))
+                .frame(height: height)
                 .onChange(of: current) { _, id in
-                    if let id { withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } }
+                    if let id { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) } }
                 }
             }
             .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(ids.count) cleaners")
         } else {
             rows.background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
         }
@@ -153,7 +178,7 @@ public struct PopoverView: View {
                     Text("+\(Format.bytes(state.freedThisRun)) so far")
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
-                        .foregroundStyle(.green)
+                        .foregroundStyle(Color.freedText)
                 } else if let disk = state.disk {
                     Text("of \(Format.capacity(disk.totalBytes))")
                         .font(.callout)
@@ -226,9 +251,10 @@ public struct PopoverView: View {
         }
 
         HStack(spacing: 8) {
+            // No Return shortcut (0.9): the panel is key as soon as it opens, so a stray Return
+            // would start a clean (an OrbStack full reset included).
             Button("Clean all now") { actions.cleanAllNow() }
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
                 .disabled(state.previewInProgress)
             Button(state.previewInProgress ? Texts.previewingButton : Texts.previewButton) { actions.preview(nil) }
                 .help(Texts.previewHelp)
@@ -300,6 +326,7 @@ public struct PopoverView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Run \(id.title) now")
+                .accessibilityLabel("Run \(id.title) now")
                 .disabled(!enabled || state.previewInProgress)
             }
         }
@@ -323,6 +350,7 @@ public struct PopoverView: View {
             .controlSize(.small)
             Button("Cancel") { ui.confirmingOrb = false }
                 .controlSize(.small)
+                .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
@@ -334,7 +362,8 @@ public struct PopoverView: View {
         VStack(alignment: .leading, spacing: 4) {
             Label(Texts.bannerTitle(report, scheduled: state.askingFor == .scheduled), systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(.orange)
+                .foregroundStyle(Color.warningText)
+                .accessibilityAddTraits(.isHeader)
             ForEach(Texts.bannerLines(report, orbMode: state.settings.orbMode), id: \.self) { line in
                 Text(line)
                     .font(.callout)
@@ -457,6 +486,7 @@ struct CleanerRow<Accessory: View>: View {
             Image(systemName: Self.icon(id))
                 .foregroundStyle(.secondary)
                 .frame(width: 20)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(id.title).font(.callout.weight(.medium))
                     .help(compact ? (subtitle ?? id.subtitle) : "")
@@ -495,9 +525,9 @@ struct CleanerRow<Accessory: View>: View {
         switch style {
         case .plain: .primary
         case .secondary: .secondary
-        case .success: .green
+        case .success: .freedText
         case .running: .accentColor
-        case .warning: .orange
+        case .warning: .warningText
         case .failure: .red
         }
     }
@@ -533,7 +563,7 @@ struct Notice<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage).foregroundStyle(tint)
+            Image(systemName: systemImage).foregroundStyle(tint).accessibilityHidden(true)
             Text(text)
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)

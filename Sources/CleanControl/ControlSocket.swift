@@ -327,12 +327,44 @@ public final class ControlServer: @unchecked Sendable {
             return
         }
         let handler = self.handler
+        let watch = ControlClientWatch()
+        let done = DispatchSemaphore(value: 0)
         Task {
-            let reply = await handler(request) { event in connection.send(event) }
+            let reply = await ControlClientWatch.$current.withValue(watch) {
+                await handler(request) { event in connection.send(event) }
+            }
             for e in reply.closingEvents { connection.send(e) }
-            finish()
+            done.signal()
         }
+        // While the request runs, notice the client leaving (Ctrl-C, a killed script): the handler
+        // can then give up a wait nobody is waiting for. A run that started goes on.
+        var gone = false
+        while done.wait(timeout: .now() + 0.25) == .timedOut {
+            guard !gone else { continue }
+            var pfd = pollfd(fd: connection.fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&pfd, 1, 0) > 0 else { continue }
+            var byte: UInt8 = 0
+            let n = recv(connection.fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+            if n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                gone = true
+                watch.markGone()
+            } else if n > 0 {
+                _ = recv(connection.fd, &byte, 1, MSG_DONTWAIT)    // stray bytes after the request
+            }
+        }
+        finish()
     }
+}
+
+/// Whether the client of the request being handled is still connected (a task-local, set by
+/// `ControlServer` around its handler).
+public final class ControlClientWatch: @unchecked Sendable {
+    @TaskLocal public static var current: ControlClientWatch?
+    private let lock = NSLock()
+    private var gone = false
+    public init() {}
+    public var isGone: Bool { lock.lock(); defer { lock.unlock() }; return gone }
+    func markGone() { lock.lock(); gone = true; lock.unlock() }
 }
 
 /// The app's writing end of one connection. Writes are queued in order; after the first failed
@@ -423,8 +455,10 @@ public final class ControlClient {
     /// Sends `request` and hands every event to `onEvent` until "end"; returns the exit code.
     /// The connection closing before "end" throws `.closed`.
     public func run(_ request: ControlRequest, onEvent: (ControlEvent) -> Void) throws -> ControlExit {
-        try send(request)
-        setEventTimeout(0)
+        // The app may have answered and closed already (too many connections: "busy"); what it
+        // sent is still there to read, so a failed send is not the end.
+        let sent = SocketIO.writeAll(fd, ControlProtocol.line(request))
+        setEventTimeout(sent ? 0 : 2)
         while let e = try next() {
             onEvent(e)
             if e.type == .end { return ControlExit(rawValue: e.exit ?? 1) ?? .error }

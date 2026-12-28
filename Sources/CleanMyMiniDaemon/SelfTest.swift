@@ -39,6 +39,8 @@ enum SelfTest {
             let c = PathRules.classifyRemovalErrors(sample)
             print("CLASSIFY \(i) protection=\(c.onlyProtection) reasons=\(c.reasons.joined(separator: "|"))")
         }
+        let lsof = "p120\nn/tmp/CurrentBackgroundProcessingDB.BGSQL\np121\nn\(PathRules.powerlogDB)\np122\nn/var/db/powerlog/Library/PerfPowerTelemetry/BackgroundProcessing/CurrentBackgroundProcessingDB.BGSQL-wal\np1\nn\(PathRules.powerlogDB)\n"
+        print("HOLDERS " + PathRules.powerlogHolders(lsofFields: lsof, ownPID: 999).sorted().map(String.init).joined(separator: ","))
         print("SUMMARY " + AppleAIAssetsTask.summary(removedCount: 14, removedBytes: 585_441_280, protectedCount: 4,
                                                     protectedReasons: ["Read-only file system"], failedCount: 0, failedReasons: []))
         let reply = AppleAIAssetsTask.run(dryRun: true, root: root)

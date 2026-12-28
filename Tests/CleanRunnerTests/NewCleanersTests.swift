@@ -51,7 +51,7 @@ final class NewCleanerRunnerTests: XCTestCase {
         for active in [false, true] {
             XCTAssertEqual(ScriptRunner.userScriptArguments(.pnpm, settings: s, moleActive: active), ["--all", "--yes"])
             XCTAssertEqual(ScriptRunner.userScriptArguments(.orbstack, settings: s, moleActive: active), ["--prune", "--yes"])
-            XCTAssertEqual(ScriptRunner.userScriptArguments(.appleAI, settings: s, moleActive: active), ["--force"])
+            XCTAssertEqual(ScriptRunner.userScriptArguments(.appleAI, settings: s, moleActive: active), ["--force", "--user-only"])
         }
         for c in CleanerID.allCases {
             for active in [false, true] {

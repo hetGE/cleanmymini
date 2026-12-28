@@ -83,7 +83,8 @@ brew_kb() {
     printf "%d\n", n * m
   }'
 }
-human() { awk -v kb="$1" 'BEGIN { if (kb >= 1048576) printf "%.1f GB", kb/1048576; else printf "%.1f MB", kb/1024 }'; }
+# Sizes in decimal units, as Finder and the app show them (KB here are 1024 bytes, as du counts).
+human() { awk -v kb="$1" 'BEGIN { b = kb * 1024; if (b >= 1e9) printf "%.1f GB", b / 1e9; else printf "%.1f MB", b / 1e6 }'; }
 
 if pgrep -fq '/Library/Homebrew/brew\.(sh|rb)' && (( ! DRY_RUN )); then
   echo "Another brew command is running. Wait for it to finish and re-run." >&2

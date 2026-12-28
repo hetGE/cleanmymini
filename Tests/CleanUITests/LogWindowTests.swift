@@ -3,7 +3,7 @@ import CleanCore
 @testable import CleanUI
 
 final class LogTextsTests: XCTestCase {
-    let gb: Int64 = 1_073_741_824
+    let gb: Int64 = 1_000_000_000   // decimal, as the app shows sizes (0.9)
     let utc = TimeZone(identifier: "UTC")!
 
     func testStageLabelForEveryOutcome() {

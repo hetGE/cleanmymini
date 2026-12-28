@@ -92,7 +92,8 @@ engine_up() {
   limited 8 dk info --format '{{.ServerVersion}}' >/dev/null 2>&1
 }
 
-human() { awk -v kb="$1" 'BEGIN { if (kb >= 1048576) printf "%.1f GB", kb/1048576; else printf "%.1f MB", kb/1024 }'; }
+# Sizes in decimal units, as Finder and the app show them (KB here are 1024 bytes, as du counts).
+human() { awk -v kb="$1" 'BEGIN { b = kb * 1024; if (b >= 1e9) printf "%.1f GB", b / 1e9; else printf "%.1f MB", b / 1e6 }'; }
 # A docker size such as "1.234GB (50%)", "512kB" or "0B" in KB (docker counts in powers of 1000).
 docker_kb() {
   awk -v s="$1" 'BEGIN {

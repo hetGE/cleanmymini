@@ -184,16 +184,17 @@ public enum CLI {
 // MARK: - Text output
 
 public enum CLIFormat {
-    static let kib = 1024.0, mib = 1024.0 * 1024, gib = 1024.0 * 1024 * 1024
+    static let kb = 1e3, mb = 1e6, gb = 1e9
 
-    /// "3.5 GB", "812 MB", "4 KB" (as the app shows them).
+    /// "3.5 GB", "812 MB", "4 KB": decimal units, exactly as the app (CleanCore `ByteSize.text`) and
+    /// Finder show them. Kept equal to `ByteSize.text` by a test (this module cannot import CleanCore).
     public static func bytes(_ bytes: Int64) -> String {
         let b = Double(max(0, bytes))
         if b == 0 { return "0 MB" }
-        if b < mib { return String(format: "%.0f KB", max(1, (b / kib).rounded())) }
-        let mb = (b / mib).rounded()
-        if mb >= 1024 { return String(format: "%.1f GB", b / gib) }
-        return String(format: "%.0f MB", mb)
+        if b < mb { return String(format: "%.0f KB", max(1, (b / kb).rounded())) }
+        let m = (b / mb).rounded()
+        if m >= 1000 { return String(format: "%.1f GB", b / gb) }
+        return String(format: "%.0f MB", m)
     }
 
     /// "about 3.5 GB", "at least 783 MB", "up to 2.0 GB", "unknown".

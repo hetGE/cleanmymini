@@ -16,8 +16,10 @@ struct ScriptViewer: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: CleanerRow<EmptyView>.icon(script.cleaner))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 Text(Texts.scriptTitle(script.cleaner))
                     .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Text(Texts.scriptReadOnly)
                     .font(.caption)

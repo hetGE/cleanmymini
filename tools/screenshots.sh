@@ -7,7 +7,7 @@
 #
 # Images: popover-light popover-dark cleaning ask log preview script settings-general
 #         settings-cleaners settings-developer settings-custom settings-orbstack settings-permissions
-#         settings-automatic history about welcome
+#         settings-automatic settings-updates history about welcome
 #
 # Every instance runs with --dry-run (nothing is cleaned, the dry-run defaults suite is used).
 # Only that instance's own window is captured (screencapture -l <window id> -o, no shadow), found
@@ -138,6 +138,22 @@ for pane in general cleaners developer orbstack permissions automatic history ab
     shot "$file" 5 "${COMMON[@]}" ${extra[@]+"${extra[@]}"} --appearance dark --simulate-free-gb 38.2 \
         --open-window settings --open-window-after 1 --settings-tab "$pane"
 done
+
+# Settings › Updates offering a made-up next release (a feed file in the work folder; nothing is
+# downloaded: Update is never pressed).
+FEED="$WORK/feed/release.json"
+mkdir -p "$WORK/feed"
+cat > "$FEED" <<EOF_FEED
+{"tag_name": "v1.0.0", "name": "CleanMyMini 1.0.0", "draft": false, "prerelease": false,
+ "published_at": "$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ)",
+ "body": "## What's new in 1.0.0\n\n- Open to everyone: the download and the source are public.\n- Install with Homebrew.\n- Small fixes and polish.\n\n## Install\n\n1. Download the zip.",
+ "assets": [{"name": "CleanMyMini-1.0.0.zip", "size": 8400000, "browser_download_url": "file://$WORK/feed/CleanMyMini-1.0.0.zip"},
+            {"name": "CleanMyMini-1.0.0.zip.sha256", "size": 88, "browser_download_url": "file://$WORK/feed/CleanMyMini-1.0.0.zip.sha256"}]}
+EOF_FEED
+shot settings-updates 7 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --update-feed "$FEED" --update-allow-any-location \
+    --open-window settings --open-window-after 3 --settings-tab updates
+# The made-up offer is remembered in the dry-run suite: forget it, or every later panel shows it.
+defaults delete com.hetge.CleanMyMini.dryrun CleanMyMini.updates.v1 >/dev/null 2>&1 || true
 
 # Settings › Your Cleaners with the sample cleaners (three folders, two commands, one not yet run by hand).
 shot settings-custom 5 "${CUSTOM_COMMON[@]}" --appearance dark --simulate-free-gb 38.2 \

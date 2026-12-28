@@ -29,13 +29,16 @@ enum StatusCommand {
 
     static func collect(arguments: [String]) async -> StatusReport {
         let dryRun = arguments.contains("--dry-run")
-        let suiteName = dryRun ? "com.hetge.CleanMyMini.dryrun" : AppIdentity.bundleID
-        let defaults = dryRun ? (UserDefaults(suiteName: suiteName) ?? .standard) : .standard
+        let options = LaunchOptions(arguments: arguments)
+        let suiteName = dryRun ? (options.dataDir.map { ($0 as NSString).appendingPathComponent("defaults.plist") } ?? "com.hetge.CleanMyMini.dryrun")
+                               : AppIdentity.bundleID
+        let defaults = dryRun ? AppEnvironment.dryRunDefaults(options) : .standard
         let store = UserDefaultsSettingsStore(defaults: defaults)
         let settings = store.load()
         CleanerRegistry.install(settings.customCleaners)
         let historyDirectory = dryRun
-            ? FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true)
+            ? (options.dataDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
+               ?? FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true))
             : FileHistoryStore.defaultDirectory
         let historyStore = FileHistoryStore(directory: historyDirectory)
         let records = historyStore.recent(limit: Int.max)

@@ -66,6 +66,10 @@ final class Updater: UpdateActions {
     var showWhatsNewWindow: () -> Void = {}
     /// Called on the first launch of a newer version, after the What's new decision (re-check the root helper).
     var onFirstLaunchOfNewVersion: () -> Void = {}
+    /// The engine's own view (a remote clean starting or waiting, a run between steps).
+    var appIsBusy: () -> Bool = { false }
+    /// Holds (true) or releases (false) every clean and preview while the bundle is swapped (0.9).
+    var holdCleaning: (Bool) -> Void = { _ in }
 
     init(state: AppState, options: LaunchOptions, defaults: UserDefaults, notifier: Notifying, trace: @escaping (String) -> Void) {
         self.state = state
@@ -308,7 +312,7 @@ final class Updater: UpdateActions {
     private var isBusy: Bool {
         switch state.phase {
         case .cleaning, .asking: return true
-        default: return state.previewInProgress
+        default: return state.previewInProgress || appIsBusy()
         }
     }
 
@@ -368,7 +372,14 @@ final class Updater: UpdateActions {
                 }
                 self.trace("update: verified \(staged.version) (signature, team, notarisation, helper and command); installing")
                 self.show(.installing, nil)
-                try await Task.detached { try pipeline.install(staged, over: app) }.value
+                // Nothing may start between the last check above and the relaunch.
+                self.holdCleaning(true)
+                do {
+                    try await Task.detached { try pipeline.install(staged, over: app) }.value
+                } catch {
+                    self.holdCleaning(false)
+                    throw error
+                }
                 self.trace("update: installed \(staged.version) at \(app.path)")
                 self.relaunch()
             } catch let failure as UpdateFailure {
@@ -397,6 +408,17 @@ final class Updater: UpdateActions {
     /// Starts a waiter that opens the new copy once this process has quit, then quits.
     private func relaunch() {
         state.update.install = .relaunching
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.relaunchWhenIdle() }
+    }
+
+    /// The new copy is in place already; a clean that started meanwhile (Quit is refused during
+    /// one) finishes first. Checked, spawned and quit in one main-thread turn, so nothing starts
+    /// in between.
+    private func relaunchWhenIdle() {
+        if isBusy {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.relaunchWhenIdle() }
+            return
+        }
         let command: [String]
         if options.dryRun {
             // The new copy at the same path, with the same test flags, minus the ones that made
@@ -418,7 +440,7 @@ final class Updater: UpdateActions {
             trace("update: relauncher failed: \(error)")
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+        NSApp.terminate(nil)
     }
 
     private func scheduleAutoInstall() {

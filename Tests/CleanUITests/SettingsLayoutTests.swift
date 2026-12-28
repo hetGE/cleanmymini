@@ -23,7 +23,8 @@ final class SettingsLayoutTests: XCTestCase {
     static let repoInfo = NSDictionary(contentsOf: repoRoot.appendingPathComponent("Resources/Info.plist")) as? [String: Any]
     static let repoIcon = NSImage(contentsOf: repoRoot.appendingPathComponent("Resources/AppIcon.icns"))
 
-    func host(_ state: AppState, pane: SettingsPane, appearance: NSAppearance.Name = .aqua) -> Hosted {
+    func host(_ state: AppState, pane: SettingsPane, appearance: NSAppearance.Name = .aqua,
+              typeSize: DynamicTypeSize? = nil) -> Hosted {
         let nav = SettingsNavigation(pane: pane)
         let rows = RowCollector()
         let toolInfo = ToolInfo(moleDescription: "Mole 1.78.0 · /opt/homebrew/bin/mo")
@@ -33,6 +34,7 @@ final class SettingsLayoutTests: XCTestCase {
                                 permissions: MockPermissionActions(state: state), toolInfo: toolInfo,
                                 navigation: nav, appInfo: Self.repoInfo, appIcon: Self.repoIcon)
             .onPreferenceChange(SettingRowsKey.self) { ids in MainActor.assumeIsolated { rows.ids = ids } }
+            .transformEnvironment(\.dynamicTypeSize) { if let typeSize { $0 = typeSize } }
         let window = AppWindows.makeSettingsWindow(content: AppWindows.settingsHostingController(view))
         window.appearance = NSAppearance(named: appearance)
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
@@ -44,6 +46,20 @@ final class SettingsLayoutTests: XCTestCase {
     func spin(_ seconds: Double = 0.4) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+
+    /// The real Settings window (an app with a key, unified-toolbar window) gives a pane 7 pt less
+    /// height than this offscreen test window: `--settings-check` measures "content … of 574" where
+    /// the harness says "of 581", for the sidebar too (538 / 545). Every check here takes that away,
+    /// so a pane that passes here also fits the real window (0.9).
+    static let realWindowShortfall: CGFloat = 7
+
+    /// What a pane's scroll view has in the real window ("content … of 574" in `--settings-check`).
+    static let realPaneRoom: CGFloat = 574
+
+    /// `fits`, against the real window's room.
+    static func fitsReal(_ m: SettingsLayoutProbe.Measurement) -> Bool {
+        m.contentHeight <= m.visibleHeight - realWindowShortfall + 0.5
     }
 
     func testWindowHasTheFixedSize() {
@@ -59,17 +75,46 @@ final class SettingsLayoutTests: XCTestCase {
         let h = host(state, pane: .general)
         defer { h.window.close() }
         var report: [String] = []
-        for pane in SettingsPane.allCases where pane != .history {      // History is a list of past runs
+        for pane in SettingsPane.allCases where pane != .history && pane != .about {  // History is a list; About fills the pane (below)
             h.navigation.open(pane)
             spin()
             let m = SettingsLayoutProbe.measure(h.window.contentView!)
             XCTAssertFalse(m.isEmpty, "\(pane): no scroll view found to measure")
             report.append("\(pane.rawValue): " + m.map(\.description).joined(separator: "; "))
             for one in m {
-                XCTAssertTrue(one.fits, "\(pane) scrolls: \(one)")
+                XCTAssertTrue(Self.fitsReal(one), "\(pane) would scroll in the real window: \(one)")
             }
         }
         print("settings layout:\n" + report.joined(separator: "\n"))
+    }
+
+    /// About centres its content in the pane, so its scroll view always reports the pane's height:
+    /// measure the content itself against the real window's room.
+    func testAboutFitsTheRealWindow() {
+        let room = Self.realPaneRoom
+        let about = AboutPane(info: Self.repoInfo, icon: Self.repoIcon, totalsLine: "Freed 212 GB since March 2026")
+        let view = NSHostingView(rootView: about.content.frame(width: SettingsView.windowSize.width - SettingsView.sidebarWidth - 1))
+        let height = view.fittingSize.height
+        XCTAssertLessThanOrEqual(height, room, "About is \(height) pt tall; the real pane has \(room) pt")
+        print("settings layout: about content \(Int(height)) of \(Int(room))")
+    }
+
+    /// Larger text (0.9): where the system makes text larger, the window keeps its size and a pane
+    /// that no longer fits scrolls; nothing is cut off, because every pane's content sits in a
+    /// scroll view whose content is at least as tall as what it draws.
+    func testLargerTextScrollsInsteadOfClipping() {
+        let state = PreviewFixtures.settingsWorstCase()
+        let h = host(state, pane: .general, typeSize: .accessibility2)
+        defer { h.window.close() }
+        var report: [String] = []
+        for pane in SettingsPane.allCases {
+            h.navigation.open(pane)
+            spin()
+            let m = SettingsLayoutProbe.measure(h.window.contentView!).filter { $0.frame.minX > 0 }
+            XCTAssertFalse(m.isEmpty, "\(pane): its content is not in a scroll view, so larger text would be cut off")
+            report.append("\(pane.rawValue): " + m.map(\.description).joined(separator: "; "))
+        }
+        print("settings layout, larger text:\n" + report.joined(separator: "\n"))
     }
 
     /// Settings › Updates in each of its states (0.8): none may scroll.
@@ -92,7 +137,7 @@ final class SettingsLayoutTests: XCTestCase {
             h.navigation.open(.general); spin(0.2)
             h.navigation.open(.updates); spin()
             for one in SettingsLayoutProbe.measure(h.window.contentView!) {
-                XCTAssertTrue(one.fits, "updates (\(label)) scrolls: \(one)")
+                XCTAssertTrue(Self.fitsReal(one), "updates (\(label)) would scroll in the real window: \(one)")
             }
         }
     }

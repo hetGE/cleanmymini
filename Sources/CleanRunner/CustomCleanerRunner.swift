@@ -293,10 +293,10 @@ extension ScriptRunner {
             if scan.items.count > 40 { onOutput("  … and \(scan.items.count - 40) more") }
         }
         if scan.keptCount > 0 {
-            onOutput("Kept: \(scan.keptCount) item\(scan.keptCount == 1 ? "" : "s") (\(LogBytes.binary(scan.keptBytes))).")
+            onOutput("Kept: \(scan.keptCount) item\(scan.keptCount == 1 ? "" : "s") (\(LogBytes.human(scan.keptBytes))).")
         }
         onOutput("The folder itself stays. Links are removed as links, never followed.")
-        onOutput("Would free: about \(LogBytes.binary(scan.bytes)) (\(scan.bytes / 1024) KB)")
+        onOutput("Would free: about \(LogBytes.human(scan.bytes)) (\(scan.bytes / 1024) KB)")
         return PreviewResult(cleaner: c.id, outcome: .success, bytes: scan.bytes)
     }
 

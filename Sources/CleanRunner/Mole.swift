@@ -205,6 +205,10 @@ public struct MoleTrashGuard: Sendable {
     static let formatHeader = "# mole_whitelist_format=2"
 
     public init(home: String, moleBaseScript: String?, leaveTrash: Bool = true, keepPaths: [String] = []) {
+        // Mole refuses entries with "//", so "<home>/" must not become "<home>//.Trash".
+        var h = home
+        while h.count > 1 && h.hasSuffix("/") { h.removeLast() }
+        let home = h
         self.home = home
         self.moleBaseScript = moleBaseScript
         self.leaveTrash = leaveTrash
@@ -257,12 +261,22 @@ public struct MoleTrashGuard: Sendable {
     /// Re-reads the whitelist and says whether every keep path is in it.
     public func keepsAll() -> Bool {
         let entries = currentEntries()
-        return keepPaths.allSatisfy(entries.contains)
+        return keepPaths.allSatisfy { entries.contains($0) && Self.moleAccepts($0) }
+    }
+
+    /// Whether Mole 1.78's whitelist loader keeps this (absolute, expanded) entry; it silently
+    /// drops lines with "..", "//" or control characters, and a few system paths.
+    static func moleAccepts(_ entry: String) -> Bool {
+        guard entry.hasPrefix("/"), !entry.contains(".."), !entry.contains("//"),
+              !entry.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return false }
+        for p in ["/System", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/etc", "/var/db"]
+            where entry == p || entry.hasPrefix(p + "/") { return false }
+        return entry != "/"
     }
 
     /// Re-reads the whitelist and says whether Mole would leave the Trash alone.
     public func isProtected() -> Bool {
-        guard let data = FileManager.default.contents(atPath: whitelistPath) else { return false }
+        guard Self.moleAccepts(trashPath), let data = FileManager.default.contents(atPath: whitelistPath) else { return false }
         return String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
             .contains { protects(String($0)) }
     }

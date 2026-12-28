@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.9.0 (build 9) — Dress rehearsal
+
+- No new features: a release of fixes and polish before 1.0, after a review of everything that
+  deletes, the cleaning rules, stored data, the command line and the updater.
+- Sizes are counted as Finder and About This Mac count them (1 GB = 1,000,000,000 bytes) everywhere:
+  the panel, Settings, the log, `cleanmymini` and Shortcuts now agree ("245 GB", not "228 GB" in one
+  place and "245.1 GB" in another). Thresholds follow, so 5 GB now means a little less than before.
+- Safer deleting: the Trash cleaner never follows a Trash folder that is a link; OrbStack's prune
+  always talks to OrbStack's own engine, never to Docker Desktop's; Mole's keep list refuses paths
+  Mole would silently ignore; the root helper stops only processes holding the power log itself;
+  the update unpacker refuses an archive whose contents differ from what it announces.
+- Steadier: settings that cannot be read no longer turn on cleaners you had off, a full disk no
+  longer loses a saved setting or a clean's history line, and one damaged reading no longer empties
+  the free-space chart. Fixed races between estimates and a clean, a question left open blocking
+  automatic cleaning (it now counts as Not now after an hour), a clock set back stopping cleaning,
+  an update restarting during a clean, and `cleanmymini clean --wait` going on after Ctrl-C.
+- Universal: runs on Intel Macs too (not yet tested on one). Accessibility labels and keyboard use
+  reviewed; an app updated from an earlier version is never shown the welcome unasked.
+- A privacy note (PRIVACY.md), security policy, licence notice, issue templates and a Homebrew cask
+  ready for the public release.
+
 ## 0.8.0 (build 8) — Stays fresh
 
 - Checks GitHub for a newer release at launch and once a day (Settings › Updates; on by default,

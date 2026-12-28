@@ -33,8 +33,12 @@ public enum WelcomeRules {
     /// The welcome opens by itself only on a fresh install: never shown or skipped before, no
     /// clean in the history, and no preview seen (an install from 0.1 or 0.2 that has cleaned or
     /// previewed is set up already).
-    public static func showsAtLaunch(welcomeDone: Bool, settings: CleanCore.Settings, hasHistory: Bool) -> Bool {
-        !welcomeDone && !settings.cleaningReviewed && !hasHistory
+    /// `existingInstall`: settings or a launched version were stored before this launch (0.9): an
+    /// install updated from an earlier version that never cleaned or previewed is not shown the
+    /// welcome unasked either (Settings › General › Welcome still opens it).
+    public static func showsAtLaunch(welcomeDone: Bool, settings: CleanCore.Settings, hasHistory: Bool,
+                                     existingInstall: Bool = false) -> Bool {
+        !welcomeDone && !settings.cleaningReviewed && !hasHistory && !existingInstall
     }
 }
 
@@ -108,6 +112,7 @@ public struct WelcomeView: View {
             if !model.isLast {
                 Button(Texts.welcomeSkip) { close() }
                     .buttonStyle(.borderless)
+                    .keyboardShortcut(.cancelAction)
                     .help(Texts.welcomeSkipHelp)
             }
             if model.step != .welcome {

@@ -858,7 +858,7 @@ private struct TotalsHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(line).font(.title3.weight(.semibold)).foregroundStyle(.green)
+            Text(line).font(.title3.weight(.semibold)).foregroundStyle(Color.freedText)
             Text(Texts.totalsDetail(totals)).font(.callout).foregroundStyle(.secondary)
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -913,7 +913,7 @@ private struct HistoryRow: View {
                     .background(Capsule().fill(.quaternary))
                 Spacer()
                 Text("freed \(Format.bytes(Texts.freedBytes(record)))")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.freedText)
             }
             Text("\(Format.bytes(record.freeBytesBefore)) → \(Format.bytes(record.freeBytesAfter)) free")
                 .font(.callout).foregroundStyle(.secondary)
@@ -937,15 +937,21 @@ struct AboutPane: View {
     var totalsLine: String? = nil
 
     var body: some View {
-        ScrollView {
-            content
-                .frame(maxWidth: .infinity)
-                .containerRelativeFrame(.vertical, alignment: .center)
+        // Centred in the pane when it fits; taller than the pane (larger text), it scrolls instead of
+        // spilling past the window (0.9: `containerRelativeFrame` fixed the height to the pane's, so
+        // anything taller was drawn outside it and could not be scrolled to).
+        GeometryReader { geo in
+            ScrollView {
+                content
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: geo.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
     }
 
-    private var content: some View {
+    /// The pane's content at its own height (the layout tests measure it).
+    var content: some View {
         VStack(spacing: 0) {
             Image(nsImage: icon ?? NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage())
                 .resizable()
@@ -975,7 +981,7 @@ struct AboutPane: View {
             if let totalsLine {
                 Text(totalsLine)
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.freedText)
                     .monospacedDigit()
                     .padding(.top, 8)
             }

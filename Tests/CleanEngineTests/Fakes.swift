@@ -2,7 +2,7 @@ import Foundation
 import CleanCore
 @testable import CleanEngine
 
-let GB: Int64 = 1_073_741_824
+let GB: Int64 = 1_000_000_000   // decimal, as the app shows sizes (0.9)
 
 final class Locked<T>: @unchecked Sendable {
     private let lock = NSLock()

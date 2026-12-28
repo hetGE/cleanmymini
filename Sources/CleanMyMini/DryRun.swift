@@ -121,7 +121,7 @@ struct DryRunRunner: CleanerRunning {
         }
         if let disk {
             let est = await currentEstimate(cleaner) ?? 0
-            disk.add(est > 0 ? est : 1_073_741_824)
+            disk.add(est > 0 ? est : ByteSize.bytes(gigabytes: 1))
         }
         return CleanerResult(cleaner: cleaner, outcome: .success, seconds: Date().timeIntervalSince(start),
                              toolReportedBytes: cleaner == .mole ? Self.moleCannedRemovedBytes : nil)
@@ -189,7 +189,7 @@ struct DryRunRunner: CleanerRunning {
     /// "3.5 GB" for canned lines.
     static func size(_ bytes: Int64) -> String {
         let b = Double(bytes)
-        return b >= 1_073_741_824 ? String(format: "%.1f GB", b / 1_073_741_824) : String(format: "%.0f MB", b / 1_048_576)
+        return b >= ByteSize.gb ? String(format: "%.1f GB", b / ByteSize.gb) : String(format: "%.0f MB", b / ByteSize.mb)
     }
 
     static func previewLines(_ cleaner: CleanerID, settings: Settings, bytes: Int64) -> [String] {

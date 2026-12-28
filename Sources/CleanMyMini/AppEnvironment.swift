@@ -23,7 +23,16 @@ final class ThresholdBox: @unchecked Sendable {
 final class AppEnvironment {
     static let shared = AppEnvironment(options: LaunchOptions(arguments: CommandLine.arguments))
 
-    static let dryRunDefaultsSuite = "com.hetge.CleanMyMini.dryrun"
+    nonisolated static let dryRunDefaultsSuite = "com.hetge.CleanMyMini.dryrun"
+
+    /// The defaults a dry run uses: the dry-run suite, or with `--data-dir` a suite file of its own.
+    nonisolated static func dryRunDefaults(_ options: LaunchOptions) -> UserDefaults {
+        if let dir = options.dataDir {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            return UserDefaults(suiteName: (dir as NSString).appendingPathComponent("defaults")) ?? .standard
+        }
+        return UserDefaults(suiteName: dryRunDefaultsSuite) ?? .standard
+    }
 
     let options: LaunchOptions
     let state = AppState()
@@ -41,8 +50,14 @@ final class AppEnvironment {
     private(set) var menuBar: MenuBarController?
     private var lastLaunchAtLogin: Bool?
 
+    /// Settings or a launched version were stored before this launch: not a fresh install (0.9).
+    private let existingInstall: Bool
+
     private init(options: LaunchOptions) {
         self.options = options
+        let launchDefaults = options.dryRun ? Self.dryRunDefaults(options) : .standard
+        existingInstall = launchDefaults.object(forKey: UserDefaultsSettingsStore.defaultKey) != nil
+            || launchDefaults.object(forKey: Updater.lastLaunchedKey) != nil
         let state = self.state
         let dryRun = options.dryRun
 
@@ -54,7 +69,7 @@ final class AppEnvironment {
         let trendStore: TrendStoring
         var dryRunDirectory: URL? = nil
         if dryRun {
-            let suite = UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard
+            let suite = Self.dryRunDefaults(options)
             settingsStore = UserDefaultsSettingsStore(defaults: suite)
             var dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun", isDirectory: true)
             if options.firstPreview == "needed" {
@@ -62,6 +77,9 @@ final class AppEnvironment {
                 // counts as reviewed).
                 dir = FileManager.default.temporaryDirectory.appendingPathComponent("CleanMyMini-dryrun-fresh", isDirectory: true)
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent("history.jsonl"))
+            }
+            if let dataDir = options.dataDir {
+                dir = URL(fileURLWithPath: dataDir, isDirectory: true)
             }
             if options.historyFixture != nil || options.trendFixture != nil {
                 // Fixtures go to a folder of their own, so they never mix with other dry runs' history.
@@ -220,7 +238,7 @@ final class AppEnvironment {
             if dryRun { FileHandle.standardError.write(Data((message + "\n").utf8)) }
         }
         self.updater = Updater(state: state, options: options,
-                               defaults: dryRun ? (UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard) : .standard,
+                               defaults: dryRun ? Self.dryRunDefaults(options) : .standard,
                                notifier: notifier, trace: updaterTrace)
     }
 
@@ -302,7 +320,7 @@ final class AppEnvironment {
         // Icon, app icon style and visibility are UI preferences outside CleanCore's Settings; a
         // dry run keeps them in the dry-run suite so it never changes the real app's choices.
         let preferences = UIPreferences(defaults: options.dryRun
-            ? (UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard) : .standard)
+            ? Self.dryRunDefaults(options) : .standard)
         if let raw = options.iconDevice {
             if let choice = UIPreferences.parseIconChoice(raw) { preferences.iconChoice = choice } else { trace("--icon-device: unknown Mac \(raw)") }
         }
@@ -318,6 +336,7 @@ final class AppEnvironment {
                                         quit: { NSApp.terminate(nil) },
                                         trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
         self.menuBar = menuBar
+        menuBar.windows.autosavesFrames = !options.dryRun
         if options.appearance == "light" || options.appearance == "dark" { menuBar.setPopoverAppearance(NSApp.appearance) }
         if let tab = options.settingsTab {
             if let pane = SettingsPane(argument: tab) { menuBar.windows.settingsNavigation.open(pane) } else { trace("--settings-tab: unknown pane \(tab)") }
@@ -411,7 +430,7 @@ final class AppEnvironment {
             let coordinator = self.coordinator
             DispatchQueue.main.asyncAfter(deadline: .now() + options.runSingleAfter) { coordinator.runSingle(single) }
         }
-        if options.dryRun { startStallMonitor() }
+        if options.dryRun && !options.noStallMonitor { startStallMonitor() }
 
         observePhase()
         observeSettings()
@@ -422,6 +441,9 @@ final class AppEnvironment {
         let permissions = self.permissions
         updater.showWhatsNewWindow = { menuBar.windows.show(.whatsNew) }
         updater.onFirstLaunchOfNewVersion = { permissions.recheckAfterUpdate() }
+        let coordinator = self.coordinator
+        updater.appIsBusy = { !coordinator.isIdleForUpdate }
+        updater.holdCleaning = { coordinator.holdForUpdate = $0 }
         updater.start()
     }
 
@@ -539,7 +561,7 @@ final class AppEnvironment {
 
     /// The defaults the welcome's "done" flag lives in (the dry-run suite in a dry run).
     private var welcomeDefaults: UserDefaults {
-        options.dryRun ? (UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard) : .standard
+        options.dryRun ? Self.dryRunDefaults(options) : .standard
     }
 
     /// Opens the welcome on a fresh install (a dry run: only with --welcome), and records that it
@@ -555,7 +577,8 @@ final class AppEnvironment {
             shows = options.welcome
         } else {
             shows = WelcomeRules.showsAtLaunch(welcomeDone: defaults.bool(forKey: WelcomeRules.doneKey),
-                                               settings: state.settings, hasHistory: !state.history.isEmpty)
+                                               settings: state.settings, hasHistory: !state.history.isEmpty,
+                                               existingInstall: existingInstall)
         }
         guard shows else { return }
         let step = options.welcomeStep.flatMap(WelcomeStep.init(number:)) ?? .welcome
@@ -725,7 +748,7 @@ final class AppEnvironment {
     }
 
     static func gb(_ bytes: Int64) -> String {
-        String(format: "%.2f", Double(bytes) / 1_073_741_824)
+        String(format: "%.2f", ByteSize.gigabytes(bytes))
     }
 
     private static func describe(_ phase: Phase) -> String {

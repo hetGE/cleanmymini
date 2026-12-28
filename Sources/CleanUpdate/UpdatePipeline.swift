@@ -125,9 +125,11 @@ public struct UpdatePipeline: Sendable {
         do {
             try verifier.checkSignature(installed, identifier: verifier.bundleIdentifier, what: "The installed app")
         } catch {
-            // Put the old copy back.
-            try? BundleSwap.swap(installed: installed, with: staged.app)
-            try? FileManager.default.removeItem(at: staged.staging)
+            // Put the old copy back; if that fails the old copy (at `staged.app`) is all there is
+            // to go back to, so the staging folder is kept.
+            if (try? BundleSwap.swap(installed: installed, with: staged.app)) != nil {
+                try? FileManager.default.removeItem(at: staged.staging)
+            }
             throw UpdateFailure("The new copy did not check out in place; the current copy was kept.", notVerified: true)
         }
         try? FileManager.default.removeItem(at: staged.staging)

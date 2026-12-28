@@ -95,7 +95,8 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         case .rootHelper, .trash, .mole, .customFolder, .customCommand:
             return nil
         case .scriptAndRootHelper:
-            return ["--force"]
+            // The model bundles are the root helper's: the user part never lists them (0.9).
+            return ["--force", "--user-only"]
         case .script:
             var args: [String]
             switch cleaner {

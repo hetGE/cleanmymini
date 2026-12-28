@@ -129,18 +129,18 @@ extension CoordinatorTests {
 
     func testFinishedRunDropsAndRemeasuresEstimatesOfCleanersThatRan() async {
         let s = makeSUT(freeGB: 20)
-        s.runner.estimates.value = [.powerlog: 2 * GB, .pnpm: 300 * 1_048_576]
+        s.runner.estimates.value = [.powerlog: 2 * GB, .pnpm: 300_000_000]
         await s.c.refreshEstimatesNow()
         XCTAssertEqual(s.state.estimates[.powerlog], 2 * GB)
         s.c.refreshEstimates()                               // starts the 120 s throttle window
         for _ in 0..<200 { await Task.yield() }              // let that refresh finish
         s.c.refreshEstimates()                               // throttled: does nothing
 
-        s.runner.estimates.value = [.powerlog: 0, .pnpm: 300 * 1_048_576]  // the power log is gone
+        s.runner.estimates.value = [.powerlog: 0, .pnpm: 300_000_000]  // the power log is gone
         s.runner.estimateCalls.value = []
         s.c.runSingle(.powerlog); await s.c.waitForActions()
         XCTAssertNil(s.state.estimates[.powerlog])          // stale figure dropped at once
-        XCTAssertEqual(s.state.estimates[.pnpm], 300 * 1_048_576)
+        XCTAssertEqual(s.state.estimates[.pnpm], 300_000_000)
         await s.c.waitForEstimates()
         XCTAssertEqual(s.state.estimates[.powerlog], 0)     // re-measured despite the throttle
         XCTAssertEqual(s.runner.estimateCalls.value.filter { $0 == .powerlog }.count, 1)

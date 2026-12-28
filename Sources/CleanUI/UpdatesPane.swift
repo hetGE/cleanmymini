@@ -266,6 +266,7 @@ public struct WhatsNewView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(UpdateTexts.whatsNewTitle(whatsNew))
                         .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                         .fixedSize(horizontal: false, vertical: true)
                     if !whatsNew.title.isEmpty {
                         Text(whatsNew.title).foregroundStyle(.secondary)
@@ -283,6 +284,7 @@ public struct WhatsNewView: View {
                             Image(systemName: "checkmark.circle.fill")
                                 .foregroundStyle(.green)
                                 .font(.callout)
+                                .accessibilityHidden(true)
                             Text(OfferBox.inline(item))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
@@ -305,5 +307,6 @@ public struct WhatsNewView: View {
             .padding(.vertical, 14)
         }
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
+        .onExitCommand { close() }      // Escape closes it, as Continue does (0.9)
     }
 }

@@ -338,7 +338,10 @@ final class MiniIconAnimatorTests: XCTestCase {
 
     func testAccessibilityLabels() {
         let base = MiniIconAnimator.Inputs(level: .critical)
-        XCTAssertEqual(MenuBarLabel.Content(icon: base, title: "4.2 GB").accessibilityLabel, "4.2 GB free")
+        XCTAssertEqual(MenuBarLabel.Content(icon: base, title: "4.2 GB").accessibilityLabel, "4.2 GB free, low on space")
+        XCTAssertEqual(MenuBarLabel.Content(icon: .init(level: .normal), title: "42 GB").accessibilityLabel, "42 GB free")
+        XCTAssertEqual(MenuBarLabel.Content(icon: base, title: "4.2 GB", asking: true).accessibilityLabel,
+                       "4.2 GB free, waiting for your answer")
         var c = base; c.cleaning = true
         XCTAssertEqual(MenuBarLabel.Content(icon: c, title: "4.2 GB").accessibilityLabel, "4.2 GB free, cleaning")
         var f = base; f.lastRun = .init(failed: true)

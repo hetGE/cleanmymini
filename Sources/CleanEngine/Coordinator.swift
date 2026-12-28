@@ -28,12 +28,18 @@ public final class Coordinator: AppActions {
     public static let historyLimit = 50
     public static let normalInterval: Double = 60
     public static let fastInterval: Double = 15
+    /// A question about a clean started by hand that nobody answers is withdrawn after this long,
+    /// so it cannot hold off low-space and scheduled cleans for good.
+    public static let manualQuestionLimit: Double = 3600
 
     private struct PendingRun {
         var trigger: RunTrigger
         var candidates: [CleanerID]
         var held: [CleanerID]
         var scope: [CleanerID]
+        /// Tells this question from a later one (a check made before an await must find the same one after).
+        let id = UUID()
+        var askedAt: Date
     }
 
     private var loopTask: Task<Void, Never>?
@@ -161,7 +167,7 @@ public final class Coordinator: AppActions {
 
     public func start() {
         guard loopTask == nil else { return }
-        Task { [weak self] in
+        refreshTask = Task { [weak self] in
             guard let self else { return }
             self.state.rootDaemon = await self.runner.rootDaemonStatus()
             await self.refreshEstimatesNow()        // also reads which cleaners are available
@@ -194,8 +200,12 @@ public final class Coordinator: AppActions {
         }
     }
 
+    /// Set by the updater while it swaps the app bundle (0.9): no clean or preview may start then,
+    /// since its scripts would come from a bundle being replaced.
+    public var holdForUpdate = false
+
     var isBusy: Bool {
-        if runInProgress || state.previewInProgress { return true }
+        if runInProgress || state.previewInProgress || holdForUpdate { return true }
         switch state.phase {
         case .asking, .cleaning: return true
         default: return false
@@ -209,7 +219,16 @@ public final class Coordinator: AppActions {
         let now = clock.now()
         switch state.phase {
         case .cooldown(let until), .snoozed(let until):
-            if now >= until { state.phase = .monitoring }
+            // Ends when due, or at once when it reaches further ahead than it could ever have been
+            // set (the clock was ahead when it started and has been set back since).
+            let longest = max(state.settings.cooldownHours * 3600, state.settings.snoozeMinutes * 60)
+            if now >= until || until.timeIntervalSince(now) > longest { state.phase = .monitoring }
+        case .asking:
+            // A question about a clean started by hand is the user's; left open, it is withdrawn.
+            if let p = pending, !p.trigger.isUnattended, !runInProgress,
+               now.timeIntervalSince(p.askedAt) >= Self.manualQuestionLimit || now < p.askedAt {
+                answer(.notNow)
+            }
         default: break
         }
 
@@ -231,7 +250,7 @@ public final class Coordinator: AppActions {
            !(state.settings.orbMode == .confirmFirst && p.held.contains(.orbstack)) {
             var report = await probe.probe()
             dropStepsLeftToMole(&report)
-            if case .asking = state.phase, pending != nil, Set(p.candidates).isDisjoint(with: report.busy) {
+            if case .asking = state.phase, pending?.id == p.id, !runInProgress, Set(p.candidates).isDisjoint(with: report.busy) {
                 pending = nil
                 notifier.withdrawQuestion()
                 state.activity = report
@@ -282,7 +301,8 @@ public final class Coordinator: AppActions {
     /// A scheduled clean waits until this long after the start of the latest clean (any clean,
     /// also one started by hand): the cooldown.
     private var scheduleNotBefore: Date? {
-        guard let last = state.history.first else { return nil }
+        // A clean dated in the future (the clock was set back since) holds nothing back.
+        guard let last = state.history.first, last.date <= clock.now() else { return nil }
         let seconds = last.results.reduce(0) { $0 + max(0, $1.seconds) }
         return last.date.addingTimeInterval(seconds + state.settings.cooldownHours * 3600)
     }
@@ -421,6 +441,7 @@ public final class Coordinator: AppActions {
     private func beginRun(trigger: RunTrigger, candidates: [CleanerID], scope: [CleanerID]) async {
         guard !isBusy, !candidates.isEmpty else { return }
         runInProgress = true
+        await settleEstimates()
         var report = await probe.probe()
         // A step that leaves everything to Mole does nothing, so its tool being busy is no reason to ask.
         dropStepsLeftToMole(&report)
@@ -445,7 +466,7 @@ public final class Coordinator: AppActions {
         for c in candidates {
             state.steps[c] = heldSet.contains(c) ? .held(report.reasons[c] ?? "In use") : .pending
         }
-        pending = PendingRun(trigger: trigger, candidates: candidates, held: held, scope: scope)
+        pending = PendingRun(trigger: trigger, candidates: candidates, held: held, scope: scope, askedAt: clock.now())
         state.askingFor = trigger
         state.phase = .asking(report)
         runInProgress = false
@@ -487,8 +508,11 @@ public final class Coordinator: AppActions {
         guard !isBusy else { return }
         // Fresh install: the first manual clean shows what it would remove first.
         guard state.settings.cleaningReviewed else { preview(nil); return }
+        // Held from the click on, so nothing else starts while availability is read.
+        runInProgress = true
         actionTask = Task {
             await self.refreshAvailability()
+            self.runInProgress = false
             await self.beginRun(trigger: .manual, candidates: self.enabledCandidates, scope: self.availableCleaners)
         }
     }
@@ -496,8 +520,10 @@ public final class Coordinator: AppActions {
     public func runSingle(_ cleaner: CleanerID) {
         guard !isBusy, state.unavailable[cleaner] == nil else { return }
         guard state.settings.cleaningReviewed else { preview(cleaner); return }
+        runInProgress = true
         actionTask = Task {
             await self.refreshAvailability()
+            self.runInProgress = false
             guard self.state.unavailable[cleaner] == nil else { return }
             await self.beginRun(trigger: .manual, candidates: [cleaner], scope: [cleaner])
         }
@@ -716,6 +742,8 @@ public final class Coordinator: AppActions {
         if let a = try? disk.read() { state.disk = a }
         let record = RunRecord(id: runID, date: started, trigger: trigger,
                                freeBytesBefore: freeBefore, freeBytesAfter: freeAfter, results: results)
+        // A clean usually frees space: settings that could not be saved before are written now.
+        settingsStore.retryPendingSave()
         historyStore.append(record)
         state.history = historyStore.recent(limit: Self.historyLimit)
         var totals = state.totals
@@ -728,7 +756,7 @@ public final class Coordinator: AppActions {
         switch trigger {
         case .automatic, .scheduled:
             state.phase = .cooldown(until: clock.now().addingTimeInterval(settings.cooldownHours * 3600))
-            if trigger == .automatic, Double(freeAfter) / 1_073_741_824 < settings.thresholdGB {
+            if trigger == .automatic, ByteSize.gigabytes(freeAfter) < settings.thresholdGB {
                 notifier.post(.stillLow(freeBytes: freeAfter))
             }
         case .manual, .commandLine, .shortcut:
@@ -836,6 +864,15 @@ public final class Coordinator: AppActions {
     // MARK: - Estimates, settings, daemon
 
     private var lastEstimateRefresh: Date?
+    /// The estimate refresh in flight (launch, popover opened); a clean waits for it.
+    private var refreshTask: Task<Void, Never>?
+
+    /// Estimates are dry runs of the same tools a clean runs: one in flight finishes before a clean
+    /// starts. Call with `runInProgress` set (the estimate loops stop starting new ones then).
+    func settleEstimates() async {
+        await refreshTask?.value
+        await estimateTask?.value
+    }
     public static let estimateMinInterval: Double = 120
     /// Cleaners whose estimate is expensive: re-measured at most this often, except right after
     /// a run that included them. Mole's dry run takes ~13 s and leaves an npm debug log each time.
@@ -860,7 +897,7 @@ public final class Coordinator: AppActions {
         guard !isBusy else { return }
         if !force, let last = lastEstimateRefresh, clock.now().timeIntervalSince(last) < Self.estimateMinInterval { return }
         lastEstimateRefresh = clock.now()
-        Task {
+        refreshTask = Task {
             await self.refreshEstimatesNow()
             self.state.rootDaemon = await self.runner.rootDaemonStatus()
         }
@@ -875,6 +912,7 @@ public final class Coordinator: AppActions {
         let settings = state.settings
         estimateTask = Task {
             for c in cleaners where settings.enabledCleaners.contains(c) && self.state.unavailable[c] == nil {
+                if self.runInProgress { return }
                 self.lastEstimated[c] = self.clock.now()
                 let bytes = await self.runner.estimate(c, settings: settings)
                 // A newer run may have started meanwhile; its own re-measure will follow.
@@ -889,6 +927,7 @@ public final class Coordinator: AppActions {
         await refreshAvailability()
         let settings = state.settings
         for c in availableCleaners where settings.enabledCleaners.contains(c) {
+            if runInProgress { return }          // a clean is starting; it waits for this one
             if let interval = Self.estimateMinIntervalPerCleaner[c] ?? (c.isCustom ? Self.customEstimateInterval : nil),
                let last = lastEstimated[c],
                clock.now().timeIntervalSince(last) < interval {

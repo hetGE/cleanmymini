@@ -6,7 +6,7 @@ import CleanCore
 /// the dry run starts with. About 40 weeks of weekly cleans (around 200 GB in all), one low-space clean
 /// after a large download three weeks ago, and a few cleans by hand. Deterministic for a given `now`.
 enum DemoFixtures {
-    static let gb: Double = 1_073_741_824
+    static let gb: Double = ByteSize.gb
 
     struct Output {
         var history: [RunRecord]       // oldest first

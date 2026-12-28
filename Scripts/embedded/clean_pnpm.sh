@@ -79,7 +79,7 @@ CACHE_DIR="$(pnpm cache path)"
 # Refuse to touch anything that does not look like a pnpm directory.
 guard() {
   case "$1" in
-    */pnpm|*/pnpm/*) ;;
+    */pnpm|*/pnpm/*|*/.pnpm-store|*/.pnpm-store/*) ;;
     *) echo "Refusing to touch unexpected path: $1" >&2; exit 1 ;;
   esac
 }
@@ -118,7 +118,8 @@ usage_kb() {
 
 free_kb() { df -k "$HOME" | awk 'NR==2 {print $4}'; }
 
-human() { awk -v kb="$1" 'BEGIN { if (kb >= 1048576) printf "%.1f GB", kb/1048576; else printf "%.1f MB", kb/1024 }'; }
+# Sizes in decimal units, as Finder and the app show them (KB here are 1024 bytes, as du counts).
+human() { awk -v kb="$1" 'BEGIN { b = kb * 1024; if (b >= 1e9) printf "%.1f GB", b / 1e9; else printf "%.1f MB", b / 1e6 }'; }
 
 # du exits 1 on an unreadable entry but still prints the total; never let that end the preview.
 dir_kb() { [[ -e "$1" ]] || { echo 0; return; }; { du -sk "$1" 2>/dev/null || true; } | awk '{ kb = $1 } END { print kb + 0 }'; }

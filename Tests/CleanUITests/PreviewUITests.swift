@@ -4,7 +4,7 @@ import CleanCore
 @testable import CleanUI
 
 final class PreviewTextsTests: XCTestCase {
-    let gb: Int64 = 1_073_741_824
+    let gb: Int64 = 1_000_000_000   // decimal, as the app shows sizes (0.9)
 
     func result(_ c: CleanerID, _ bytes: Int64?, _ bound: PreviewBound = .about, _ outcome: CleanerOutcome = .success) -> PreviewResult {
         PreviewResult(cleaner: c, outcome: outcome, bytes: bytes, bound: bound)
@@ -12,7 +12,7 @@ final class PreviewTextsTests: XCTestCase {
 
     func testAmounts() {
         XCTAssertEqual(Texts.previewAmount(result(.pnpm, 3 * gb + gb / 2)), "3.5 GB")
-        XCTAssertEqual(Texts.previewAmount(result(.mole, 783 * 1_048_576, .atLeast)), "783 MB+")
+        XCTAssertEqual(Texts.previewAmount(result(.mole, 783_000_000, .atLeast)), "783 MB+")
         XCTAssertEqual(Texts.previewAmount(result(.orbstack, 7 * gb, .atMost)), "up to 7.0 GB")
         XCTAssertEqual(Texts.previewAmount(result(.orbstack, nil)), "not measured")
     }

@@ -468,6 +468,60 @@ is open the preview does not open the Cleaning log, Show details does). Closing 
 `welcomeDone`. It is reopened from Settings › General › Welcome (Show Welcome…). The window is brought to
 the front and made key in all three Show app in modes. Step changes fade only when Reduce Motion is off.
 
+### Hardening (0.9)
+
+0.9 added no features. What changed underneath, for whoever touches these parts next:
+
+- **Sizes** are decimal everywhere (`ByteSize` in CleanCore: 1 GB = 10⁹ bytes, as Finder, About This
+  Mac and Storage settings count). `Format.bytes`, `LogLines.bytes`, `StatusReport`, the Shortcuts
+  dialog, `CLIFormat.bytes` (CleanControl cannot import CleanCore; it repeats the rule and
+  `CLITests.testFormatting` pins it), the daemon's messages and the scripts' `human()` all follow it.
+  `DiskReading.freeGB` and the thresholds are decimal too, so "5 GB" in Settings is what the panel
+  shows. Free space is still `statfs` `f_bavail` (what `df` and `diskutil` call free), not Finder's
+  figure, which adds purgeable space. Machine fields stay as they were (`Would free: … (<n> KB)` is KiB).
+- **Deleting.** The Trash step refuses a `~/.Trash` that is not a real folder and removes items
+  relative to the folder opened with `O_NOFOLLOW` (`CustomFolderSweeper.removeEntry`). `clean_orb.sh`
+  sends every docker command to `~/.orbstack/run/docker.sock`. Mole keep paths with `..`, `//` or
+  control characters are refused, and `MoleTrashGuard.moleAccepts` mirrors Mole 1.78's whitelist
+  loader, so a run never counts on an entry Mole drops. The daemon stops only processes whose open
+  deleted file is exactly the power log database (`PathRules.powerlogHolders`, `lsof -F pn`). The
+  Apple AI user step runs with `--user-only`. pnpm's guard accepts `.pnpm-store` folders.
+- **Stored data.** Unreadable settings load as an existing install's defaults (new cleaners stay
+  off), and the damaged blob is kept under `CleanMyMini.settings.v1.unreadable`. A save the
+  preferences system silently drops (disk full) is kept and written again after the next clean
+  (`retryPendingSave`). History falls back to appending in place, keeps a line it cannot write for the
+  next append, and serialises writers with `flock`. Keys and custom cleaners a later version wrote are
+  kept on save (`Settings.unknownKeys`, `JSONValue`). One bad trend reading costs only itself.
+  Fixtures for every version's settings, history, logs, totals, trend and update record are in
+  `StoredDataFixtureTests` and `UpdateRecordFixtureTests`; `StoreDurabilityTests` runs against a full
+  disk image when `CMM_FULL_VOLUME` points at one (`hdiutil create -size 2m -fs HFS+ …`).
+- **Coordinator.** Estimates never overlap a clean (`settleEstimates` before a run starts); a clock
+  set back ends a cooldown or snooze that is longer than it could be; a stale question is never run
+  after Not now (`PendingRun.id`); Clean all now and Run hold `runInProgress` from the click; a
+  question started by hand and left unanswered for an hour counts as Not now
+  (`manualQuestionLimit`), so it cannot block automatic cleaning for good. `holdForUpdate` stops any
+  clean or preview from starting while the updater swaps the bundle.
+- **Control channel.** The server notices a client that went away (`ControlClientWatch`), so
+  `clean --wait` stops waiting after Ctrl-C; a full server's `busy` answer reaches the command.
+- **Updater.** `ZipArchive.checkLocalRecords` checks every local header against the central
+  directory (name, method, sizes, CRC, inflated in memory with a cap) before `ditto` runs, so an
+  archive cannot unpack to more than it announces. The relaunch waits until the app is idle; a failed
+  swap-back keeps the staging folder.
+- **Welcome.** Shown at launch only to a fresh install: also not when settings or a launched version
+  were stored before this launch (`WelcomeRules.showsAtLaunch(existingInstall:)`). `--print-status`
+  says `welcome seen`, `not needed (set up before)` or `not shown yet`.
+- **Panel.** It never gets taller than the screen under the menu bar: `MenuBarController.fitPanelToScreen`
+  gives the rows `PopoverUIState.rowsRoom`, and compact rows scroll when they need more. Return no
+  longer presses Clean all now (the panel is key when it opens).
+- **Accessibility.** Decorative symbols are hidden from VoiceOver, every icon button has a label, the
+  running stage in the log stays a button, titles are headings, the menu bar item says when the app
+  is asking or space is low, VoiceOver hears a clean start and end and a question appear
+  (`announceChange`), Escape closes the welcome and What's new, Reduce Motion also stops the popover's
+  and the lists' animations, and coloured text uses `Color.freedText` / `Color.warningText` (darker in
+  light mode, about 4.5:1). Larger text: macOS does not offer Dynamic Type to apps like this one, so
+  sizes are fixed; every pane's content sits in a scroll view (About too, since 0.9), so a pane that
+  ever outgrows the window scrolls instead of being cut off (`SettingsLayoutTests.testLargerTextScrollsInsteadOfClipping`).
+
 ### Status for checking an install
 
 `CleanMyMini.app/Contents/MacOS/CleanMyMini --print-status` prints a report and exits, before any window,
@@ -490,7 +544,7 @@ is found in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin, it runs as the fi
 and the size it reports ("Removed: …") is kept next to the app's own free-space measurement. Not
 installed: the panel hides the row and Settings › Cleaners shows "Not installed". The estimate is `mo clean --dry-run` (at most every 30 min, and after
 a run, and after a Preview); Mole's preview leaves out npm, pnpm, pip and Docker, so it is shown as a
-lower bound ("747 MB+").
+lower bound ("783 MB+").
 
 Mole empties the Trash. With "Leave the Trash alone" on (Settings > Mole, the default),
 the app adds `~/.Trash` to `~/.config/mole/whitelist` just before each Mole process and removes
@@ -506,10 +560,17 @@ Power log and the Apple AI model bundles need root. They go through a signed lau
 Needs Xcode and an "Apple Development" or "Developer ID Application" signing certificate.
 
 ```
-tools/build-app.sh            # release build -> build/CleanMyMini.app (signed, verified)
+tools/build-app.sh            # release build -> build/CleanMyMini.app (universal, signed, verified)
 tools/build-app.sh --debug    # debug build
 SIGN_IDENTITY="Apple Development: …" tools/build-app.sh   # choose an identity
 ```
+
+Release builds are universal (arm64 and x86_64) since 0.9: `swift build --arch arm64 --arch x86_64`
+for the app, the daemon and the command; build-app.sh checks each with `lipo -archs` and makes the App
+Intents metadata from the arm64 constant values (they are the same for both). `ARCHS=arm64
+tools/build-app.sh` builds Apple silicon only; `--debug` builds this Mac's architecture. The app grows
+from about 13 to 25 MB (the zip from 4.6 to 8.3 MB). The x86_64 slice has not run yet: this Mac has no
+Rosetta, and no Intel Mac has tried it (docs/RELEASE-CHECKLIST.md).
 
 Tests: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`. The shipped scripts' previews also run there,
 in a sandbox (temporary HOME, fake `orbctl`/`docker`/`pnpm` that answer only read-only questions).
@@ -581,6 +642,11 @@ tools/release.sh --unnotarized                # skip notarisation (zip named -un
 ```
 
 The version is `CFBundleShortVersionString` (and `CFBundleVersion`) in `Resources/Info.plist`.
+
+Each notarised build also rewrites `version` and `sha256` in `packaging/homebrew/cleanmymini.rb`
+(step 6b; commit it with the release; `--publish` tolerates that one file being changed). The cask is
+not submitted while the repository is private; `docs/RELEASE-CHECKLIST.md` lists what going public
+takes (history without the early icon, licence, tests on other Macs, the cask).
 
 What the app's updater (0.8) relies on: the release's tag is `v<version>`, its assets are exactly
 `CleanMyMini-<version>.zip` (notarised, stapled, `ditto -c -k --keepParent`, one top folder
@@ -663,7 +729,9 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--mole-leave-trash on\|off` | Dry run only: Mole's "Leave the Trash alone" setting the dry run starts with. |
 | `--settings-search trash` | Dry run only: the Settings sidebar search starts with this text. |
 | `--settings-reveal moleLeaveTrash` | Dry run only: shortly after the first `--open-window`, open that setting's pane and highlight its row (held 30 s for screenshots). Names are the `SettingID` cases in `Sources/CleanUI/SettingsCatalog.swift`. |
-| `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. |
+| `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. Steps run one after another; each pane is laid out and measured twice, and a figure that changed between the two is marked `UNSTABLE` (0.9: before, a pane could be credited with the previous pane's height). "spare N pt" is the room left; About fills the pane by design (its content is checked in `SettingsLayoutTests.testAboutFitsTheRealWindow`). `SettingsLayoutTests` takes 7 pt off its offscreen window's room (`realWindowShortfall`), so it is as strict as the real window. |
+| `--data-dir <absolute dir>` | Dry run only (0.9): a fresh install in a folder of its own: settings in `<dir>/defaults.plist` (a defaults suite of its own, not `com.hetge.CleanMyMini.dryrun`) and history, totals and trend in `<dir>`. A new folder is a truly fresh install; `--print-status --dry-run --data-dir <dir>` reads it. |
+| `--no-stall-monitor` | Dry run only (0.9): no 50 ms main-thread probe (the `main thread: worst stall` lines), to measure idle CPU and wake-ups as a release build has them. |
 | `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |
 | `--welcome` | Dry run only: open the welcome about 1 s after launch, as on a fresh install (a dry run never opens it by itself). Closing it sets `welcomeDone` in the dry-run suite. |
 | `--welcome-step N` | Dry run only: open the welcome on step N (1 welcome, 2 found on this Mac, 3 permissions, 4 preview: starts the preview). Implies `--welcome`. |
@@ -707,6 +775,8 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
   `iconStyle` (`auto`, `light`, `dark`); Show app in: key `showIn` (`both`, `menubar`, `dock`). Unknown
   values read as the default (Automatic; Menu bar only). Dry runs keep all three in `com.hetge.CleanMyMini.dryrun`.
   The welcome was closed once: key `welcomeDone` (Bool) in the same domain.
+  A settings blob that could not be read is kept once under `CleanMyMini.settings.v1.unreadable` (0.9).
+  Dry runs no longer save the Cleaning log window's frame (it went to the real domain before 0.9).
 - History: `~/Library/Application Support/CleanMyMini/history.jsonl` (the newest 500 cleans); next to it
   `totals.json` (running totals, 0.6) and `trend.json` (free space about hourly, 90 days, 0.6). Dry runs
   use `$TMPDIR/CleanMyMini-dryrun/` (or `-fixture/` with the fixture flags). Settings 0.6 added `schedule`
@@ -736,12 +806,12 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 
 The README images in `docs/images/` (`popover-light`, `popover-dark`, `cleaning`, `ask`, `log`,
 `preview`, `script`, `settings-general`, `settings-cleaners`, `settings-developer`, `settings-custom`,
-`settings-orbstack`, `settings-permissions`, `settings-automatic`, `history`, `about`, `welcome`; not the `icon-*.gif`) come from
+`settings-orbstack`, `settings-permissions`, `settings-automatic`, `settings-updates`, `history`, `about`, `welcome`; not the `icon-*.gif`) come from
 dry-run instances of the debug build, one window each, captured by window id (`screencapture -l -o`, no
 shadow) and rewritten as 256-colour sRGB PNGs by `tools/quantize-png.swift`:
 
 ```
-tools/screenshots.sh                 # build (debug), then capture all seventeen
+tools/screenshots.sh                 # build (debug), then capture all eighteen
 tools/screenshots.sh --no-build ask  # recapture some, by name
 ```
 
