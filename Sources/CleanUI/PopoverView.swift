@@ -28,6 +28,8 @@ public struct PopoverView: View {
     /// Called by the power button. The app passes `NSApp.terminate(nil)`.
     var quit: () -> Void
     let ui: PopoverUIState
+    /// The app's updater (0.8): the update line's buttons.
+    var updates: (any UpdateActions)?
 
     public init(state: AppState, actions: any AppActions,
                 openSettings: @escaping () -> Void = {},
@@ -35,7 +37,8 @@ public struct PopoverView: View {
                 openSettingsPane: @escaping (SettingsPane) -> Void = { _ in },
                 openLog: @escaping (LogWindowRequest) -> Void = { _ in },
                 quit: @escaping () -> Void = {},
-                ui: PopoverUIState = PopoverUIState()) {
+                ui: PopoverUIState = PopoverUIState(),
+                updates: (any UpdateActions)? = nil) {
         self.state = state
         self.actions = actions
         self.openSettings = openSettings
@@ -44,6 +47,7 @@ public struct PopoverView: View {
         self.openLog = openLog
         self.quit = quit
         self.ui = ui
+        self.updates = updates
     }
 
     /// `confirmingOrb` starts with the OrbStack confirmation shown (snapshots).
@@ -186,6 +190,9 @@ public struct PopoverView: View {
         if !state.settings.cleaningReviewed {
             Notice(systemImage: "eye", tint: .blue,
                    text: state.settings.autoCleanEnabled ? Texts.firstPreviewNotice : Texts.firstPreviewNoticeManual) { EmptyView() }
+        }
+        if state.update.showsInPanel(now: state.now()) {
+            UpdatePanelLine(status: state.update, updates: updates, openUpdates: { openSettingsPane(.updates) })
         }
         let newCleaners = Texts.newCleanersToMention(state)
         if !newCleaners.isEmpty {

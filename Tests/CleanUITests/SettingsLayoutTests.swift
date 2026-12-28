@@ -72,6 +72,31 @@ final class SettingsLayoutTests: XCTestCase {
         print("settings layout:\n" + report.joined(separator: "\n"))
     }
 
+    /// Settings › Updates in each of its states (0.8): none may scroll.
+    func testUpdatesPaneFitsInEveryState() {
+        let state = PreviewFixtures.settingsWorstCase()
+        let h = host(state, pane: .updates)
+        defer { h.window.close() }
+        var long = PreviewFixtures.sampleUpdate()
+        let doubled = long.offer!.notes.map { $0 + " " + $0 }
+        long.offer?.notes = doubled
+        var unavailable = PreviewFixtures.sampleUpdate()
+        unavailable.oneClickUnavailable = "This copy is a development build, not a signed release."
+        var working = PreviewFixtures.sampleUpdate()
+        working.install = .working(step: "Downloading", fraction: 0.4)
+        var none = PreviewFixtures.sampleUpdate(check: .couldNotCheck("GitHub could not be reached."))
+        none.offer = nil
+        for (label, status) in [("idle", PreviewFixtures.sampleUpdate()), ("long notes", long), ("page only", unavailable),
+                                ("working", working), ("failed", PreviewFixtures.sampleUpdate(failed: true)), ("none", none)] {
+            state.update = status
+            h.navigation.open(.general); spin(0.2)
+            h.navigation.open(.updates); spin()
+            for one in SettingsLayoutProbe.measure(h.window.contentView!) {
+                XCTAssertTrue(one.fits, "updates (\(label)) scrolls: \(one)")
+            }
+        }
+    }
+
     func testEveryRowHasASearchEntryAndEveryEntryARow() {
         let state = PreviewFixtures.settingsWorstCase()
         let h = host(state, pane: .general)

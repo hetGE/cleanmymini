@@ -86,6 +86,8 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
             identifier = "cleaning"
         case .cleaningFinished:
             identifier = "cleaning"   // replaces "started"
+        case .updateAvailable:
+            identifier = "update"
         }
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { [log] error in
             if let error { log.error("Notification failed: \(error.localizedDescription, privacy: .public)") }

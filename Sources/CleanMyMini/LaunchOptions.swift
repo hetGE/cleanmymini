@@ -128,6 +128,23 @@ struct LaunchOptions {
     /// `--show-cli-install` (dry run only): at the `--open-window-after` time, open Settings › General
     /// with the command line tool's Install sheet.
     var showCLIInstall = false
+    /// `--update-feed <file.json>|http://127.0.0.1:<port>/<path>` (dry run only, 0.8): read release
+    /// information from there instead of GitHub; downloads must come from the same folder or server.
+    /// The checks of the download are the same as always.
+    var updateFeed: String? = nil
+    /// `--update-current-version X.Y.Z` (dry run only): act as if this copy were that version.
+    var updateCurrentVersion: String? = nil
+    /// `--update-allow-any-location` (dry run only): a copy outside Applications, or a development
+    /// build, may still update itself in one click (the download is checked in full).
+    var updateAllowAnyLocation = false
+    /// `--update-auto-install N` (dry run only): press Update N seconds after an offer appears.
+    var updateAutoInstall: Double? = nil
+    /// `--update-check-now` (dry run only): press Check Now at the `--open-window-after` time.
+    var updateCheckNow = false
+    /// `--update-step-delay N` (dry run only): wait N seconds after each step of an update (screenshots).
+    var updateStepDelay: Double? = nil
+    /// `--whats-new` (dry run only): open the "What's new" window about a second after launch.
+    var whatsNew = false
     /// `--print-status`: print a read-only status report and exit (works without `--dry-run`).
     var printStatus = false
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
@@ -345,6 +362,27 @@ struct LaunchOptions {
         }
         if arguments.contains("--show-cli-install") {
             if dryRun { showCLIInstall = true } else { ignored.append("--show-cli-install") }
+        }
+        if let raw = Self.value(after: "--update-feed", in: arguments) {
+            if dryRun { updateFeed = raw } else { ignored.append("--update-feed") }
+        }
+        if let raw = Self.value(after: "--update-current-version", in: arguments) {
+            if dryRun { updateCurrentVersion = raw } else { ignored.append("--update-current-version") }
+        }
+        if arguments.contains("--update-allow-any-location") {
+            if dryRun { updateAllowAnyLocation = true } else { ignored.append("--update-allow-any-location") }
+        }
+        if let raw = Self.value(after: "--update-auto-install", in: arguments) {
+            if dryRun { updateAutoInstall = Double(raw).map { max(0, $0) } } else { ignored.append("--update-auto-install") }
+        }
+        if arguments.contains("--update-check-now") {
+            if dryRun { updateCheckNow = true } else { ignored.append("--update-check-now") }
+        }
+        if let raw = Self.value(after: "--update-step-delay", in: arguments) {
+            if dryRun { updateStepDelay = Double(raw).map { min(max(0, $0), 60) } } else { ignored.append("--update-step-delay") }
+        }
+        if arguments.contains("--whats-new") {
+            if dryRun { whatsNew = true } else { ignored.append("--whats-new") }
         }
         if let raw = Self.value(after: "--fake-permissions", in: arguments) {
             if dryRun {

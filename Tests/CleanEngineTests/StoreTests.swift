@@ -40,6 +40,27 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.load(), expected)
     }
 
+    /// 0.8 added `checkForUpdates`: a blob saved by 0.7 (no such key) loads with it on, and
+    /// everything it had stays; off round-trips.
+    func testSettingsFrom07CheckForUpdates() throws {
+        let d = freshDefaults()
+        let store = UserDefaultsSettingsStore(defaults: d)
+        var old = Settings()
+        old.thresholdGB = 8
+        old.schedule = CleaningSchedule(kind: .weekly, weekday: 1, hour: 3, minute: 0)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        XCTAssertNotNil(json.removeValue(forKey: "checkForUpdates"))
+        d.set(try JSONSerialization.data(withJSONObject: json), forKey: UserDefaultsSettingsStore.defaultKey)
+        let loaded = store.load()
+        XCTAssertTrue(loaded.checkForUpdates)
+        XCTAssertEqual(loaded.thresholdGB, 8)
+        XCTAssertEqual(loaded.schedule, old.schedule)
+        var off = loaded
+        off.checkForUpdates = false
+        store.save(off)
+        XCTAssertFalse(store.load().checkForUpdates)
+    }
+
     func rec(_ i: Int) -> RunRecord {
         RunRecord(id: UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", i))!, date: Date(timeIntervalSince1970: Double(i)), trigger: i % 2 == 0 ? .manual : .automatic,
                   freeBytesBefore: Int64(i), freeBytesAfter: Int64(i * 2),

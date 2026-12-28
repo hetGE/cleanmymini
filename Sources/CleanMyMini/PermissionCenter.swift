@@ -183,15 +183,27 @@ final class PermissionCenter: PermissionActions {
     /// The one automatic fix: a helper left running from an older copy of the app is replaced
     /// without asking, once per launch. It was already approved; this only restarts it.
     private var replacedOldHelper = false
+    /// The first launch after an update (0.8): a helper that is registered but does not answer
+    /// (launchd still holds the old job) is re-registered once, as an older one is.
+    private var afterUpdate = false
+
+    /// Called once on the first launch of a newer version.
+    func recheckAfterUpdate() {
+        afterUpdate = true
+        trace("permissions: first launch of this version; checking the root helper")
+        refreshPermissions()
+    }
 
     private func publish(_ report: PermissionReport) {
         let previous = state.permissions
         state.permissions = report
         if !dryRun, !replacedOldHelper,
-           report[.rootHelper]?.detail == SystemPermissionChecker.olderHelperDetail,
+           report[.rootHelper]?.detail == SystemPermissionChecker.olderHelperDetail
+               || (afterUpdate && UserDefaults.standard.bool(forKey: Self.helperWantedKey)
+                   && report[.rootHelper]?.detail == SystemPermissionChecker.unreachableDetail),
            !isCleaning {
             replacedOldHelper = true
-            trace("permissions: root helper is an older version; re-registering it")
+            trace("permissions: root helper is an older version or not answering after an update; re-registering it")
             enableRootHelper(reinstall: true)
         } else if !dryRun, !replacedOldHelper, !isCleaning,
                   UserDefaults.standard.bool(forKey: Self.helperWantedKey),

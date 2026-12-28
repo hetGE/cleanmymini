@@ -200,8 +200,11 @@ for you; the panel and Settings mention them once.
   Shortcuts actions (Clean Now, Preview Clean, Get Free Space, Get Last Clean), also in Spotlight and
   Siri. Both ask the running app, so the same rules apply; a busy tool is skipped and reported, never
   asked about. See [Command line](#command-line).
+- **Stays up to date.** Checks the app's GitHub releases once a day and offers a newer version in
+  the panel and Settings > Updates; Update installs it in one click after checking it, then restarts.
+  "What's new" shows after an update. See [Updates](#updates).
 - **Settings with search.** Thresholds, cleaners, your own cleaners, options, OrbStack mode, Mole
-  options, permissions and history, all in one window.
+  options, permissions, history and updates, all in one window.
 
 ## Requirements
 
@@ -362,6 +365,34 @@ ones; skip busy ones or wait up to 10 minutes for them), **Preview Clean** (retu
 and the total in bytes), **Get Free Space** (a size) and **Get Last Clean**. "Clean my Mac with
 CleanMyMini", "Preview a clean in CleanMyMini" and "Free space in CleanMyMini" work in Spotlight and
 with Siri. They run inside the app, by the same rules as the command; History says "Shortcut".
+
+## Updates
+
+At launch and once a day (Settings > Updates > Check for updates automatically, on by default; or
+Check Now), the app asks GitHub for the latest release of this repository.
+
+- **What is sent.** One plain `GET https://api.github.com/repos/hetGE/cleanmymini/releases/latest`
+  with the headers `User-Agent: CleanMyMini/<version>`, `Accept: application/vnd.github+json`,
+  `X-GitHub-Api-Version` and `Accept-Language: en` (and the ETag of the previous answer, so an
+  unchanged answer costs nothing). No identifiers, no cookies, no account, nothing about the Mac or
+  its disk. Failures back off (1, 2, 4… hours, at most a day) and GitHub's rate limits are respected.
+  While the repository's releases are not public, GitHub answers "not found" and the app says nothing.
+- **What it offers.** A newer release (not drafts or pre-releases) shows a calm line in the panel and
+  its notes in Settings > Updates, with Update, Later and Skip This Version, and one notification per
+  version. Nothing installs without a click, and never while a clean, a preview or a question is open.
+- **How an update is verified.** Update downloads `CleanMyMini-<version>.zip` and its `.sha256` over
+  HTTPS from this repository's releases on GitHub only, checks the size and the checksum, refuses an
+  archive with anything outside `CleanMyMini.app` (absolute paths, `..`, symbolic links), unpacks it
+  next to the installed app, and installs it only if it is `com.hetge.CleanMyMini`, the offered
+  version and newer than the running one, its signature is valid (deep, strict) and comes from the
+  developer's Developer ID (team 7T4C477WWF), it is notarised by Apple (and accepted by Gatekeeper),
+  and the root helper and the `cleanmymini` command inside carry the same signature. Then the new copy
+  replaces the old one in one step (the old one is put back if anything fails) and the app restarts.
+- **When it opens the release page instead.** Any check failing (the download is deleted and the panel
+  says it could not be verified), a copy that is not in `/Applications` or `~/Applications`, one that
+  macOS runs from a temporary location or a read-only disk, and development builds.
+- **After an update** "What's new" shows the new version's changes once, and the root helper is checked
+  (if macOS asks to approve it again, Settings > Permissions says so).
 
 ## Mole
 

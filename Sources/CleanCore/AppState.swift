@@ -57,6 +57,10 @@ public final class AppState {
     public var scheduleNext: Date? = nil
     /// What started the clean the current question is about (meaningful while `phase` is `.asking`).
     public var askingFor: RunTrigger = .automatic
+    /// Update check and one-click update (0.8). Written by the app's updater.
+    public var update: UpdateStatus = UpdateStatus()
+    /// The running version's CHANGELOG entry, for the "What's new" window; nil when unknown.
+    public var whatsNew: WhatsNew? = nil
     /// The engine's clock (a dry run can move it); the interface reads "now" from it.
     @ObservationIgnored public var now: @Sendable () -> Date = { Date() }
     public init() {}

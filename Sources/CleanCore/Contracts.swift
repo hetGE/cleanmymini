@@ -144,6 +144,10 @@ public struct Settings: Codable, Equatable, Sendable {
     /// set or changed). Written by the coordinator; nil until a schedule is first switched on.
     public var scheduleLastSlot: Date? = nil
 
+    // 0.8
+    /// Ask GitHub once a day whether a newer version is out. On by default.
+    public var checkForUpdates: Bool = true
+
     public init() {}
 
     enum CodingKeys: String, CodingKey {
@@ -151,7 +155,7 @@ public struct Settings: Codable, Equatable, Sendable {
              appleAIIncludeModelBundles, stopAtTargetGB, launchAtLogin, autoCleanEnabled,
              moleLeaveTrash, knownCleaners, cleaningReviewed, trashMinAgeDays, newCleanersNotice,
              customCleaners, minimumBytes, xcodeKeepDerivedDays, brewPruneDays, pnpmKeepStore, moleKeepPaths,
-             schedule, scheduleLastSlot
+             schedule, scheduleLastSlot, checkForUpdates
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -179,6 +183,7 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(moleKeepPaths, forKey: .moleKeepPaths)
         try c.encode(schedule, forKey: .schedule)
         try c.encodeIfPresent(scheduleLastSlot, forKey: .scheduleLastSlot)
+        try c.encode(checkForUpdates, forKey: .checkForUpdates)
     }
 
     /// The minimum of a cleaner (bytes), nil when it always runs.
@@ -225,6 +230,8 @@ public struct Settings: Codable, Equatable, Sendable {
         // 0.6
         schedule = (try? c.decodeIfPresent(CleaningSchedule.self, forKey: .schedule)) ?? d.schedule
         scheduleLastSlot = try? c.decodeIfPresent(Date.self, forKey: .scheduleLastSlot)
+        // 0.8
+        checkForUpdates = (try? c.decodeIfPresent(Bool.self, forKey: .checkForUpdates)) ?? d.checkForUpdates
         let enabled = try Self.cleanerSet(c, .enabledCleaners) ?? d.enabledCleaners
         // Saved before `knownCleaners` existed: it knew the original four.
         let known = try Self.cleanerSet(c, .knownCleaners) ?? CleanerID.original
@@ -446,6 +453,8 @@ public enum AppNotification: Equatable, Sendable {
     case stillLow(freeBytes: Int64)                   // cleaned but still under the threshold
     /// Space is low, but automatic cleaning waits until the user has seen a preview (fresh install).
     case previewFirst(freeBytes: Int64)
+    /// A newer version is out (0.8): at most once per version.
+    case updateAvailable(version: String)
 }
 
 public protocol Notifying: Sendable {

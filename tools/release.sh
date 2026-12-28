@@ -281,6 +281,9 @@ EOF
 fi
 
 # --- 6. zip and checksum ---------------------------------------------------
+# The .sha256 asset is exactly what `shasum -a 256 <name>.zip` prints in the zip's folder: one line,
+# "<64 lowercase hex digits><two spaces><name>.zip". The app's updater (CleanUpdate ChecksumFile)
+# accepts only that line for that name: keep the format.
 step "packaging $ZIP"
 run rm -f "$ZIP" "$SHA"
 run ditto -c -k --keepParent "$APP" "$ZIP"
@@ -291,10 +294,31 @@ if [[ "$DRY_RUN" == 0 ]]; then
 fi
 
 # --- 7. release notes ------------------------------------------------------
+# The body of the GitHub release, which the app shows when it offers the update (0.8): this
+# version's CHANGELOG entry, then the install steps. The app shows what comes before "## Install".
+changelog_entry() {
+    awk -v v="$VERSION" '
+        /^## / { if (found) exit; if ($2 == v) { found = 1; next } }
+        found { print }
+    ' "$ROOT/CHANGELOG.md"
+}
+ENTRY="$(changelog_entry)"
+ENTRY="$(printf '%s\n' "$ENTRY" | sed -e '/[^[:space:]]/,$!d')"   # no leading blank lines ($(...) drops trailing ones)
+if [[ -z "$ENTRY" ]]; then
+    [[ "$PUBLISH" == 1 && "$DRY_RUN" == 0 ]] && die "CHANGELOG.md has no entry for $VERSION"
+    echo "warning: CHANGELOG.md has no entry for $VERSION; the notes will only have the install steps" >&2
+fi
 write_notes() {
-    echo "CleanMyMini $VERSION (build $BUILD) for macOS 14 or later."
-    echo
+    if [[ -n "$ENTRY" ]]; then
+        echo "## What's new in $VERSION"
+        echo
+        printf '%s\n' "$ENTRY"
+        echo
+    fi
     echo "## Install"
+    echo
+    echo "CleanMyMini $VERSION (build $BUILD) for macOS 14 or later. A copy of 0.8 or later in Applications"
+    echo "offers this update by itself (Settings › Updates)."
     echo
     if [[ "$NOTARIZE" != 0 ]]; then
         cat <<EOF
@@ -327,11 +351,13 @@ EOF
 step "release notes: $NOTES"
 if [[ "$DRY_RUN" == 0 ]]; then
     write_notes >"$NOTES"
+else
+    write_notes | sed "s/^/    | /"
 fi
 
 # --- 8. publish ------------------------------------------------------------
 GH=(gh release create "$TAG" "$ZIP" "$SHA" --repo "$REPO" --target "$(git rev-parse HEAD)"
-    --title "CleanMyMini $VERSION" --notes-file "$NOTES" --generate-notes)
+    --title "CleanMyMini $VERSION" --notes-file "$NOTES")
 [[ "$NOTARIZE" != 0 ]] || GH+=(--prerelease)
 
 if [[ "$PUBLISH" == 1 ]]; then

@@ -19,8 +19,18 @@ struct SettingsCheck {
             steps.append {
                 guard let view = windows.settingsWindow?.contentView else { return trace("settings-check: no window") }
                 let m = SettingsLayoutProbe.measure(view)
-                let verdict = m.allSatisfy(\.fits) ? "fits" : "SCROLLS"
-                trace("settings-check: pane \(pane.rawValue) \(verdict): " + m.map(\.description).joined(separator: "; "))
+                guard !m.allSatisfy(\.fits) else {
+                    return trace("settings-check: pane \(pane.rawValue) fits: " + m.map(\.description).joined(separator: "; "))
+                }
+                // Switching from History's list to a form can leave the list's table measured for a
+                // moment: measure once more before calling it a scroll.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    MainActor.assumeIsolated {
+                        let again = SettingsLayoutProbe.measure(view)
+                        let verdict = again.allSatisfy(\.fits) ? "fits (settled; first \(m.map(\.description).joined(separator: "; ")))" : "SCROLLS"
+                        trace("settings-check: pane \(pane.rawValue) \(verdict): " + again.map(\.description).joined(separator: "; "))
+                    }
+                }
             }
         }
         steps.append { nav.open(.general) }

@@ -318,6 +318,83 @@ on the app module's sources, the `.swiftconstvalues` files and the binary, writi
 fails if any of the four actions is missing. The system indexes it (`linkd`) for an app in
 /Applications; a copy elsewhere, or one never launched from there, may not show up in Shortcuts.
 
+### Updates (0.8)
+
+No Sparkle and no feed of our own: the source is GitHub's releases API of this repository,
+unauthenticated. The work is in `Sources/CleanUpdate` (Foundation and Security only, tested in
+`CleanUpdateTests`); the app's `Updater` (`Sources/CleanMyMini/Updater.swift`) schedules it and writes
+`AppState.update` / `AppState.whatsNew`; the panel line, Settings › Updates and the "What's new"
+window are in CleanUI `UpdatesPane.swift`.
+
+**Check** (`UpdateChecker`): `GET https://api.github.com/repos/hetGE/cleanmymini/releases/latest`
+(with the hidden default `updatesIncludePrereleases` set: `releases?per_page=20`, highest version)
+through an ephemeral session without cookies, cache or credentials; headers `User-Agent:
+CleanMyMini/<version>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version`, `Accept-Language:
+en`, and `If-None-Match` with the stored ETag (a `304` reuses the stored body). `404` (the answer while
+the repository is private) is "no information": quiet, no banner, no back-off; Settings says "Could not
+check. No release information is published yet." only after Check Now. `403`/`429` with
+`X-RateLimit-Remaining: 0`/`X-RateLimit-Reset` or `Retry-After` wait until then. Other failures back
+off 1, 2, 4… hours, at most 24 (`CheckSchedule`). Checks: 10 s after launch unless one ran in the last
+hour, then whenever due (a 15-minute timer), only while Settings › Updates › Check for updates
+automatically (`Settings.checkForUpdates`, default on) is on; Check Now any time. Versions compare by
+semantic versioning (`SemanticVersion`: pre-releases sort before their release; drafts and
+pre-releases are ignored).
+
+**Offer** (`ReleaseFeed.verdict`): the release must have the assets `CleanMyMini-<version>.zip` and
+`CleanMyMini-<version>.zip.sha256`, both `https://github.com/hetGE/cleanmymini/releases/download/…`
+(no credentials, no `..`), the zip at most 64 MB and the checksum file at most 1 KB; otherwise it is
+offered with its release page only. The panel shows "CleanMyMini 0.9 is available." with Update… (opens
+Settings › Updates) and ✕ (Later: hidden for 24 h); Settings shows the first three notes (the body up to
+`## Install`) with Update, Release Page, Later and Skip This Version. One notification per version
+(`notifiedVersion`), none for a skipped one, posted only while no clean, question or preview is open.
+
+**Install** (`UpdatePipeline`, `ZipArchive`, `CodeVerifier`, `BundleSwap`, `Relauncher`), refused
+(release page instead) while cleaning, asking or previewing, and for a copy that `InstallPlace.refusal`
+rejects: not an `.app`, translocated, on a read-only volume, its folder or itself not writable, not in
+`/Applications` or `~/Applications`, or not a release build (the running copy must satisfy the same
+Developer ID requirement as an update). Then:
+
+1. A staging folder on the app's volume (`FileManager.url(for: .itemReplacementDirectory, …)`).
+2. Download the `.sha256` and the zip: the first URL must be the repository's release download, redirects
+   only to https `github.com` or `*.githubusercontent.com`; the body must be exactly the announced size
+   (stopped as soon as it is larger).
+3. The checksum file must be one line `<64 lowercase hex>  CleanMyMini-<version>.zip` (`ChecksumFile`;
+   what `shasum -a 256` writes; tested against the real files in `build/release/`), and match.
+4. The zip's central directory is read before unpacking: every entry inside `CleanMyMini.app/`, no
+   absolute paths, `..`, `.`, empty parts, backslashes, control characters, symbolic links, encryption,
+   zip64, duplicate names (ignoring case), at most 20,000 entries and 512 MB; `Contents/Info.plist`
+   present. `ditto -x -k --noqtn` unpacks it, and the tree is checked again with `lstat` (only the app
+   at the top, regular files and folders only, no hard links).
+5. `CodeVerifier.release.verifyUpdate`: `CFBundleIdentifier` exactly `com.hetge.CleanMyMini`, version
+   equal to the offered one and greater than the running one; `SecStaticCodeCheckValidity` with
+   `kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate` and the requirement
+   `anchor apple generic and identifier "com.hetge.CleanMyMini" and certificate leaf[subject.OU] =
+   "7T4C477WWF" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate
+   leaf[field.1.2.840.113635.100.6.1.13] exists`; the same for `Contents/MacOS/CleanMyMiniDaemon`
+   (identifier `com.hetge.CleanMyMini.daemon`) and `Contents/Helpers/cleanmymini`
+   (`com.hetge.CleanMyMini.cli`); the requirement `notarized`; and `spctl --assess --type execute`
+   must say `source=Notarized Developer ID` with this team. No flag relaxes any of this.
+6. If a clean started meanwhile, wait for it to end. `renamex_np(…, RENAME_SWAP)` exchanges the new
+   and the installed bundle in one step (rename aside and back where the file system cannot swap); the
+   signature is checked again in place and the swap undone if it fails; the old copy and the staging
+   folder are deleted.
+7. `/bin/sh` in a session of its own waits (at most 30 s) for this pid to exit, then runs `open <app>`
+   (a dry run: the bundle's executable with the same test flags, minus `--update-current-version`,
+   `--update-auto-install`, `--update-step-delay`); the app quits.
+
+Any failure deletes the staging folder and says so in the panel and Settings: "The update could not be
+verified, so it was not installed. …" (refused by a check) or "The update did not finish. …" (network),
+with Release Page. A dry run installs only from a test feed (`--update-feed`) into a copy outside
+`/Applications` and `~/Applications` (with `--update-allow-any-location`); anything else is refused.
+
+**After an update**: `CleanMyMini.lastLaunchedVersion` (defaults) older than the running version, or
+missing on an install with history or a finished welcome, opens "What's new" once (the running
+version's entry of `Contents/Resources/CHANGELOG.md`, which build-app.sh copies in; also Settings ›
+Updates › What's new), and `PermissionCenter.recheckAfterUpdate()` checks the root helper: one that is
+older, or registered but not answering, is re-registered once (the daemon exits by itself when its
+binary changes, and launchd starts the new one at the same path); one waiting for approval shows in
+Permissions as before.
+
 ### Preview and the first clean
 
 Preview (the panel's Preview button, the eye on each row, Settings › Automatic Cleaning) lists what a
@@ -503,7 +580,16 @@ tools/release.sh --publish                    # build and create the GitHub rele
 tools/release.sh --unnotarized                # skip notarisation (zip named -unnotarized)
 ```
 
-The version is `CFBundleShortVersionString` (and `CFBundleVersion`) in `Resources/Info.plist`. `--publish`
+The version is `CFBundleShortVersionString` (and `CFBundleVersion`) in `Resources/Info.plist`.
+
+What the app's updater (0.8) relies on: the release's tag is `v<version>`, its assets are exactly
+`CleanMyMini-<version>.zip` (notarised, stapled, `ditto -c -k --keepParent`, one top folder
+`CleanMyMini.app`, no symbolic links) and `CleanMyMini-<version>.zip.sha256` (one line as `shasum -a 256`
+prints it in the zip's folder: `<64 lowercase hex>  CleanMyMini-<version>.zip`), and it is neither a draft
+nor a pre-release. The release body is `## What's new in <version>`, this version's CHANGELOG entry, then
+`## Install` and the install steps (release.sh writes it from CHANGELOG.md; `--publish` refuses without an
+entry); the app shows what comes before `## Install`. A `-unnotarized` zip is never offered in one click.
+Updates start working without a new build on the day the repository (its releases) becomes public. `--publish`
 refuses to run with uncommitted changes, with HEAD not pushed to origin, with a new `--version`/`--build`
 (commit and push the bump first), or when the tag or release already exists.
 
@@ -571,7 +657,7 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--dry-run-log-lines N` | Dry run only: each cleaner prints N lines at 200 lines/s (log window performance check). |
 | `--dry-run-fail appleAI,pnpm` | Dry run only: these cleaners end with a failure. |
 | `--dry-run-unavailable mole` | Dry run only: these cleaners report "not installed" and are hidden. |
-| `--settings-tab cleaners` | Dry run only: the Settings window opens on that pane: `general`, `disk`, `automatic`, `cleaners`, `developer`, `custom`, `options`, `appleAI`, `orbstack`, `mole`, `permissions`, `history`, `about` (case-insensitive). |
+| `--settings-tab cleaners` | Dry run only: the Settings window opens on that pane: `general`, `disk`, `automatic`, `cleaners`, `developer`, `custom`, `options`, `appleAI`, `orbstack`, `mole`, `permissions`, `history`, `updates`, `about` (case-insensitive). |
 | `--cleaners defaults\|all\|none\|xcode,trash,…` | Dry run only: the cleaners switched on when the dry run starts (kept in the dry-run suite); `defaults` is a new install's set. |
 | `--new-cleaners-note all\|none\|xcode,homebrew,…` | Dry run only: stage the note an update shows for new cleaners it left off (as after an upgrade from 0.3); `all` is the four of 0.4. |
 | `--mole-leave-trash on\|off` | Dry run only: Mole's "Leave the Trash alone" setting the dry run starts with. |
@@ -595,6 +681,13 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--history-fixture demo\|<file.jsonl>` | Dry run only: start with this history in a folder of its own (`$TMPDIR/CleanMyMini-dryrun-fixture/`, emptied first); the totals are built from it as on a first 0.6 launch. `demo` makes up about 40 weeks of cleans ending now (weekly scheduled cleans, one low-space clean after a large download three weeks ago, a few by hand; Xcode and Homebrew left to Mole), ending at the free space the dry run starts with. |
 | `--trend-fixture demo\|<file.json>` | Dry run only: start with these free-space readings (`{"samples":[{"t":<unix seconds>,"free":<bytes>,"c":true}]}` or a bare list); `demo` matches the demo history. |
 | `--probe-processes Xcode,java` | Dry run only: the activity probe reports these process names as running (custom busy rules by name; Mole's Xcode check, so the Xcode step takes derived data). Also replaces the real probe, so images do not depend on what runs on the Mac. |
+| `--update-feed <file.json>\|http://127.0.0.1:<port>/<path>` | Dry run only: read the release JSON (GitHub's shape) from there instead of GitHub; its downloads must be in the same folder or on the same server (http allowed only there, no redirects). Every check of the download stays as it is. Checks at every launch. |
+| `--update-current-version X.Y.Z` | Dry run only: the updater acts as if this copy were that version (also for "What's new"). |
+| `--update-allow-any-location` | Dry run only: a copy outside Applications, or a development build, may still update itself in one click (to test the swap in a scratch folder). The download's checks are not changed. |
+| `--update-auto-install N` | Dry run only: press Update N s after an offer appears. |
+| `--update-check-now` | Dry run only: press Check Now at the `--open-window-after` time (shows "Could not check" states). |
+| `--update-step-delay N` | Dry run only: wait N s after the download is verified, before installing (screenshots of the progress). |
+| `--whats-new` | Dry run only: open the "What's new" window about a second after launch. |
 
 In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), as are
 the app icon file (`app icon: …`), visibility changes (`visibility: …`), Dock clicks (`reopen: …`), the
@@ -619,6 +712,11 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
   use `$TMPDIR/CleanMyMini-dryrun/` (or `-fixture/` with the fixture flags). Settings 0.6 added `schedule`
   and `scheduleLastSlot`; history and logs may now say `"trigger":"scheduled"`, which a version before
   0.6 cannot read (it skips those lines; everything else still loads).
+- Updates (0.8): `Settings.checkForUpdates` in the settings blob; the updater's own record in key
+  `CleanMyMini.updates.v1` (JSON: last attempt and check, failures, rate-limit end, ETag and body of the
+  last answer, the offer, skipped, notified and "later" versions); `CleanMyMini.lastLaunchedVersion`;
+  hidden `updatesIncludePrereleases` (Bool). Dry runs keep them in the dry-run suite. An update's staging
+  folder is the system's item-replacement folder on the app's volume, deleted when it ends.
 - Control socket (0.7): `~/Library/Application Support/CleanMyMini/control/control.sock` (folder 0700,
   socket 0600), removed when the app quits; dry runs `$TMPDIR/CleanMyMini-dryrun-control/`. History and
   logs may say `"trigger":"commandLine"` or `"shortcut"`, which a version before 0.7 skips.

@@ -5,7 +5,7 @@ import CleanCore
 
 /// The panes of the Settings window, in sidebar order.
 public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable {
-    case general, disk, automatic, cleaners, developer, custom, options, appleAI, orbstack, mole, permissions, history, about
+    case general, disk, automatic, cleaners, developer, custom, options, appleAI, orbstack, mole, permissions, history, updates, about
     public var id: String { rawValue }
 
     public var title: String {
@@ -22,6 +22,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .mole: "Mole"
         case .permissions: "Permissions"
         case .history: "History"
+        case .updates: "Updates"
         case .about: "About"
         }
     }
@@ -41,6 +42,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .mole: "pawprint.fill"
         case .permissions: "hand.raised.fill"
         case .history: "clock.arrow.circlepath"
+        case .updates: "arrow.down.circle.fill"
         case .about: "info"
         }
     }
@@ -59,6 +61,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         case .mole: .brown
         case .permissions: .blue
         case .history: .indigo
+        case .updates: .green
         case .about: .gray
         }
     }
@@ -68,7 +71,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
         [.general, .disk, .automatic],
         [.cleaners, .developer, .custom, .options, .appleAI, .orbstack, .mole],
         [.permissions, .history],
-        [.about],
+        [.updates, .about],
     ]
 
     /// Name used by `--settings-tab` and `--open-window`. Accepts the raw value in any case and a
@@ -88,6 +91,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
             "mole": .mole,
             "permissions": .permissions,
             "history": .history,
+            "updates": .updates, "update": .updates, "softwareupdate": .updates,
             "about": .about,
         ]
         guard let pane = aliases[key] else { return nil }
@@ -125,6 +129,8 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // Permissions
     case permRootHelper, permHelperFullDisk, permAppFullDisk, permNotifications, permLaunchAtLogin
     case turnOffRootHelper, checkPermissions
+    // Updates (0.8)
+    case checkForUpdates, updateStatus, updateOffer, whatsNew
     // History, About
     case history, version, acknowledgements
 
@@ -326,6 +332,19 @@ public enum SettingsCatalog {
         case .history:
             return e(.history, "Past cleans", "", ["history", "log", "freed", "runs", "previous", "record",
                                                    "total", "totals", "since", "per cleaner", "scheduled", "low space"])
+        case .checkForUpdates:
+            return e(.updates, "Check for updates automatically", "Once a day, CleanMyMini asks GitHub for its latest release.",
+                     ["update", "updates", "check", "automatic", "daily", "new version", "release", "github", "software update",
+                      "upgrade", "latest"])
+        case .updateStatus:
+            return e(.updates, "Check now", "", ["check", "now", "update", "version", "latest", "up to date", "last checked",
+                                                 "upgrade", "new version"])
+        case .updateOffer:
+            return e(.updates, "New version", "", ["update", "install", "download", "later", "skip", "release notes",
+                                                   "release page", "new version", "upgrade"], fallback: .updateStatus)
+        case .whatsNew:
+            return e(.updates, "What’s new", "The changes in this version.", ["whats new", "what's new", "changes", "changelog",
+                                                                              "release notes", "new", "version"])
         case .version:
             return e(.about, "Version", "", ["about", "build", "release", "hetge", "copyright"])
         case .acknowledgements:

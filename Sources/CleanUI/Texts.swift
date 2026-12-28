@@ -401,6 +401,9 @@ public enum Texts {
             return NotificationText(
                 title: "Disk almost full — \(Format.bytes(free)) free",
                 body: "CleanMyMini has not cleaned this Mac yet. Open it to preview what would be removed; automatic cleaning starts after that.")
+        case .updateAvailable(let version):
+            return NotificationText(title: "CleanMyMini \(UpdateTexts.short(version)) is available",
+                                    body: "Open CleanMyMini to see what is new and update.")
         }
     }
 

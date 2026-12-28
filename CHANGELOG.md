@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.0 (build 8) — Stays fresh
+
+- Checks GitHub for a newer release at launch and once a day (Settings › Updates; on by default,
+  with Check Now). The check sends only the app's name and version; until the releases are public
+  it quietly finds nothing.
+- A newer version shows a calm line in the panel and in Settings › Updates with its notes: Update,
+  Later or Skip This Version, and one notification per version. Nothing installs without a click,
+  and never during a clean or preview.
+- Update downloads the release from GitHub, checks its size and checksum, unpacks it safely, and
+  installs it only if it is this app, newer, signed with the developer's Developer ID and notarised
+  by Apple (the root helper and the command too). Then it replaces the app in place and restarts it.
+- Anything not exactly right deletes the download and offers the release page instead, as do copies
+  outside Applications and development builds.
+- After an update, "What's new" shows this list once (also in Settings › Updates), and the root helper
+  is checked and re-registered if needed.
+
 ## 0.7.0 (build 7) — Remote control
 
 - A `cleanmymini` command inside the app (Settings › General › Command line tool links it into

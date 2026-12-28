@@ -32,6 +32,8 @@ final class AppEnvironment {
     let control: ControlService
     private var controlServer: ControlServer?
     let permissions: PermissionCenter
+    /// Update check and one-click update (0.8).
+    let updater: Updater
     private let log = Logger(subsystem: AppIdentity.bundleID, category: "app")
     private let threshold: ThresholdBox
     private var started = false
@@ -212,6 +214,14 @@ final class AppEnvironment {
         }
         permissions.coordinator = coordinator
         self.permissions = permissions
+
+        let updaterTrace: (String) -> Void = { message in
+            Logger(subsystem: AppIdentity.bundleID, category: "update").notice("\(message, privacy: .public)")
+            if dryRun { FileHandle.standardError.write(Data((message + "\n").utf8)) }
+        }
+        self.updater = Updater(state: state, options: options,
+                               defaults: dryRun ? (UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard) : .standard,
+                               notifier: notifier, trace: updaterTrace)
     }
 
     // MARK: Launch
@@ -263,6 +273,10 @@ final class AppEnvironment {
             if let t = options.trendFixture { msg += " Trend fixture: \(t)." }
             if let c = options.controlSocket { msg += " Control socket: \(c)." }
             if let d = options.cliInstallDir { msg += " Command line tool goes to \(d)." }
+            if let f = options.updateFeed { msg += " Update feed: \(f)." }
+            if let v = options.updateCurrentVersion { msg += " Pretends to be version \(v)." }
+            if options.updateAllowAnyLocation { msg += " Updates allowed from any location." }
+            if let a = options.updateAutoInstall { msg += " Presses Update \(Int(a)) s after an offer." }
             trace(msg)
         } else {
             if let b = options.simulatedFreeBytes {
@@ -300,7 +314,7 @@ final class AppEnvironment {
         }
         trace("icon: \(preferences.device.rawValue) (\(preferences.iconChoice?.rawValue ?? "automatic"); this Mac: \(MacKind.current.rawValue), product \(SystemModel.productName() ?? "?"), model \(SystemModel.hardwareModel() ?? "?")), style \(preferences.iconStyle.rawValue), show in \(preferences.visibility.rawValue)")
         let menuBar = MenuBarController(state: state, actions: coordinator, permissions: permissions,
-                                        preferences: preferences,
+                                        preferences: preferences, updates: updater,
                                         quit: { NSApp.terminate(nil) },
                                         trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
         self.menuBar = menuBar
@@ -405,6 +419,10 @@ final class AppEnvironment {
         coordinator.start()
         permissions.start()
         startControlChannel()
+        let permissions = self.permissions
+        updater.showWhatsNewWindow = { menuBar.windows.show(.whatsNew) }
+        updater.onFirstLaunchOfNewVersion = { permissions.recheckAfterUpdate() }
+        updater.start()
     }
 
     // MARK: Control channel

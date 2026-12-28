@@ -59,7 +59,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     /// - Parameter trace: if given, every popover size change is reported (dry run diagnostics).
     /// - Parameter preferences: the UI preferences; shared with the Settings window.
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
-                preferences: UIPreferences? = nil,
+                preferences: UIPreferences? = nil, updates: (any UpdateActions)? = nil,
                 quit: @escaping () -> Void, trace: ((String) -> Void)? = nil) {
         self.state = state
         self.actions = actions
@@ -69,6 +69,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         self.preferences = preferences
         self.windows = AppWindows(state: state, actions: actions, permissions: permissions,
                                   preferences: preferences, quit: quit)
+        self.windows.updates = updates
         self.icon = MiniIconAnimator(now: { ProcessInfo.processInfo.systemUptime },
                                      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
 
@@ -84,7 +85,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             openSettingsPane: { windows.showSettings($0) },
             openLog: { windows.showLog($0) },
             quit: quit,
-            ui: popoverUI)
+            ui: popoverUI,
+            updates: updates)
         hosting.sizingOptions = .preferredContentSize
         windows.beforeShow = { [weak self] in self?.closePopover() }
         windows.showPanel = { [weak self] in self?.showMainInterfaceFromWindow() }
@@ -497,6 +499,8 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         case settings, permissions, log
         /// The first-run welcome (also from Settings › General).
         case welcome
+        /// "What's new" after an update (0.8; also from Settings › Updates).
+        case whatsNew
 
         var title: String {
             switch self {
@@ -504,6 +508,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             case .settings, .permissions: "CleanMyMini Settings"
             case .log: Texts.logWindowTitle
             case .welcome: Texts.welcomeWindowTitle
+            case .whatsNew: "What’s New"
             }
         }
     }
@@ -536,6 +541,8 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     private var welcomeModel = WelcomeModel()
     /// Called when the welcome window closes (Done, Skip or its close button).
     public var onWelcomeClosed: (() -> Void)?
+    /// The app's updater, handed to the panels and Settings (0.8).
+    public var updates: (any UpdateActions)?
 
     /// Every new Preview opens the log window on it, wherever it was started (popover, Dock
     /// menu, Settings, or a first clean that shows the preview first).
@@ -583,6 +590,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     public func show(_ kind: Kind) {
         switch kind {
         case .welcome: showWelcome()
+        case .whatsNew: present(.whatsNew)
         case .log: showLog(LogWindowRequest())
         case .permissions: showSettings(.permissions)
         case .settings: present(.settings)
@@ -687,6 +695,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         if kind == .settings { return makeSettingsWindow() }
         if kind == .main { return makeMainWindow() }
         if kind == .welcome { return makeWelcomeWindow() }
+        if kind == .whatsNew { return makeWhatsNewWindow() }
         let window = NSWindow(contentViewController: makeContent(kind))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = kind.title
@@ -776,6 +785,19 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         return window
     }
 
+    private func makeWhatsNewWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: WhatsNewView.windowSize),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.title = Kind.whatsNew.title
+        window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier(Kind.whatsNew.rawValue)
+        window.delegate = self
+        window.contentViewController = makeContent(.whatsNew)
+        window.setContentSize(WhatsNewView.windowSize)
+        window.center()
+        return window
+    }
+
     private func makeLogWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.logDefaultSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -800,7 +822,8 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             return Self.settingsHostingController(
                 SettingsView(state: state, actions: actions, permissions: permissions,
                              toolInfo: toolInfo, navigation: settingsNavigation, preferences: preferences)
-                    .environment(\.openAppWindow, open))
+                    .environment(\.openAppWindow, open)
+                    .environment(\.updateActions, updates))
         case .main:
             let controller = NSHostingController(rootView: PopoverView(
                 state: state, actions: actions,
@@ -809,7 +832,8 @@ public final class AppWindows: NSObject, NSWindowDelegate {
                 openSettingsPane: { [weak self] in self?.showSettings($0) },
                 openLog: { [weak self] in self?.showLog($0) },
                 quit: quit,
-                ui: mainUI))
+                ui: mainUI,
+                updates: updates))
             // The window follows the content's height, as the popover does.
             controller.sizingOptions = .preferredContentSize
             return controller
@@ -819,6 +843,13 @@ public final class AppWindows: NSObject, NSWindowDelegate {
                 model: welcomeModel,
                 showPreviewLog: { [weak self] in self?.showLog(LogWindowRequest(preview: true)) },
                 close: { [weak self] in self?.windows[.welcome]?.performClose(nil) }))
+            controller.sizingOptions = []
+            return controller
+        case .whatsNew:
+            let whatsNew = state.whatsNew ?? WhatsNew(version: "", title: "", items: [])
+            let controller = NSHostingController(rootView: WhatsNewView(
+                whatsNew: whatsNew, icon: preferences.appIcon(appearanceIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua),
+                close: { [weak self] in self?.windows[.whatsNew]?.performClose(nil) }))
             controller.sizingOptions = []
             return controller
         case .log:

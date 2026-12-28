@@ -93,7 +93,37 @@ public enum PreviewFixtures {
         s.scheduleNext = Date().addingTimeInterval(3 * 86_400)
         s.totals = sampleTotals()
         s.trend = sampleTrend(endingAt: Date(), free: Int64(7.4 * Double(gb)))
+        // 0.8: an offer with long notes whose update failed verification, the longest state.
+        s.update = sampleUpdate(failed: true)
+        s.whatsNew = sampleWhatsNew()
         return s
+    }
+
+    /// A newer version on offer (0.8), its notes as long as a real CHANGELOG entry.
+    public static func sampleUpdate(failed: Bool = false, check: UpdateStatus.Check = .available) -> UpdateStatus {
+        var u = UpdateStatus()
+        u.currentVersion = "0.8.0"
+        u.check = check
+        u.lastChecked = Date().addingTimeInterval(-2 * 3600)
+        u.offer = UpdateOfferInfo(
+            version: "0.9.0", shortVersion: "0.9",
+            notes: ["Preview is faster: every cleaner lists its piles at the same time, and the total appears as soon as the first one is done.",
+                    "The Xcode cleaner finds simulators for runtimes that are no longer installed and offers to remove them, keeping the newest of each kind.",
+                    "History can be exported as a CSV file for a spreadsheet.",
+                    "Fixes a rare case where the panel showed the previous free space for a few seconds after a clean."],
+            pageURL: URL(string: "https://github.com/hetGE/cleanmymini/releases/tag/v0.9.0")!)
+        if failed {
+            u.install = .failed("The app is not signed by the developer (-67050).", notVerified: true)
+        }
+        return u
+    }
+
+    /// The "What's new" window's content (0.8).
+    public static func sampleWhatsNew() -> WhatsNew {
+        WhatsNew(version: "0.8.0", title: "Stays fresh",
+                 items: ["Checks GitHub for a newer release at launch and once a day (Settings › Updates; on by default, with Check Now).",
+                         "A newer version shows a calm line in the panel and in Settings › Updates with its notes: Update, Later or Skip This Version.",
+                         "Update downloads the release, checks it, and installs it only if it is signed by the developer and notarised by Apple."])
     }
 
     /// Totals of about 40 weeks of cleans (0.6).

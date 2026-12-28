@@ -15,6 +15,7 @@ public enum SettingsVisibility {
         case .trashMinAge: state.settings.enabledCleaners.contains(.trash)
         case .newCleaners: !Texts.newCleanersToMention(state).isEmpty
         case .scheduleWhen: state.settings.schedule.isOn
+        case .updateOffer: state.update.offer != nil
         case .cleanerOther: false
         default: true
         }

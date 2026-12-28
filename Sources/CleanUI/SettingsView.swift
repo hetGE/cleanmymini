@@ -17,8 +17,8 @@ public struct SettingsView: View {
     let preferences: UIPreferences
 
     /// The window's size. Every pane fits it without scrolling (checked by `SettingsLayoutTests`).
-    /// 0.5 made it taller for the thirteen panes of the sidebar.
-    public static let windowSize = CGSize(width: 760, height: 560)
+    /// 0.5 made it taller for the thirteen panes of the sidebar, 0.8 again for Updates (fourteen).
+    public static let windowSize = CGSize(width: 760, height: 600)
     public static let sidebarWidth: CGFloat = 220
 
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
@@ -114,6 +114,7 @@ struct SettingsDetail: View {
         case .mole: MolePane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
         case .permissions: PermissionsPane(state: state, actions: actions, permissions: permissions, pollSeconds: pollPermissions)
         case .history: HistoryPane(history: state.history, totals: state.totals)
+        case .updates: UpdatesPane(state: state, actions: actions)
         case .about: AboutPane(info: appInfo, icon: appIcon ?? preferences.appIcon(appearanceIsDark: colorScheme == .dark),
                                totalsLine: Texts.totalsLine(state.totals))
         }

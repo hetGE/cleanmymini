@@ -72,6 +72,8 @@ else
     echo "warning: Resources/DeviceIcons is missing; run: swift tools/make-icon.swift" >&2
 fi
 cp "$ROOT/Resources/$DAEMON_ID.plist" "$APP/Contents/Library/LaunchDaemons/$DAEMON_ID.plist"
+# The "What's new" window after an update shows this version's entry (0.8).
+cp "$ROOT/CHANGELOG.md" "$APP/Contents/Resources/CHANGELOG.md"
 for s in "$ROOT"/Scripts/embedded/*.sh; do
     install -m 755 "$s" "$APP/Contents/Resources/scripts/"
 done
