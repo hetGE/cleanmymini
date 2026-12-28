@@ -547,6 +547,11 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         let first = lastPreviewID == nil && state.preview?.isRunning == false
         lastPreviewID = id
         if first { return }               // a finished preview from before the observation started
+        if state.preview?.remote == true {
+            // Asked for by the command line or a shortcut: the answer goes there, no window opens.
+            trace?("window: none for a remote preview")
+            return
+        }
         if isVisible(.welcome) {
             // The welcome shows the preview itself; its "Show details" opens the log.
             trace?("window: preview shown in the welcome")
@@ -616,6 +621,13 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     }
 
     /// Opens Settings › Cleaners with the read-only script viewer of `cleaner`, as its Script… button does.
+    /// Opens Settings › General with the command line tool's Install sheet.
+    public func showCommandLineToolInstall() {
+        settingsNavigation.open(.general)
+        settingsNavigation.commandLineToolRequest = true
+        showSettings(.general)
+    }
+
     public func showScript(_ cleaner: CleanerID) {
         let pane = SettingsCatalog.pane(of: cleaner)
         settingsNavigation.open(pane)

@@ -101,7 +101,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
 /// label text comes from `SettingsCatalog`), so a row cannot exist without a search entry.
 public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // General
-    case launchAtLogin, showWelcome, iconDevice, iconStyle, showIn, permissionStatus
+    case launchAtLogin, showWelcome, iconDevice, iconStyle, showIn, permissionStatus, commandLineTool
     // Disk space
     case warnGB, thresholdGB, stopAtTarget, targetGB
     // Automatic cleaning
@@ -205,6 +205,10 @@ public enum SettingsCatalog {
                       "dock icon", "icon", "menu bar only", "dock only"])
         case .permissionStatus:
             return e(.general, "Permissions", "", ["status", "access", "setup", "privacy"])
+        case .commandLineTool:
+            return e(.general, "Command line tool", "Lets scripts and coding agents ask this app to clean, from Terminal.",
+                     ["cli", "command", "command line", "terminal", "shell", "script", "scripts", "agent", "agents",
+                      "automation", "path", "install", "symlink", "link", "usr local bin", "shortcuts"])
         case .warnGB:
             return e(.disk, "Warn when free space is under", "The menu bar icon turns orange and space is checked more often.",
                      ["warning", "low space", "amber", "orange", "alert", "gb", "threshold", "level"])

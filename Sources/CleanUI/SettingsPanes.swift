@@ -184,6 +184,8 @@ public final class ToolInfo {
     public var moleDescription: String?
     /// What each built-in step runs (the read-only Show script viewer); nil hides the buttons.
     public var script: (@MainActor (CleanerID, CleanCore.Settings) -> CleanerScript)?
+    /// Settings › General › Command line tool; nil hides the row (tests, previews).
+    public var commandLineTool: CommandLineTool?
     public init(moleDescription: String? = nil,
                 script: (@MainActor (CleanerID, CleanCore.Settings) -> CleanerScript)? = nil) {
         self.moleDescription = moleDescription
@@ -198,7 +200,9 @@ struct GeneralPane: View {
     let actions: any AppActions
     let navigation: SettingsNavigation
     @Bindable var preferences: UIPreferences
+    var toolInfo: ToolInfo? = nil
     @Environment(\.openAppWindow) private var openAppWindow
+    @State private var installingTool = false
 
     var body: some View {
         Form {
@@ -259,9 +263,40 @@ struct GeneralPane: View {
                         SettingLabel(.permissionStatus)
                     }
                 }
+                if let tool = toolInfo?.commandLineTool {
+                    SettingRow(.commandLineTool) {
+                        LabeledContent {
+                            HStack(spacing: 10) {
+                                Text(CommandLineToolTexts.status(tool))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                if case .installed = tool.status {
+                                    Button("Remove") { tool.remove() }
+                                } else {
+                                    Button("Install…") { installingTool = true }
+                                }
+                            }
+                        } label: {
+                            // Title only: General has no room for a helper line (no pane may scroll).
+                            SettingLabel(.commandLineTool, showsDetail: false)
+                        }
+                    }
+                }
             }
         }
         .settingsFormStyle()
+        .sheet(isPresented: $installingTool) {
+            if let tool = toolInfo?.commandLineTool {
+                CommandLineToolSheet(tool: tool) { installingTool = false }
+            }
+        }
+        .onAppear { toolInfo?.commandLineTool?.refresh() }
+        .onChange(of: navigation.commandLineToolRequest, initial: true) { _, wanted in
+            guard wanted else { return }
+            navigation.commandLineToolRequest = false
+            if toolInfo?.commandLineTool != nil { installingTool = true }
+        }
     }
 }
 

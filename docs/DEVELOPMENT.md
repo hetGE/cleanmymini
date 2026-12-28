@@ -252,6 +252,72 @@ cleans."). It appears once there are two readings, only while monitoring; it add
 (404 → 477 pt with nine cleaners, `RhythmUITests.testTrendFitsThePanelsHeightBudget`), which leaves it
 well inside a 1280×720 display, so it is always shown rather than folded away.
 
+### Command line and Shortcuts (0.7)
+
+One control channel into the running app; the `cleanmymini` command and the Shortcuts actions are
+thin clients, so the cleaning rules stay in the coordinator.
+
+**Channel** (`Sources/CleanControl`, no app code): a Unix domain socket,
+`~/Library/Application Support/CleanMyMini/control/control.sock` (the per-user temporary folder's
+`CleanMyMini-control/` if that path is too long for a socket). The folder is created 0700 (an existing
+one must belong to the user and is made 0700; a symlink is refused), the socket is 0600, and every
+connection's peer is checked with `getpeereid` (same user only). A socket file left by a copy that
+quit is replaced; a live one (another copy answers) or a file that is not a socket makes the second
+copy run without a channel (`control: not started: …` in its log). Protocol (`ControlProtocol.swift`,
+version 1): the app sends a `hello` line (version, build, dry run, pid), the client one request line
+`{"v":1,"cmd":"clean","cleaners":["xcode"],"busy":"skip|wait|force","waitSeconds":60,"forceOrbStackReset":false}`,
+the app progress events (`waiting`, `step`, `line`, `stepDone`), then `result` and/or `error`, and
+`end` with the exit code. One request per connection, at most 16 KiB, which must arrive within 10 s
+in all; cleaners are registry ids (`[A-Za-z0-9_-]{1,64}`, at most 64), never paths or commands;
+unknown fields are ignored. At most 8 clients at once (more get `busy`). Writes to a client go
+through its own queue with `SO_NOSIGPIPE` (a connection whose option cannot be set, because its peer
+already left, is dropped) and a 5 s write timeout; a client that leaves or reads too slowly (more than
+1 MiB queued) is dropped and the run goes on. Requests are answered by `ControlService`
+(CleanEngine) through `Coordinator.remoteClean`, `remotePreview` and `remoteStop`
+(`Coordinator+Remote.swift`).
+
+**Rules of a remote clean** (trigger `commandLine` or `shortcut`; `RunTrigger.isRemote`; neither is
+`isUnattended` nor `isByHand`): refused while the app cleans, asks, previews or another remote clean
+waits (exit 3); refused before the first preview seen in the app (`cleaningReviewed`; a remote preview
+sets `PreviewRun.remote`, opens no window and does not count) (exit 4); no ids: `enabledCandidates`,
+ids: each must be known (2), available (1) and switched on (4); a custom command not yet run by hand
+is left out and a remote run never sets `ranByHand`; OrbStack in Confirm first mode is left out unless
+`forceOrbStackReset`. Busy cleaners are never asked about: `.skip` leaves them out (`held`, "in use
+(reason)"), `.wait(seconds)` probes again every 5 s (`clock.sleep`) without holding the app, then
+skips what is still busy, `.force` runs them, except a busy OrbStack in a full-reset mode without
+`forceOrbStackReset`. What runs is decided again after the last await (availability, settings, a
+second probe after a wait), so a cleaner switched off or a command edited while it waited does not
+run. Everything busy: nothing runs, no history (3). Minimums, the target and Stop apply as usual; a
+cooldown or snooze in progress is kept after the run. `stop` stops a running clean after its step,
+ends a remote wait, and leaves a question to the user. Failed steps make exit 1.
+
+**Command** (`Sources/CleanMyMiniCLI`, `CleanControl/CLI.swift`): built as `CleanMyMiniCLI` and
+copied to `Contents/Helpers/cleanmymini` (not `Contents/MacOS`: the name would clash with
+`CleanMyMini` on a case-insensitive disk), signed with identifier `com.hetge.CleanMyMini.cli` and the
+hardened runtime. Socket: `--socket PATH` or `CLEANMYMINI_SOCKET`, `--dry-run` for a dry run's own
+socket, else the real one. `status`/`free`/`list`/`last` without a running app read the settings,
+history and disk themselves (`status` runs the bundle's `CleanMyMini --print-status`); `clean` and
+`preview` open the app with `open -g` and wait up to 30 s for its socket, only for the real socket and
+only from inside a bundle (`--no-launch` to fail instead); `stop` never opens it. `clean` and `stop`
+print `Talking to CleanMyMini <version> (build, dry run, pid)` on stderr first. Settings › General ›
+Command line tool (`CommandLineTool` in CleanUI) links `cleanmymini` into the first writable of
+`/usr/local/bin` and `~/.local/bin` (created if missing), replaces only a link to some
+`…/Contents/Helpers/cleanmymini`, never anything else, and guesses whether the folder is on PATH from
+`/etc/paths`, `/etc/paths.d` and the user's shell startup files.
+
+**Shortcuts** (`Sources/CleanMyMini/Intents.swift`): App Intents `CleanNowIntent`,
+`PreviewCleanIntent`, `GetFreeSpaceIntent`, `GetLastCleanIntent`, a `CleanerEntity` query (cleaners
+that are on and here), a `CleanReport` transient entity (summary, bytes, date) and four App
+Shortcuts. They call `ControlService.shortcutClean/…` (`ShortcutActions.swift`, tested in
+`RemoteControlTests`) with trigger `shortcut`; "wait" waits up to 10 minutes. Xcode would make the
+metadata Shortcuts reads; SwiftPM does not, so `tools/build-app.sh` does what Xcode does: it compiles
+with `-emit-const-values` and the toolchain's App Intents protocol list
+(`usr/share/swift/SwiftConstantValues/AppIntents.json`), then runs `xcrun appintentsmetadataprocessor`
+on the app module's sources, the `.swiftconstvalues` files and the binary, writing
+`Contents/Resources/Metadata.appintents` (`extract.actionsdata`, `version.json`) before signing, and
+fails if any of the four actions is missing. The system indexes it (`linkd`) for an app in
+/Applications; a copy elsewhere, or one never launched from there, may not show up in Shortcuts.
+
 ### Preview and the first clean
 
 Preview (the panel's Preview button, the eye on each row, Settings › Automatic Cleaning) lists what a
@@ -377,6 +443,10 @@ listed). The new scripts' destructive paths are tested only in a sandbox (`NewEm
 a temporary HOME with fake `xcrun`, `brew`, `docker` and `pgrep` that record every call that would
 change something.
 
+The bundle also gets `Contents/Helpers/cleanmymini` (the command) and
+`Contents/Resources/Metadata.appintents` (the Shortcuts actions); build-app.sh checks both (identifier,
+team and hardened runtime of the command; the four actions in the metadata).
+
 App icon: `Resources/AppIcon.icns` is generated and checked in. Regenerate it with
 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift tools/make-icon.swift [preview-dir]`.
 The artwork is original: line drawings of each Mac with a broom, drawn in CoreGraphics by the tool
@@ -460,6 +530,10 @@ Release builds are notarised in one of two ways, chosen automatically:
 `--unnotarized` skips notarisation: the zip is named `-unnotarized` and published as a pre-release whose
 notes explain how to get past Gatekeeper (Privacy & Security > Open Anyway).
 
+The command (`Contents/Helpers/cleanmymini`, identifier `com.hetge.CleanMyMini.cli`) is checked the
+same way after the export: Developer ID, team, identifier, hardened runtime and timestamp; then that it
+runs (`--version`) and that `Metadata.appintents` is still in the bundle.
+
 The daemon accepts the app by identifier, an Apple anchor and the team ID (not the certificate type),
 so a Developer ID-signed app keeps talking to its Developer ID-signed daemon. Builds from
 `tools/build-app.sh --install` stay "Apple Development"-signed; an installed copy should come from one
@@ -509,6 +583,9 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--welcome-step N` | Dry run only: open the welcome on step N (1 welcome, 2 found on this Mac, 3 permissions, 4 preview: starts the preview). Implies `--welcome`. |
 | `--welcome-walk N` | Dry run only: with the welcome open, press Continue every N s and Done once its preview has finished; `welcome walk:` lines report the step, whether the window is key, detection and unavailable cleaners. Implies `--welcome`. |
 | `--detect xcode,homebrew,…\|none\|all` | Dry run only: detection finds exactly these tools (`xcode`, `homebrew`, `pnpm`, `npm`, `bun`, `yarn`, `orbstack`, `docker`, `mole`); nothing on the Mac is looked at. `none` is a Mac with no developer tools: only the power log and Apple AI data can run. |
+| `--control-socket <path>\|off` | Dry run only: the control socket listens there (tests: always give one, so a test never talks to another copy); `off`: no channel. A dry run's default is `$TMPDIR/CleanMyMini-dryrun-control/control.sock`, never the real app's. Talk to it with `cleanmymini --socket <path> …` (or `--dry-run` for the default). `control: …` lines on stderr show each request and its exit code. |
+| `--cli-install-dir <dir>` | Dry run only: Settings › General › Command line tool links into that folder (default `$TMPDIR/CleanMyMini-dryrun-bin`), never `/usr/local/bin` or `~/.local/bin`. |
+| `--show-cli-install` | Dry run only: at the `--open-window-after` time, open Settings › General with the command line tool's Install sheet. |
 | `--print-status` | Print the read-only status report and exit (see "Status for checking an install"). Works without `--dry-run`. |
 | `--custom-cleaners <file>\|none` | Dry run only: the user's own cleaners the dry run starts with, all switched on (kept in the dry-run suite): a JSON list of cleaners (ids as given, e.g. `tools/fixtures/custom-cleaners.json`) or a recipe (ids `custom-1`, `custom-2`, …). Their runs and previews are canned; nothing is read or run. |
 | `--custom-edit <id>\|new\|minimums\|import:<file>` | Dry run only: at the `--open-window-after` time, open Settings › Your Cleaners with that cleaner's editor (or a new one), Cleaner Options with the minimums sheet, or the review of a recipe file. |
@@ -542,12 +619,16 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
   use `$TMPDIR/CleanMyMini-dryrun/` (or `-fixture/` with the fixture flags). Settings 0.6 added `schedule`
   and `scheduleLastSlot`; history and logs may now say `"trigger":"scheduled"`, which a version before
   0.6 cannot read (it skips those lines; everything else still loads).
+- Control socket (0.7): `~/Library/Application Support/CleanMyMini/control/control.sock` (folder 0700,
+  socket 0600), removed when the app quits; dry runs `$TMPDIR/CleanMyMini-dryrun-control/`. History and
+  logs may say `"trigger":"commandLine"` or `"shortcut"`, which a version before 0.7 skips.
 - Last log of each cleaner (shown in the Cleaning log window): `~/Library/Application Support/CleanMyMini/logs/<cleaner>.json`
 - Logs: `log stream --predicate 'subsystem BEGINSWITH "com.hetge.CleanMyMini"'`
 
 ## Uninstall
 
-1. In CleanMyMini Settings, remove the root helper first (this unregisters the daemon).
+1. In CleanMyMini Settings, remove the root helper first (this unregisters the daemon), and the
+   command line tool's link (Settings › General) if it was installed.
 2. Turn off Launch at login, or remove it in System Settings > General > Login Items.
 3. Quit the app and delete `/Applications/CleanMyMini.app`.
 4. Optionally: `rm -rf ~/Library/Application\ Support/CleanMyMini` and

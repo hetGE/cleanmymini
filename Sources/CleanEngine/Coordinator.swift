@@ -5,8 +5,8 @@ import CleanCore
 @MainActor
 public final class Coordinator: AppActions {
     public let state: AppState
-    private let disk: DiskSpaceReading
-    private let probe: ActivityProbing
+    let disk: DiskSpaceReading
+    let probe: ActivityProbing
     private let runner: CleanerRunning
     private let settingsStore: SettingsStoring
     private let historyStore: HistoryStoring
@@ -18,7 +18,7 @@ public final class Coordinator: AppActions {
     /// Dry run: one line per decision about the schedule and the trend (stderr).
     public var trace: ((String) -> Void)?
     private let notifier: Notifying
-    private let clock: CleanCore.Clock
+    let clock: CleanCore.Clock
     private let registerDaemon: () async -> Void
     private let unregisterDaemon: () async -> Void
     /// What is on this Mac; nil: availability comes from the runner alone.
@@ -42,7 +42,16 @@ public final class Coordinator: AppActions {
     private var lowStreak = 0
     private var diskReadFailed = false
     private var pending: PendingRun?
-    private var runInProgress = false
+    var runInProgress = false
+    /// Told about every step, output line and result of the clean or preview a remote request
+    /// (command line, Shortcuts) is following; nil otherwise. See `Coordinator+Remote.swift`.
+    var runObserver: ((RunEvent) -> Void)?
+    /// A remote clean is waiting for busy cleaners (`--wait`); `remoteStop` ends the wait.
+    var remoteWaiting = false
+    /// A remote clean is checking availability and probing before it starts.
+    var remoteStarting = false
+    /// `remoteStop` arrived while a remote clean waited or was starting.
+    var remoteStopRequested = false
     private var logGeneration = 0
     /// The re-measuring started when the last run finished (tests await it).
     public private(set) var estimateTask: Task<Void, Never>?
@@ -185,7 +194,7 @@ public final class Coordinator: AppActions {
         }
     }
 
-    private var isBusy: Bool {
+    var isBusy: Bool {
         if runInProgress || state.previewInProgress { return true }
         switch state.phase {
         case .asking, .cleaning: return true
@@ -345,7 +354,7 @@ public final class Coordinator: AppActions {
 
     /// Busy cleaners whose every pile Mole takes in this clean are not busy for the app: their step
     /// does nothing (Mole's own build check covers what it removes).
-    private func dropStepsLeftToMole(_ report: inout ActivityReport) {
+    func dropStepsLeftToMole(_ report: inout ActivityReport) {
         let settings = runSettings(report)
         for c in report.busy where c != .mole
             && CleanerRegistry.entirelyLeftToMole(c, settings: settings, moleInstalled: state.moleTakesPiles) {
@@ -365,7 +374,7 @@ public final class Coordinator: AppActions {
     }
 
     /// Enabled cleaners that can run on this Mac, in run order.
-    private var enabledCandidates: [CleanerID] {
+    var enabledCandidates: [CleanerID] {
         availableCleaners.filter { state.settings.enabledCleaners.contains($0) }
     }
 
@@ -376,7 +385,7 @@ public final class Coordinator: AppActions {
 
     /// Why an enabled cleaner is not part of this clean.
     private func notRunReason(_ c: CleanerID, trigger: RunTrigger) -> String {
-        if trigger.isUnattended, state.settings.enabledCleaners.contains(c),
+        if !trigger.isByHand, state.settings.enabledCleaners.contains(c),
            let custom = state.settings.custom(c), !custom.allowedInAutomaticCleaning {
             return LogLines.notRunByHandYet
         }
@@ -384,7 +393,7 @@ public final class Coordinator: AppActions {
     }
 
     /// Cleaners that are not unavailable (e.g. Mole when it is not installed), in run order.
-    private var availableCleaners: [CleanerID] {
+    var availableCleaners: [CleanerID] {
         CleanerID.allCases.filter { state.unavailable[$0] == nil }
     }
 
@@ -518,11 +527,12 @@ public final class Coordinator: AppActions {
 
     /// Lists every cleaner of `scope` through the runner's read-only preview. Nothing is written to
     /// the history or to the cleaners' saved logs; the estimates take the measured figures.
-    private func runPreview(_ scope: PreviewScope) async {
+    /// - Parameter only: a remote preview of some cleaners (those of them that can run here).
+    func runPreview(_ scope: PreviewScope, only: [CleanerID]? = nil) async {
         guard var run = state.preview, run.isRunning, run.scope == scope else { return }
         await refreshAvailability()
         switch scope {
-        case .all: run.cleaners = enabledCandidates
+        case .all: run.cleaners = only.map { list in availableCleaners.filter(list.contains) } ?? enabledCandidates
         case .single(let c): run.cleaners = state.unavailable[c] == nil ? [c] : []
         }
         var report = await probe.probe()
@@ -543,6 +553,7 @@ public final class Coordinator: AppActions {
             log.append(LogLines.previewStarted(start))
             if let busy = run.busy[c] { log.append(LogLines.previewBusy(busy)) }
             state.preview?.logs[c] = log
+            runObserver?(.previewStarted(c))
 
             var result = await runner.preview(c, settings: settings) { [weak self] line in
                 DispatchQueue.main.async {
@@ -560,6 +571,7 @@ public final class Coordinator: AppActions {
                 finished.freedBytes = result.bytes ?? 0
                 state.preview?.logs[c] = finished
                 state.preview?.results[c] = result
+                runObserver?(.previewFinished(result))
             }
             // The preview measured this cleaner just now: the row shows the same figure.
             if result.outcome == .success, let bytes = result.bytes, result.bound != .atMost {
@@ -569,12 +581,15 @@ public final class Coordinator: AppActions {
         }
         guard state.preview?.id == run.id else { return }
         state.preview?.finishedAt = clock.now()
-        if !run.cleaners.isEmpty { allowAutomaticCleaning() }       // a preview was seen
+        // A preview was seen. One asked for by a script or a shortcut does not count: the first
+        // clean waits until the user has looked at a preview in the app (or allowed it).
+        if !run.cleaners.isEmpty, !run.remote { allowAutomaticCleaning() }
     }
 
     private func appendPreviewLine(_ line: String, generation: Int, cleaner: CleanerID) {
         guard generation == previewGeneration, state.preview?.logs[cleaner]?.isRunning == true else { return }
         state.preview?.logs[cleaner]?.append(line)
+        runObserver?(.line(cleaner, line))
     }
 
     public func stopAfterCurrentStep() {
@@ -583,7 +598,11 @@ public final class Coordinator: AppActions {
 
     // MARK: - Running
 
-    private func execute(trigger: RunTrigger, toRun: [CleanerID], held: [CleanerID], scope: [CleanerID]) async {
+    /// - Parameter leftOut: cleaners of the run that do not run, with the reason (a remote clean:
+    ///   OrbStack's full reset without the flag that allows it, a command not yet run by hand).
+    @discardableResult
+    func execute(trigger: RunTrigger, toRun: [CleanerID], held: [CleanerID], scope: [CleanerID],
+                 leftOut: [CleanerID: String] = [:]) async -> RunRecord {
         runInProgress = true
         defer { runInProgress = false }
         if trigger == .scheduled { markScheduledSlotDone() }
@@ -601,7 +620,7 @@ public final class Coordinator: AppActions {
         state.logTail = []
         state.stopRequested = false
         // Everything the log window lists: the scope plus anything run or held outside it.
-        let inRun = Set(scope).union(toRun).union(held).filter { state.unavailable[$0] == nil }
+        let inRun = Set(scope).union(toRun).union(held).union(leftOut.keys).filter { state.unavailable[$0] == nil }
         state.runCleaners = CleanerID.allCases.filter(inRun.contains)
         state.phase = .cleaning(trigger, current: nil)
         notifier.post(.cleaningStarted(trigger))
@@ -612,6 +631,12 @@ public final class Coordinator: AppActions {
             if held.contains(c) {
                 results.append(CleanerResult(cleaner: c, outcome: .skipped("in use"), name: customName(c)))
                 writeNotRunLog(c, reason: "in use", runID: runID, trigger: trigger)
+                continue
+            }
+            if let reason = leftOut[c] {
+                state.steps[c] = .skipped(reason)
+                results.append(CleanerResult(cleaner: c, outcome: .skipped(reason), name: customName(c)))
+                writeNotRunLog(c, reason: reason, runID: runID, trigger: trigger)
                 continue
             }
             guard toRun.contains(c) else {
@@ -643,6 +668,7 @@ public final class Coordinator: AppActions {
             var log = CleanerLog(cleaner: c, runID: runID, trigger: trigger, startedAt: stepStart)
             log.append(LogLines.started(stepStart, trigger: trigger))
             state.logs[c] = log
+            runObserver?(.stepStarted(c))
 
             var result = await runner.run(c, settings: settings) { [weak self] line in
                 DispatchQueue.main.async {
@@ -683,6 +709,7 @@ public final class Coordinator: AppActions {
                 state.logs[c] = finished
                 logStore.save(finished)
             }
+            runObserver?(.stepFinished(result))
         }
 
         let freeAfter = (try? disk.read())?.freeBytes ?? currentFree()
@@ -704,13 +731,15 @@ public final class Coordinator: AppActions {
             if trigger == .automatic, Double(freeAfter) / 1_073_741_824 < settings.thresholdGB {
                 notifier.post(.stillLow(freeBytes: freeAfter))
             }
-        case .manual:
+        case .manual, .commandLine, .shortcut:
             state.phase = .monitoring
         }
         updateScheduleNext()
         state.stopRequested = false
         lowStreak = 0
         remeasure(ran)
+        runObserver?(.finished(record))
+        return record
     }
 
     /// Lets every block already queued on the main queue run (output lines in flight).
@@ -732,7 +761,10 @@ public final class Coordinator: AppActions {
     private func writeNotRunLog(_ c: CleanerID, reason: String, runID: UUID, trigger: RunTrigger) {
         let now = clock.now()
         var why = LogLines.explanation(for: reason)
-        if reason == "in use", let busy = state.activity?.reasons[c], !busy.isEmpty {
+        if reason == "in use", trigger.isRemote {
+            let busy = state.activity?.reasons[c].map { " (\($0))" } ?? ""
+            why = "it was in use\(busy), and a clean from \(trigger == .shortcut ? "a shortcut" : "the command line") skips busy cleaners."
+        } else if reason == "in use", let busy = state.activity?.reasons[c], !busy.isEmpty {
             why = "you chose to skip it while it was busy (\(busy))."
         }
         let log = CleanerLog(cleaner: c, runID: runID, trigger: trigger, startedAt: now, finishedAt: now,
@@ -743,7 +775,7 @@ public final class Coordinator: AppActions {
     }
 
     /// "Skip busy" when every candidate was busy: nothing runs, but the log window explains why.
-    private func writeNotRunLogs(scope: [CleanerID], held: [CleanerID], trigger: RunTrigger) {
+    func writeNotRunLogs(scope: [CleanerID], held: [CleanerID], trigger: RunTrigger) {
         let runID = UUID()
         let inRun = Set(scope).union(held)
         state.runCleaners = CleanerID.allCases.filter(inRun.contains)
@@ -787,6 +819,7 @@ public final class Coordinator: AppActions {
 
     private func appendLog(_ line: String, generation: Int, cleaner: CleanerID) {
         guard generation == logGeneration, case .cleaning = state.phase else { return }
+        runObserver?(.line(cleaner, line))
         state.logTail.append(line)
         if state.logTail.count > Self.logTailLimit {
             state.logTail.removeFirst(state.logTail.count - Self.logTailLimit)
@@ -794,7 +827,7 @@ public final class Coordinator: AppActions {
         if state.logs[cleaner]?.isRunning == true { state.logs[cleaner]?.append(line) }
     }
 
-    private func resetSteps() {
+    func resetSteps() {
         for c in CleanerID.allCases { state.steps[c] = .idle }
     }
 

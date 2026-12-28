@@ -339,12 +339,14 @@ public enum Texts {
 
     // MARK: History
 
-    /// What started a clean: "Manual", "Low space", "Scheduled".
+    /// What started a clean: "Manual", "Low space", "Scheduled", "Command line", "Shortcut".
     public static func triggerName(_ t: RunTrigger) -> String {
         switch t {
         case .manual: "Manual"
         case .automatic: "Low space"
         case .scheduled: "Scheduled"
+        case .commandLine: "Command line"
+        case .shortcut: "Shortcut"
         }
     }
 
@@ -383,6 +385,8 @@ public enum Texts {
             case .automatic: "Free space fell under \(Format.gbSetting(thresholdGB)). Running the cleaners one by one."
             case .scheduled: "Scheduled clean. Running the cleaners one by one."
             case .manual: "Running the cleaners one by one."
+            case .commandLine: "Started from the command line. Running the cleaners one by one."
+            case .shortcut: "Started by a shortcut. Running the cleaners one by one."
             }
             return NotificationText(title: "Cleaning disk", body: body)
         case .cleaningFinished(let record):

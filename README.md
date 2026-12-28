@@ -195,7 +195,11 @@ for you; the panel and Settings mention them once.
   command and how the Trash is protected. Read-only, with Copy.
 - **Live log.** A log window follows every cleaner's output, for the whole run or one step.
 - **History.** Every clean is recorded with how much each step freed and what started it (by hand,
-  low space or the schedule).
+  low space, the schedule, the command line or a shortcut).
+- **Command line and Shortcuts.** A `cleanmymini` command for scripts and coding agents, and
+  Shortcuts actions (Clean Now, Preview Clean, Get Free Space, Get Last Clean), also in Spotlight and
+  Siri. Both ask the running app, so the same rules apply; a busy tool is skipped and reported, never
+  asked about. See [Command line](#command-line).
 - **Settings with search.** Thresholds, cleaners, your own cleaners, options, OrbStack mode, Mole
   options, permissions and history, all in one window.
 
@@ -284,6 +288,81 @@ once by hand and it finished without an error. Changing the command asks for tha
 always shows exactly what a recipe would add, folders and commands in full, before anything is
 added. Folders that break a rule are not added; imported commands start switched off and unproven.
 
+## Command line
+
+`cleanmymini` lives inside the app (`CleanMyMini.app/Contents/Helpers/cleanmymini`). Settings >
+General > Command line tool > Install… links it into `/usr/local/bin` if you can write there, otherwise
+`~/.local/bin` (no administrator password); the sheet says when that folder is not on your PATH and
+gives the line to add, or the full path to copy. Remove takes the link away again.
+
+```
+$ cleanmymini preview
+Power log      about 1.5 GB
+Xcode          about 9.4 GB
+pnpm store     about 3.8 GB  (busy now: pnpm install is running)
+Mole           at least 783 MB
+Total          at least 15.5 GB
+Nothing was deleted.
+
+$ cleanmymini clean --skip-busy
+Talking to CleanMyMini 0.7.0 (build 7, pid 812).
+… Power log
+  Power log       freed 1.5 GB  (2.6 s)
+… Xcode
+  Xcode           freed 9.4 GB  (12.3 s)
+… Mole
+  Mole            freed 783 MB  (41.0 s)
+  pnpm store      skipped: in use (pnpm install is running)
+freed 11.7 GB · 49.8 GB free
+```
+
+| Command | What it does |
+|---|---|
+| `status` | What the app is doing, free space, the last clean, which cleaners are on |
+| `free` | Free space on the startup disk |
+| `list` | Cleaners by id: on or off, whether they can run here, the estimate |
+| `last` | The last clean and what each step freed |
+| `preview [ids…]` | What a clean would remove; nothing is deleted |
+| `clean [ids…]` | Clean now: every cleaner that is on, or the ones named (`xcode homebrew` or `xcode,homebrew`) |
+| `stop` | Stop the running clean after its current step (a running script is never interrupted) |
+
+Options: `--json` prints one JSON result (handy for scripts and coding agents), `-v` also prints each
+cleaner's output, `--no-launch` fails instead of opening the app. For `clean`: `--skip-busy` (the
+default) leaves out busy cleaners and reports them, `--wait N` waits up to N seconds for them first,
+`--force` cleans them too; OrbStack's full reset (modes Full reset and Confirm first) also needs
+`--force-orbstack-reset`.
+
+Exit codes: `0` done, `1` error (the app could not be reached, a cleaner cannot run here, or a step
+failed), `2` usage (unknown command, option or cleaner), `3` nothing ran because something was busy,
+`4` a rule of the app held it back (no preview seen in the app yet, the cleaner is switched off, a
+command of your own not yet run by hand, OrbStack's full reset without its flag).
+
+The command is a thin client: it asks the running app, over a socket in
+`~/Library/Application Support/CleanMyMini/control/` that only your user can open, and the app
+decides with its own rules. Requests name cleaners by id only; no path or command can be passed.
+What it applies:
+
+- the first clean waits until you have looked at a preview **in the app** (or allowed it in
+  Settings > Automatic Cleaning); `cleanmymini preview` shows the same list but does not count;
+- only cleaners that are on run; a command of your own runs only after you have run it once by hand
+  in the app, and a clean from the command line never counts as "by hand";
+- minimums, the target and Stop work as in the app; the wait between automatic cleans does not block
+  a clean you ask for, and it is not cut short by one either;
+- `clean` and `stop` first print which copy of the app they talk to (version, and whether it is a dry run).
+
+`status`, `free`, `list` and `last` also work while the app is not running (they read its files).
+`clean` and `preview` open the app if it is not running (`--no-launch` to fail instead); a clean
+that has started goes on in the app if the command is interrupted. History records it as
+"Command line".
+
+### Shortcuts
+
+The Shortcuts app lists CleanMyMini's actions: **Clean Now** (all cleaners that are on, or chosen
+ones; skip busy ones or wait up to 10 minutes for them), **Preview Clean** (returns the list as text
+and the total in bytes), **Get Free Space** (a size) and **Get Last Clean**. "Clean my Mac with
+CleanMyMini", "Preview a clean in CleanMyMini" and "Free space in CleanMyMini" work in Spotlight and
+with Siri. They run inside the app, by the same rules as the command; History says "Shortcut".
+
 ## Mole
 
 Mole is a third-party tool and is not bundled; CleanMyMini runs the copy you installed. Mole
@@ -295,7 +374,8 @@ less.
 
 ## Uninstall
 
-1. In Settings > Permissions, turn off the root helper.
+1. In Settings > Permissions, turn off the root helper; in Settings > General, remove the command
+   line tool if you installed it.
 2. Turn off Launch at login.
 3. Quit the app and delete `/Applications/CleanMyMini.app`.
 4. Optionally: `rm -rf ~/Library/Application\ Support/CleanMyMini` and

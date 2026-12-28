@@ -4,6 +4,7 @@ import Observation
 import ServiceManagement
 import os
 import CleanCore
+import CleanControl
 import CleanEngine
 import CleanRunner
 import CleanUI
@@ -27,6 +28,9 @@ final class AppEnvironment {
     let options: LaunchOptions
     let state = AppState()
     let coordinator: Coordinator
+    /// Answers the `cleanmymini` command (through the control socket) and the Shortcuts actions.
+    let control: ControlService
+    private var controlServer: ControlServer?
     let permissions: PermissionCenter
     private let log = Logger(subsystem: AppIdentity.bundleID, category: "app")
     private let threshold: ThresholdBox
@@ -185,6 +189,11 @@ final class AppEnvironment {
                                       detector: detector)
         weakCoordinator = coordinator
         self.coordinator = coordinator
+        let info = Bundle.main.infoDictionary ?? [:]
+        self.control = ControlService(coordinator: coordinator, info: .init(
+            version: info["CFBundleShortVersionString"] as? String ?? "?",
+            build: info["CFBundleVersion"] as? String ?? "?",
+            dryRun: dryRun))
         if dryRun {
             coordinator.trace = { message in
                 Logger(subsystem: AppIdentity.bundleID, category: "app").notice("\(message, privacy: .public)")
@@ -252,6 +261,8 @@ final class AppEnvironment {
             if let l = options.scheduleLast { msg += " Schedule last slot: \(l)." }
             if let h = options.historyFixture { msg += " History fixture: \(h)." }
             if let t = options.trendFixture { msg += " Trend fixture: \(t)." }
+            if let c = options.controlSocket { msg += " Control socket: \(c)." }
+            if let d = options.cliInstallDir { msg += " Command line tool goes to \(d)." }
             trace(msg)
         } else {
             if let b = options.simulatedFreeBytes {
@@ -300,6 +311,17 @@ final class AppEnvironment {
         if let query = options.settingsSearch { menuBar.windows.settingsNavigation.query = query }
         let scriptInfo = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
         menuBar.windows.toolInfo.script = { cleaner, settings in scriptInfo.script(cleaner, settings: settings) }
+        // Settings › General › Command line tool. A dry run links into a folder of its own, never
+        // /usr/local/bin or ~/.local/bin.
+        let toolPath = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/cleanmymini").path
+        if options.dryRun {
+            let dir = options.cliInstallDir.map { ($0 as NSString).expandingTildeInPath }
+                ?? (ControlSocketPath.userTemporaryDirectory() as NSString).appendingPathComponent("CleanMyMini-dryrun-bin")
+            menuBar.windows.toolInfo.commandLineTool = CommandLineTool(toolPath: toolPath, directories: [dir], creatable: [dir])
+            trace("cli: links into \(dir)")
+        } else {
+            menuBar.windows.toolInfo.commandLineTool = CommandLineTool(toolPath: toolPath)
+        }
         if !options.dryRunUnavailable.contains(.mole) {
             Task { menuBar.windows.toolInfo.moleDescription = await scriptInfo.moleDescription() }
         }
@@ -358,6 +380,9 @@ final class AppEnvironment {
         if let edit = options.customEdit {
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { menuBar.windows.showCustomEditor(edit) }
         }
+        if options.showCLIInstall {
+            DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { menuBar.windows.showCommandLineToolInstall() }
+        }
         if let cleaner = options.showScript {
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { menuBar.windows.showScript(cleaner) }
         }
@@ -379,6 +404,46 @@ final class AppEnvironment {
         if options.dryRun { observePreview() }
         coordinator.start()
         permissions.start()
+        startControlChannel()
+    }
+
+    // MARK: Control channel
+
+    /// The socket the `cleanmymini` command talks to. The real app's is in Application Support; a
+    /// dry run's is its own (never the real app's), or `--control-socket <path>|off`.
+    private func startControlChannel() {
+        let path: String
+        if options.dryRun {
+            if options.controlSocket == "off" { trace("control: off"); return }
+            path = options.controlSocket.map { ($0 as NSString).expandingTildeInPath } ?? ControlSocketPath.dryRun()
+        } else {
+            path = ControlSocketPath.standard()
+        }
+        let service = control
+        let dryRun = options.dryRun
+        let logger = Logger(subsystem: AppIdentity.bundleID, category: "control")
+        let log: @Sendable (String) -> Void = { message in
+            logger.notice("\(message, privacy: .public)")
+            if dryRun { FileHandle.standardError.write(Data((message + "\n").utf8)) }
+        }
+        let server = ControlServer(path: path, hello: service.hello, log: log) { request, emit in
+            log("control: \(request.cmd.rawValue)\(request.cleaners.map { " " + $0.joined(separator: ",") } ?? "")\(request.busy.map { " busy \($0.rawValue)" } ?? "")\(request.waitSeconds.map { " wait \(Int($0))" } ?? "")\(request.forceOrbStackReset == true ? " force-orbstack-reset" : "")")
+            let reply = await service.perform(request, trigger: .commandLine, emit: emit)
+            log("control: \(request.cmd.rawValue) -> exit \(reply.exit.rawValue)\(reply.errorCode.map { " (\($0))" } ?? "")")
+            return reply
+        }
+        do {
+            try server.start()
+            controlServer = server
+        } catch {
+            trace("control: not started: \(error)")
+        }
+    }
+
+    /// Removes the socket when the app quits.
+    func stopControlChannel() {
+        controlServer?.stop()
+        controlServer = nil
     }
 
     /// `--history-fixture` and `--trend-fixture`: written into the dry run's own folder before the

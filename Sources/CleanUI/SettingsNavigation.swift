@@ -20,6 +20,8 @@ public final class SettingsNavigation {
     public private(set) var searchFocusRequest = 0
     /// A cleaner whose script the Cleaners pane should show (the viewer opens and clears it).
     public var scriptRequest: CleanerID?
+    /// Set to open General's "Install…" sheet of the command line tool (`--show-cli-install`).
+    public var commandLineToolRequest = false
     /// Opens the editor of this custom cleaner in Settings › Your Cleaners ("new" for a new one).
     public var customEditRequest: String?
     /// How long a revealed row stays highlighted.

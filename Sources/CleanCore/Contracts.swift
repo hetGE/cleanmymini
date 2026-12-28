@@ -392,12 +392,23 @@ public enum RootDaemonStatus: String, Codable, Sendable {
 /// What started a clean. `automatic` is the low-space trigger (its stored name since 0.1);
 /// `scheduled` (0.6) a clean on the schedule. A version before 0.6 skips history lines and logs
 /// of scheduled cleans (it cannot decode the trigger); everything else still loads.
-public enum RunTrigger: String, Codable, Sendable {
-    case automatic, manual, scheduled
+/// `commandLine` and `shortcut` (0.7): a clean asked for by the `cleanmymini` command or a Shortcuts
+/// action. A version before 0.7 skips those lines the same way.
+public enum RunTrigger: String, Codable, Sendable, CaseIterable {
+    case automatic, manual, scheduled, commandLine, shortcut
 
     /// Started by the app rather than by a click: busy tools make it ask and wait, "Not now"
     /// snoozes it, a command of your own joins only after it ran by hand, a cooldown follows it.
-    public var isUnattended: Bool { self != .manual }
+    public var isUnattended: Bool { self == .automatic || self == .scheduled }
+
+    /// Asked for from outside the app (the command line or Shortcuts): busy tools never make it
+    /// ask; it skips them (or waits, or cleans them with an explicit flag) and says so.
+    public var isRemote: Bool { self == .commandLine || self == .shortcut }
+
+    /// A click in the app itself. Only such a run counts as "by hand" for a command of your own:
+    /// a script or a shortcut cannot let a command join automatic cleaning, and leaves out a
+    /// command that has not been run by hand yet.
+    public var isByHand: Bool { self == .manual }
 }
 
 public struct RunRecord: Codable, Equatable, Sendable, Identifiable {

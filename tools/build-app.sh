@@ -27,20 +27,35 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 
 APP_ID="com.hetge.CleanMyMini"
 DAEMON_ID="com.hetge.CleanMyMini.daemon"
+CLI_ID="com.hetge.CleanMyMini.cli"
 APP="$ROOT/build/CleanMyMini.app"
 
 # --- 1. build --------------------------------------------------------------
+# The compiler also writes the App Intents' constant values (*.swiftconstvalues), which the
+# metadata step below turns into Contents/Resources/Metadata.appintents (what Xcode does for an app
+# target): the protocols to gather come from the toolchain's own list.
+TOOLCHAIN="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain"
+mkdir -p "$ROOT/build"
+PROTOCOLS="$ROOT/build/appintents-protocols.json"
+plutil -extract constValueProtocols json -o "$PROTOCOLS" "$TOOLCHAIN/usr/share/swift/SwiftConstantValues/AppIntents.json"
+SWIFT_FLAGS=(-Xswiftc -emit-const-values -Xswiftc -Xfrontend -Xswiftc -const-gather-protocols-file
+             -Xswiftc -Xfrontend -Xswiftc "$PROTOCOLS")
+
 echo "==> swift build -c $CONFIG"
-swift build -c "$CONFIG" --product CleanMyMini
-swift build -c "$CONFIG" --product CleanMyMiniDaemon
-BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --product CleanMyMini
+swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --product CleanMyMiniDaemon
+swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --product CleanMyMiniCLI
+BIN="$(swift build -c "$CONFIG" "${SWIFT_FLAGS[@]}" --show-bin-path)"
 
 # --- 2. assemble -----------------------------------------------------------
 echo "==> assembling $APP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/scripts" "$APP/Contents/Library/LaunchDaemons"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/scripts" "$APP/Contents/Library/LaunchDaemons"
 cp "$BIN/CleanMyMini" "$APP/Contents/MacOS/CleanMyMini"
 cp "$BIN/CleanMyMiniDaemon" "$APP/Contents/MacOS/CleanMyMiniDaemon"
+# The command line tool. In Helpers, not MacOS: "cleanmymini" and "CleanMyMini" would be the same
+# file name on a case-insensitive disk.
+cp "$BIN/CleanMyMiniCLI" "$APP/Contents/Helpers/cleanmymini"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 if [[ ! -f "$ROOT/Resources/AppIcon.icns" ]]; then
     echo "error: Resources/AppIcon.icns is missing; run: swift tools/make-icon.swift" >&2
@@ -61,6 +76,44 @@ for s in "$ROOT"/Scripts/embedded/*.sh; do
     install -m 755 "$s" "$APP/Contents/Resources/scripts/"
 done
 plutil -lint "$APP/Contents/Info.plist" "$APP/Contents/Library/LaunchDaemons/$DAEMON_ID.plist" >/dev/null
+
+# --- 2b. App Intents metadata (Shortcuts actions) --------------------------
+# Xcode runs appintentsmetadataprocessor for an app target; SwiftPM does not, so it runs here with
+# the same inputs: the app module's sources, the compiler's constant values and the binary.
+echo "==> App Intents metadata"
+CONFIG_DIR="$([[ "$CONFIG" == debug ]] && echo Debug || echo Release)"
+CONSTS_DIR="$ROOT/.build/out/Intermediates.noindex/CleanMyMini.build/$CONFIG_DIR/CleanMyMini-p.build/Objects-normal/$(uname -m)"
+INTENTS_TMP="$ROOT/build/appintents"
+rm -rf "$INTENTS_TMP"
+mkdir -p "$INTENTS_TMP"
+find "$ROOT/Sources/CleanMyMini" -name '*.swift' | sort >"$INTENTS_TMP/sources.txt"
+find "$CONSTS_DIR" -name '*.swiftconstvalues' | sort >"$INTENTS_TMP/constvalues.txt"
+if [[ ! -s "$INTENTS_TMP/constvalues.txt" ]] || ! grep -q '"AppIntents.AppIntent"' $(cat "$INTENTS_TMP/constvalues.txt"); then
+    echo "error: no App Intents constant values in $CONSTS_DIR" >&2
+    exit 1
+fi
+XCODE_BUILD="$(xcodebuild -version | sed -n 's/^Build version //p')"
+xcrun appintentsmetadataprocessor \
+    --output "$APP/Contents/Resources" \
+    --toolchain-dir "$TOOLCHAIN" \
+    --module-name CleanMyMini \
+    --sdk-root "$(xcrun --sdk macosx --show-sdk-path)" \
+    --xcode-version "$XCODE_BUILD" \
+    --platform-family macOS \
+    --deployment-target 14.0 \
+    --bundle-identifier "$APP_ID" \
+    --target-triple "$(uname -m)-apple-macos14.0" \
+    --binary-file "$APP/Contents/MacOS/CleanMyMini" \
+    --source-file-list "$INTENTS_TMP/sources.txt" \
+    --swift-const-vals-list "$INTENTS_TMP/constvalues.txt" \
+    --compile-time-extraction --deployment-aware-processing --no-app-shortcuts-localization --force \
+    >"$INTENTS_TMP/processor.log" 2>&1 || { cat "$INTENTS_TMP/processor.log" >&2; exit 1; }
+ACTIONS="$APP/Contents/Resources/Metadata.appintents/extract.actionsdata"
+for intent in CleanNowIntent PreviewCleanIntent GetFreeSpaceIntent GetLastCleanIntent; do
+    plutil -extract "actions.$intent.identifier" raw -o - "$ACTIONS" >/dev/null 2>&1 ||
+        { echo "error: $intent is missing from $ACTIONS" >&2; exit 1; }
+done
+echo "    $(plutil -extract autoShortcuts raw -o - "$ACTIONS") app shortcuts, 4 actions"
 
 # --- 3. signing identity ---------------------------------------------------
 IDENTITIES="$(security find-identity -v -p codesigning || true)"
@@ -91,9 +144,11 @@ if [[ "$DISPLAY_ID" == "Developer ID Application:"* ]]; then
 fi
 echo "==> signing with: $DISPLAY_ID ($TIMESTAMP)"
 
-# --- 4. sign: daemon first, then the app -----------------------------------
+# --- 4. sign: daemon and command first, then the app -----------------------
 codesign --force --options runtime $TIMESTAMP --identifier "$DAEMON_ID" \
     --sign "$IDENTITY" "$APP/Contents/MacOS/CleanMyMiniDaemon"
+codesign --force --options runtime $TIMESTAMP --identifier "$CLI_ID" \
+    --sign "$IDENTITY" "$APP/Contents/Helpers/cleanmymini"
 codesign --force --options runtime $TIMESTAMP --identifier "$APP_ID" \
     --sign "$IDENTITY" "$APP"
 
@@ -108,8 +163,14 @@ APP_IDENT="$(field "$APP" Identifier)"
 APP_TEAM="$(field "$APP" TeamIdentifier)"
 D_IDENT="$(field "$APP/Contents/MacOS/CleanMyMiniDaemon" Identifier)"
 D_TEAM="$(field "$APP/Contents/MacOS/CleanMyMiniDaemon" TeamIdentifier)"
+C_IDENT="$(field "$APP/Contents/Helpers/cleanmymini" Identifier)"
+C_TEAM="$(field "$APP/Contents/Helpers/cleanmymini" TeamIdentifier)"
 echo "    app:    Identifier=$APP_IDENT TeamIdentifier=$APP_TEAM"
 echo "    daemon: Identifier=$D_IDENT TeamIdentifier=$D_TEAM"
+echo "    cli:    Identifier=$C_IDENT TeamIdentifier=$C_TEAM"
+C_INFO="$(codesign -dvv "$APP/Contents/Helpers/cleanmymini" 2>&1)"
+grep -q 'flags=.*runtime' <<<"$C_INFO" ||
+    { echo "error: the command line tool is not signed with the hardened runtime." >&2; exit 1; }
 
 if [[ -z "$APP_TEAM" || "$APP_TEAM" == "not set" || -z "$D_TEAM" || "$D_TEAM" == "not set" ]]; then
     echo "error: a binary has no team identifier; the daemon would refuse the app." >&2
@@ -119,7 +180,11 @@ if [[ "$APP_TEAM" != "$D_TEAM" ]]; then
     echo "error: team identifiers differ (app $APP_TEAM, daemon $D_TEAM)." >&2
     exit 1
 fi
-if [[ "$APP_IDENT" != "$APP_ID" || "$D_IDENT" != "$DAEMON_ID" ]]; then
+if [[ "$C_TEAM" != "$APP_TEAM" ]]; then
+    echo "error: team identifiers differ (app $APP_TEAM, command $C_TEAM)." >&2
+    exit 1
+fi
+if [[ "$APP_IDENT" != "$APP_ID" || "$D_IDENT" != "$DAEMON_ID" || "$C_IDENT" != "$CLI_ID" ]]; then
     echo "error: unexpected signing identifiers." >&2
     exit 1
 fi

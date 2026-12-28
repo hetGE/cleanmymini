@@ -61,7 +61,7 @@ final class SettingsSearchTests: XCTestCase {
 
     func testIconRowIsFoundByMacNames() {
         XCTAssertEqual(SettingsCatalog[.iconDevice].pane, .general)
-        XCTAssertEqual(SettingsCatalog.entries(in: .general).map(\.id), [.launchAtLogin, .showWelcome, .iconDevice, .iconStyle, .showIn, .permissionStatus])
+        XCTAssertEqual(SettingsCatalog.entries(in: .general).map(\.id), [.launchAtLogin, .showWelcome, .iconDevice, .iconStyle, .showIn, .permissionStatus, .commandLineTool])
         XCTAssertEqual(SettingsCatalog.search("icon").first?.id, .iconDevice)
         for query in ["macbook", "iMac", "studio", "mac mini", "menu bar", "status bar", "app icon"] {
             XCTAssertTrue(SettingsCatalog.search(query).map(\.id).contains(.iconDevice), query)

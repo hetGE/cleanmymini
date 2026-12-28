@@ -160,7 +160,7 @@ if [[ "$DRY_RUN" == 0 ]]; then
         die "built app is $BUILT_VERSION ($BUILT_BUILD), expected $VERSION ($BUILD)"
     if [[ "$DEVELOPER_ID" == 1 ]]; then
         # Notarisation needs the hardened runtime and a secure timestamp on every piece of code.
-        for code in "$APP" "$APP/Contents/MacOS/CleanMyMiniDaemon"; do
+        for code in "$APP" "$APP/Contents/MacOS/CleanMyMiniDaemon" "$APP/Contents/Helpers/cleanmymini"; do
             info="$(codesign -dvv "$code" 2>&1)"
             grep -q 'flags=.*runtime' <<<"$info" || die "$code is not signed with the hardened runtime"
             grep -q '^Timestamp=' <<<"$info" || die "$code has no secure timestamp"
@@ -259,9 +259,16 @@ EOF
     run spctl -a -vv -t exec "$APP"
     run codesign --verify --deep --strict "$APP"
     if [[ "$DRY_RUN" == 0 ]]; then
+        [[ -f "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" ]] ||
+            die "the notarised app has no App Intents metadata"
+        "$APP/Contents/Helpers/cleanmymini" --version >/dev/null || die "the command line tool does not run"
         # Same checks build-app.sh makes, now for the Developer ID signature: the daemon accepts the
-        # app only with identifier com.hetge.CleanMyMini and the same team.
-        for pair in "$APP:com.hetge.CleanMyMini" "$APP/Contents/MacOS/CleanMyMiniDaemon:com.hetge.CleanMyMini.daemon"; do
+        # app only with identifier com.hetge.CleanMyMini and the same team. The App Intents metadata
+        # must have survived the re-sign (Shortcuts reads it from the bundle).
+        # The command line tool (Contents/Helpers/cleanmymini) must keep its identifier and get the
+        # same Developer ID signature with the hardened runtime.
+        for pair in "$APP:com.hetge.CleanMyMini" "$APP/Contents/MacOS/CleanMyMiniDaemon:com.hetge.CleanMyMini.daemon" \
+                    "$APP/Contents/Helpers/cleanmymini:com.hetge.CleanMyMini.cli"; do
             code="${pair%:*}" ident="${pair##*:}"
             info="$(codesign -dvv "$code" 2>&1)"
             grep -q "^Identifier=$ident\$" <<<"$info" || die "$code: unexpected identifier"

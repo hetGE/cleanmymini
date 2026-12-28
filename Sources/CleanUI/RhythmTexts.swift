@@ -111,7 +111,8 @@ extension Texts {
 
     /// "in 38 cleans: 21 low space, 12 scheduled, 5 manual".
     public static func totalsDetail(_ t: CleaningTotals) -> String {
-        let parts: [(RunTrigger, String)] = [(.automatic, "low space"), (.scheduled, "scheduled"), (.manual, "manual")]
+        let parts: [(RunTrigger, String)] = [(.automatic, "low space"), (.scheduled, "scheduled"), (.manual, "manual"),
+                                             (.commandLine, "command line"), (.shortcut, "shortcut")]
         let split = parts.compactMap { trig, name in t.byTrigger[trig.rawValue].flatMap { $0 > 0 ? "\($0) \(name)" : nil } }
         let head = "in \(t.cleans) clean\(t.cleans == 1 ? "" : "s")"
         return split.count > 1 ? head + ": " + split.joined(separator: ", ") : head

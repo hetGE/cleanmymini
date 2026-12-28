@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0 (build 7) — Remote control
+
+- A `cleanmymini` command inside the app (Settings › General › Command line tool links it into
+  `/usr/local/bin` or `~/.local/bin`, no password): `status`, `free`, `list`, `last`, `preview`,
+  `clean`, `stop`, with `--json` and exit codes for scripts and coding agents.
+- It asks the running app to act, over a socket only you can reach, so the app's rules apply: the
+  first clean waits for a preview seen in the app, cleaners switched off stay off, and a command of
+  your own runs only after you ran it by hand in the app.
+- From outside, a busy tool never opens a question: it is skipped and reported (default), waited for
+  (`--wait N`), or cleaned with `--force`. OrbStack's full reset needs `--force-orbstack-reset`.
+- Shortcuts actions: Clean Now, Preview Clean, Get Free Space and Get Last Clean, also in Spotlight
+  and Siri ("Clean my Mac with CleanMyMini"). They take the same path as the command.
+- History says "Command line" or "Shortcut" for those cleans. A version before 0.7 skips such
+  history lines (everything else still loads).
+
 ## 0.6.0 (build 6) — A steady rhythm
 
 - Clean on a schedule (Settings › Automatic Cleaning): off by default; weekly on a day and time, or

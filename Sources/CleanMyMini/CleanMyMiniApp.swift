@@ -59,6 +59,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppEnvironment.shared.menuBar?.dockMenu()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppEnvironment.shared.stopControlChannel() }
+    }
+
     /// Quit is refused while a clean is running, whichever way it was asked for (popover button,
     /// ⌘Q in the Settings or Permissions window, the app menu, the Dock icon's Quit). Logout, restart and shutdown are
     /// let through: they carry a quit reason, a plain Quit does not.

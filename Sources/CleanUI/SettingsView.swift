@@ -102,7 +102,7 @@ struct SettingsDetail: View {
 
     var body: some View {
         switch navigation.pane {
-        case .general: GeneralPane(state: state, actions: actions, navigation: navigation, preferences: preferences)
+        case .general: GeneralPane(state: state, actions: actions, navigation: navigation, preferences: preferences, toolInfo: toolInfo)
         case .disk: DiskPane(state: state, actions: actions)
         case .automatic: AutomaticPane(state: state, actions: actions)
         case .cleaners: CleanersPane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)

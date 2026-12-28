@@ -119,6 +119,15 @@ struct LaunchOptions {
     var historyFixture: String? = nil
     /// `--trend-fixture demo|<file.json>` (dry run only): the free-space readings the dry run starts with.
     var trendFixture: String? = nil
+    /// `--control-socket <path>|off` (dry run only): where the control channel listens (a dry run's
+    /// default is its own socket in the per-user temporary folder, never the real app's); `off`: none.
+    var controlSocket: String? = nil
+    /// `--cli-install-dir <dir>` (dry run only): where Settings › General › Install puts the
+    /// `cleanmymini` link (a dry run's default is a folder in the per-user temporary folder).
+    var cliInstallDir: String? = nil
+    /// `--show-cli-install` (dry run only): at the `--open-window-after` time, open Settings › General
+    /// with the command line tool's Install sheet.
+    var showCLIInstall = false
     /// `--print-status`: print a read-only status report and exit (works without `--dry-run`).
     var printStatus = false
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
@@ -327,6 +336,15 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--detect", in: arguments) {
             if dryRun { detect = Self.parseTools(raw) } else { ignored.append("--detect") }
+        }
+        if let raw = Self.value(after: "--control-socket", in: arguments) {
+            if dryRun { controlSocket = raw } else { ignored.append("--control-socket") }
+        }
+        if let raw = Self.value(after: "--cli-install-dir", in: arguments) {
+            if dryRun { cliInstallDir = raw } else { ignored.append("--cli-install-dir") }
+        }
+        if arguments.contains("--show-cli-install") {
+            if dryRun { showCLIInstall = true } else { ignored.append("--show-cli-install") }
         }
         if let raw = Self.value(after: "--fake-permissions", in: arguments) {
             if dryRun {

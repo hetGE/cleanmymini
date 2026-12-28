@@ -58,6 +58,9 @@ public struct PreviewRun: Equatable, Sendable, Identifiable {
     public var finishedAt: Date?
     /// Cleaners that looked busy when the preview started (a clean would ask first), with the reason.
     public var busy: [CleanerID: String]
+    /// Asked for by the command line or a shortcut (0.7): no window opens for it, and it does not
+    /// count as the first preview (only one seen in the app does).
+    public var remote: Bool = false
 
     public init(id: UUID = UUID(), scope: PreviewScope, cleaners: [CleanerID], startedAt: Date,
                 logs: [CleanerID: CleanerLog] = [:], results: [CleanerID: PreviewResult] = [:],

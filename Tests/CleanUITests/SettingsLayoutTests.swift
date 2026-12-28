@@ -26,8 +26,11 @@ final class SettingsLayoutTests: XCTestCase {
     func host(_ state: AppState, pane: SettingsPane, appearance: NSAppearance.Name = .aqua) -> Hosted {
         let nav = SettingsNavigation(pane: pane)
         let rows = RowCollector()
+        let toolInfo = ToolInfo(moleDescription: "Mole 1.78.0 · /opt/homebrew/bin/mo")
+        toolInfo.commandLineTool = CommandLineTool(toolPath: "/Applications/CleanMyMini.app/Contents/Helpers/cleanmymini",
+                                                   directories: [NSTemporaryDirectory() + "cmm-no-such-bin"], creatable: [])
         let view = SettingsView(state: state, actions: MockActions(state: state),
-                                permissions: MockPermissionActions(state: state), toolInfo: ToolInfo(moleDescription: "Mole 1.78.0 · /opt/homebrew/bin/mo"),
+                                permissions: MockPermissionActions(state: state), toolInfo: toolInfo,
                                 navigation: nav, appInfo: Self.repoInfo, appIcon: Self.repoIcon)
             .onPreferenceChange(SettingRowsKey.self) { ids in MainActor.assumeIsolated { rows.ids = ids } }
         let window = AppWindows.makeSettingsWindow(content: AppWindows.settingsHostingController(view))

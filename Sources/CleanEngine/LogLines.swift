@@ -89,6 +89,8 @@ public enum LogLines {
         case .automatic: "low-space run"
         case .scheduled: "scheduled run"
         case .manual: "manual run"
+        case .commandLine: "command-line run"
+        case .shortcut: "shortcut run"
         }
     }
 

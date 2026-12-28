@@ -13,8 +13,10 @@ let package = Package(
         .target(name: "CleanCore", swiftSettings: v5),
         // XPC interface shared by the app and the root daemon.
         .target(name: "CleanRootProtocol", swiftSettings: v5),
-        // Disk monitor, activity probe, coordinator, settings and history stores.
-        .target(name: "CleanEngine", dependencies: ["CleanCore"], swiftSettings: v5),
+        // The control channel's protocol and socket (app <-> `cleanmymini` command); no app code.
+        .target(name: "CleanControl", swiftSettings: v5),
+        // Disk monitor, activity probe, coordinator, settings and history stores, control service.
+        .target(name: "CleanEngine", dependencies: ["CleanCore", "CleanControl"], swiftSettings: v5),
         // Runs the embedded scripts; talks to the root daemon.
         .target(name: "CleanRunner", dependencies: ["CleanCore", "CleanRootProtocol"], swiftSettings: v5),
         // SwiftUI menu bar label, popover, settings, notifications.
@@ -22,8 +24,11 @@ let package = Package(
         // Root launch daemon.
         .executableTarget(name: "CleanMyMiniDaemon", dependencies: ["CleanRootProtocol"], swiftSettings: v5),
         // The menu bar app.
-        .executableTarget(name: "CleanMyMini", dependencies: ["CleanCore", "CleanEngine", "CleanRunner", "CleanRootProtocol", "CleanUI"], swiftSettings: v5),
-        .testTarget(name: "CleanEngineTests", dependencies: ["CleanEngine"], swiftSettings: v5),
+        .executableTarget(name: "CleanMyMini", dependencies: ["CleanCore", "CleanControl", "CleanEngine", "CleanRunner", "CleanRootProtocol", "CleanUI"], swiftSettings: v5),
+        // The `cleanmymini` command (Contents/Helpers/cleanmymini in the app): a thin client.
+        .executableTarget(name: "CleanMyMiniCLI", dependencies: ["CleanCore", "CleanControl", "CleanEngine"], swiftSettings: v5),
+        .testTarget(name: "CleanControlTests", dependencies: ["CleanControl"], swiftSettings: v5),
+        .testTarget(name: "CleanEngineTests", dependencies: ["CleanEngine", "CleanControl"], swiftSettings: v5),
         .testTarget(name: "CleanRunnerTests", dependencies: ["CleanRunner"], swiftSettings: v5),
         .testTarget(name: "CleanUITests", dependencies: ["CleanUI"], swiftSettings: v5),
     ]
