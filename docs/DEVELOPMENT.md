@@ -1,6 +1,6 @@
 # CleanMyMini — development notes
 
-A macOS menu bar app (no Dock icon) that watches free disk space. When free space stays
+A macOS menu bar app (no Dock icon by default; see Settings > General > Show app in) that watches free disk space. When free space stays
 under the threshold (5 GB by default) for two readings, it runs its cleaners in order:
 power log, Apple AI data, pnpm store, OrbStack, and last Mole (if installed). If OrbStack, pnpm or
 Mole look busy (running containers, a docker command, a pnpm install, or for Mole any build:
@@ -45,7 +45,8 @@ The artwork is original: line drawings of each Mac with a broom, drawn in CoreGr
 `Resources/DeviceIcons/AppIcon-<mini|studio|macbook|imac>-<light|dark>.png` (512 px), which
 `build-app.sh` copies into the bundle: the app shows the one for the Mac chosen in Settings > General >
 Icon inside itself (the About pane, and as the application icon any system alert would use), in its
-light ("Paper") or dark ("Night") version following the app's appearance. The Finder icon stays the
+light ("Paper") or dark ("Night") version: Settings > General > App icon style is Automatic (follows the
+appearance), Light or Dark. The same image is the Dock icon while the Dock icon is shown. The Finder icon stays the
 light Mac mini (changing a signed bundle's icon would break its signature); its 16 and 32 px sizes use
 a simplified drawing. With a preview directory, the tool also copies every iconset PNG there.
 
@@ -54,6 +55,15 @@ IODeviceTree:/product, e.g. "Mac mini (2024)", then `hw.model`; a Mac Pro or unk
 the Mac mini), or the one chosen under Settings > General > Icon. Contact sheets of its frames:
 `CLEANUI_ICON_SHEET=/tmp/icon/contact.png CLEANUI_ICON_DEVICES=all swift test --filter MiniIconContactSheet`
 (`contact.png` is the Mac mini, `contact-studio.png` etc. the others).
+
+Show app in (Settings > General): Menu bar only (default; Info.plist keeps `LSUIElement`), Menu bar and
+Dock, or Dock only. The Dock icon is the regular activation policy, set live; switching back to accessory
+re-fronts the window the user was in. Dock only removes the status item (and stops its icon timers);
+clicking the Dock icon then opens the main window (the popover's content in a titled window,
+`AppWindows.Kind.main`, ⌘W closes it), which also opens at launch. With a status item, clicking the
+Dock icon opens the popover. The Dock icon's menu has the free space, Clean Now (the popover's "Clean all
+now"; disabled while cleaning or asking) and Settings…. There is no "neither": an unknown stored value
+reads as Menu bar only.
 
 ## Install
 
@@ -75,10 +85,13 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--probe-busy orbstack,pnpm` | Dry run only: report these cleaners busy so the app asks. |
 | `--tick-seconds N` | Dry run only: check every N seconds instead of 60/15. |
 | `--icon-device auto\|mini\|studio\|macbook\|imac` | Dry run only: the Icon setting starts on that choice (kept in the dry-run defaults suite). |
+| `--icon-style auto\|light\|dark` | Dry run only: the App icon style setting starts on that choice (kept in the dry-run defaults suite). |
+| `--show-in both\|menubar\|dock` | Dry run only: the Show app in setting starts on that choice (kept in the dry-run defaults suite). |
+| `--switch-show-in dock,both,menubar` | Dry run only: from 2 s after the first `--open-window`, change Show app in to each value 5 s apart (Settings made key first, as after a click in its picker); `switch:` lines on stderr report the activation policy, the status item and whether Settings stayed in front and key. |
 | `--icon-tour` | Dry run only: the menu bar icon plays every state in a loop (clean, happy ending, worried, sad, failed clean with dust, stopped clean); the free-space text follows the tour. |
 | `--open-popover` | Dry run only: show the popover about 1 s after launch (screenshots). |
 | `--reopen-popover-after N` | Dry run only: N s after launch, close the popover and open it again 1 s later. |
-| `--open-window settings,permissions,log` | Dry run only: open these windows 3 s after launch, 2 s apart, as the popover's buttons do. `permissions` (or any pane name) opens Settings on that pane; `log` opens the cleaning log following the current run. |
+| `--open-window settings,permissions,log` | Dry run only: open these windows 3 s after launch, 2 s apart, as the popover's buttons do. `permissions` (or any pane name) opens Settings on that pane; `log` opens the cleaning log following the current run; `main` opens the main window (Dock only's window). |
 | `--open-window-after N` | Dry run only: open the first `--open-window` window after N s instead of 3. |
 | `--open-log <cleaner>` | Dry run only: at the `--open-window-after` time, open the log window on that cleaner, as its row's log button does. |
 | `--run-single <cleaner>` | Dry run only: run that cleaner alone 3 s after launch (`--run-single-after N` to change). |
@@ -91,7 +104,9 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. |
 | `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |
 
-In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), and
+In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), as are
+the app icon file (`app icon: …`), visibility changes (`visibility: …`), Dock clicks (`reopen: …`), the
+main menu's items (`menu: …`), and
 every 5 s the worst main-thread delay (`main thread: worst stall …`). Dry-run cleaner logs are kept in memory only.
 
 Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-free-gb 3 --tick-seconds 2`
@@ -99,7 +114,9 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 ## Where things live
 
 - Settings: user defaults of `com.hetge.CleanMyMini`, key `CleanMyMini.settings.v1`; the menu bar
-  icon's Mac: key `iconDevice` (`auto`, `mini`, `studio`, `macbook`, `imac`)
+  icon's Mac: key `iconDevice` (`auto`, `mini`, `studio`, `macbook`, `imac`); App icon style: key
+  `iconStyle` (`auto`, `light`, `dark`); Show app in: key `showIn` (`both`, `menubar`, `dock`). Unknown
+  values read as the default (Automatic; Menu bar only). Dry runs keep all three in `com.hetge.CleanMyMini.dryrun`.
 - History: `~/Library/Application Support/CleanMyMini/history.jsonl`
 - Last log of each cleaner (shown in the Cleaning log window): `~/Library/Application Support/CleanMyMini/logs/<cleaner>.json`
 - Logs: `log stream --predicate 'subsystem BEGINSWITH "com.hetge.CleanMyMini"'`

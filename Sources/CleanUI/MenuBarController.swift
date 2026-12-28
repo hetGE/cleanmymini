@@ -3,13 +3,17 @@ import AppKit
 import Observation
 import CleanCore
 
-/// The menu bar item and its popover, in AppKit.
+/// The menu bar item and its popover, in AppKit, and the app's presence (menu bar, Dock).
 ///
 /// SwiftUI's `MenuBarExtra(.window)` draws a plain panel with no arrow, a gap under the menu bar,
 /// and does not shrink when its content gets shorter. This uses the standard pieces instead:
 /// an `NSStatusItem` and an `NSPopover` shown from its button (arrow on the top edge pointing at
 /// the item). The popover's size follows the SwiftUI content both ways through the hosting
 /// controller's `preferredContentSize`.
+///
+/// Settings › General › Show app in decides whether the status item exists and whether the app
+/// has a Dock icon (regular activation policy). Without the status item, the popover's content
+/// is shown in the main window instead (`AppWindows.Kind.main`).
 ///
 /// The Settings and Permissions windows are owned by `AppWindows` (plain NSWindows with
 /// hosting controllers), so the popover can open them without a SwiftUI scene environment.
@@ -21,7 +25,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private let trace: ((String) -> Void)?
 
     public let windows: AppWindows
-    private let statusItem: NSStatusItem
+    /// nil while Settings › General › Show app in is "Dock only".
+    private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private let hosting: NSHostingController<PopoverView>
     /// Popover state that must not outlive one opening (the OrbStack confirmation).
@@ -33,13 +38,17 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     /// The animated Mac icon and the timers that drive it (only while something moves).
     private let icon: MiniIconAnimator
-    /// Which Mac the icon draws (Settings > General > Icon).
-    public let iconPreference: IconPreference
+    /// Icon, app icon style and visibility (Settings > General); shared with the Settings window.
+    public let preferences: UIPreferences
+    /// What the status item shows; kept so a re-created status item starts with it.
+    private var currentContent: MenuBarLabel.Content?
     private var lastIconDevice: MacKind?
+    private var lastAppIcon: String??
+    private var appliedVisibility: AppVisibility?
     private var frameTimer: Timer?
     private var wakeTimer: Timer?
     private var appearanceObservation: NSKeyValueObservation?
-    /// The app's appearance: the in-app icon has a light and a dark version.
+    /// The app's appearance: the app icon has a light and a dark version.
     private var appAppearanceObservation: NSKeyValueObservation?
     private var reduceMotionObserver: NSObjectProtocol?
     private var lastIconFrame: MiniIconFrame?
@@ -48,18 +57,18 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var tour: MiniIconTour?
 
     /// - Parameter trace: if given, every popover size change is reported (dry run diagnostics).
-    /// - Parameter iconPreference: the Mac the icon draws; shared with the Settings window.
+    /// - Parameter preferences: the UI preferences; shared with the Settings window.
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
-                iconPreference: IconPreference? = nil,
+                preferences: UIPreferences? = nil,
                 quit: @escaping () -> Void, trace: ((String) -> Void)? = nil) {
         self.state = state
         self.actions = actions
         self.permissions = permissions
         self.trace = trace
-        let iconPreference = iconPreference ?? IconPreference()
-        self.iconPreference = iconPreference
-        self.windows = AppWindows(state: state, actions: actions, permissions: permissions, iconPreference: iconPreference)
-        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let preferences = preferences ?? UIPreferences()
+        self.preferences = preferences
+        self.windows = AppWindows(state: state, actions: actions, permissions: permissions,
+                                  preferences: preferences, quit: quit)
         self.icon = MiniIconAnimator(now: { ProcessInfo.processInfo.systemUptime },
                                      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
 
@@ -96,7 +105,76 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             }
         }
 
-        if let button = statusItem.button {
+        icon.trace = trace
+        icon.onChange = { [weak self] in self?.iconChanged() }
+        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.icon.setReduceMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            }
+        }
+        observeVisibility()
+        updateStatusItem()
+        observeIconPreferences()
+        if let app = NSApp {
+            appAppearanceObservation = app.observe(\.effectiveAppearance) { [weak self] _, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.applyAppIcon() } }
+            }
+        }
+    }
+
+    // MARK: Visibility (menu bar, Dock)
+
+    /// Applies Settings › General › Show app in now and whenever it changes.
+    private func observeVisibility() {
+        let visibility = withObservationTracking { preferences.visibility } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.observeVisibility() } }
+        }
+        applyVisibility(visibility)
+    }
+
+    private func applyVisibility(_ visibility: AppVisibility) {
+        guard visibility != appliedVisibility else { return }
+        let initial = appliedVisibility == nil
+        appliedVisibility = visibility
+        let presentation = visibility.presentation
+        guard let app = NSApp else { return }
+
+        // The window the user is working in (Settings, when the change comes from its picker).
+        let front = app.keyWindow ?? app.orderedWindows.first { $0.isVisible && !($0 is NSPanel) }
+        let policyChanges = app.activationPolicy() != presentation.activationPolicy
+        if presentation.showsStatusItem { installStatusItem() } else { removeStatusItem() }
+        if policyChanges {
+            app.setActivationPolicy(presentation.activationPolicy)
+        }
+        // The Dock tile shows `applicationIconImage`; set it again once the app is regular.
+        lastAppIcon = nil
+        applyAppIcon()
+        trace?("visibility: \(visibility.rawValue) (dock \(presentation.showsDockIcon), status item \(presentation.showsStatusItem))")
+
+        guard !initial, policyChanges, let front else { return }
+        // Becoming an accessory app deactivates it and sends its windows behind other apps';
+        // becoming regular does not activate it. Bring the window that was in front back, key.
+        DispatchQueue.main.async { [weak self] in self?.refront(front) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refront(front) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.refront(front) }
+    }
+
+    private func refront(_ window: NSWindow) {
+        guard window.isVisible, !(window.isKeyWindow && NSApp.isActive) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        trace?("visibility: re-fronted \(window.identifier?.rawValue ?? "window") key \(window.isKeyWindow) active \(NSApp.isActive)")
+    }
+
+    /// Whether the menu bar item exists right now.
+    public var hasStatusItem: Bool { statusItem != nil }
+
+    private func installStatusItem() {
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = item
+        if let button = item.button {
             button.target = self
             button.action = #selector(statusItemClicked(_:))
             button.imagePosition = .imageLeading
@@ -107,37 +185,97 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.renderIcon() } }
             }
         }
-        statusItem.behavior = []
-        icon.trace = trace
-        icon.onChange = { [weak self] in self?.iconChanged() }
-        reduceMotionObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.icon.setReduceMotion(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            }
-        }
-        updateStatusItem()
-        observeIconDevice()
-        if let app = NSApp {
-            appAppearanceObservation = app.observe(\.effectiveAppearance) { [weak self] _, _ in
-                DispatchQueue.main.async { MainActor.assumeIsolated {
-                    guard let self else { return }
-                    AppIconImages.apply(self.iconPreference.device)
-                } }
-            }
+        item.behavior = []
+        lastIconFrame = nil
+        applyContent()
+        scheduleIconTimers()
+    }
+
+    /// Removes the menu bar item (never only hides it: `isVisible` would be saved in the app's
+    /// defaults) and stops the icon's timers.
+    private func removeStatusItem() {
+        guard let item = statusItem else { return }
+        closePopover()
+        appearanceObservation = nil
+        statusItem = nil
+        NSStatusBar.system.removeStatusItem(item)
+        scheduleIconTimers()
+    }
+
+    /// The popover from the status item; in "Dock only", the main window.
+    public func showMainInterface() {
+        if statusItem != nil { showPopover() } else { windows.show(.main) }
+    }
+
+    /// The Dock icon was clicked (or the app opened again while running).
+    public func handleReopen() {
+        trace?("reopen: \(statusItem != nil ? "popover" : "main window")")
+        if statusItem != nil {
+            if !popover.isShown { showPopover() }
+        } else {
+            windows.show(.main)
         }
     }
 
+    // MARK: Dock menu
+
+    /// The Dock icon's menu: free space, Clean Now, Settings… (the Dock adds its own items).
+    public func dockMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in DockMenuModel.items(phase: state.phase, disk: state.disk) {
+            let item: NSMenuItem
+            switch entry {
+            case .freeSpace(let text):
+                item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+            case .cleanNow(let enabled):
+                item = NSMenuItem(title: DockMenuModel.cleanNowTitle, action: #selector(dockCleanNow(_:)), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = enabled
+            case .settings:
+                item = NSMenuItem(title: DockMenuModel.settingsTitle, action: #selector(dockSettings(_:)), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = true
+            case .separator:
+                item = .separator()
+            }
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    /// Same call as the popover's "Clean all now" button (asks first when something is busy).
+    @objc private func dockCleanNow(_ sender: Any?) {
+        guard DockMenuModel.canCleanNow(state.phase) else { return }
+        trace?("dock menu: clean now")
+        actions.cleanAllNow()
+    }
+
+    @objc private func dockSettings(_ sender: Any?) { windows.showSettings() }
+
     // MARK: Status item
 
-    /// Redraws the icon and swaps the in-app icon whenever the chosen Mac changes.
-    private func observeIconDevice() {
-        let device = withObservationTracking { iconPreference.device } onChange: { [weak self] in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.observeIconDevice() } }
+    /// Redraws the menu bar icon and swaps the app icon whenever the chosen Mac or style changes.
+    private func observeIconPreferences() {
+        let device = withObservationTracking { () -> MacKind in
+            _ = preferences.iconStyle
+            return preferences.device
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.observeIconPreferences() } }
         }
-        AppIconImages.apply(device)
+        applyAppIcon()
         if device != lastIconDevice, lastIconDevice != nil { trace?("icon: \(device.rawValue)") }
         renderIcon()
+    }
+
+    /// Sets the application icon (Dock tile, About, alerts) for the chosen Mac, style and appearance.
+    private func applyAppIcon() {
+        let applied = AppIconImages.apply(preferences)
+        if lastAppIcon != .some(applied) {
+            lastAppIcon = .some(applied)
+            trace?("app icon: \(applied ?? "bundle icon") (style \(preferences.iconStyle.rawValue))")
+        }
     }
 
     /// Mirrors what `MenuBarLabel` shows: the Mac icon (animated) and the free-space text.
@@ -152,10 +290,16 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func show(_ content: MenuBarLabel.Content) {
-        guard let button = statusItem.button else { return }
+        currentContent = content
+        icon.update(content.icon)
+        applyContent()
+    }
+
+    /// Puts the current content on the status item's button, if there is one.
+    private func applyContent() {
+        guard let button = statusItem?.button, let content = currentContent else { return }
         if button.title != content.title { button.title = content.title }
         button.setAccessibilityLabel(content.accessibilityLabel)
-        icon.update(content.icon)
         renderIcon()
     }
 
@@ -174,10 +318,10 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     private func renderIcon() {
-        guard let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
         let appearance = button.effectiveAppearance
         let frame = icon.frame
-        let device = iconPreference.device
+        let device = preferences.device
         guard frame != lastIconFrame || appearance.name != lastIconAppearance || device != lastIconDevice
                 || button.image == nil else { return }
         lastIconFrame = frame
@@ -186,9 +330,10 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         button.image = MiniIconRenderer.image(frame, device: device, appearance: appearance)
     }
 
-    /// A ~30 fps timer only while something moves; otherwise at most one wake-up for the next change.
+    /// A ~30 fps timer only while something moves; otherwise at most one wake-up for the next
+    /// change. No timers at all without a status item.
     private func scheduleIconTimers() {
-        switch icon.schedule {
+        switch statusItem == nil ? .none : icon.schedule {
         case .frames:
             wakeTimer?.invalidate(); wakeTimer = nil
             guard frameTimer == nil else { return }
@@ -219,6 +364,9 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         }
     }
 
+    /// Dry-run diagnostics: whether the icon's timers run.
+    public var iconTimersRunning: Bool { frameTimer != nil || wakeTimer != nil }
+
     @objc private func statusItemClicked(_ sender: Any?) {
         if closedByItemClick {
             closedByItemClick = false
@@ -231,8 +379,13 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     public var isPopoverShown: Bool { popover.isShown }
 
+    /// Shows the popover from the status item; in "Dock only" (no status item), the main window.
     public func showPopover() {
-        guard let button = statusItem.button, !popover.isShown else { return }
+        guard let button = statusItem?.button else {
+            windows.show(.main)
+            return
+        }
+        guard !popover.isShown else { return }
         actions.refreshEstimates()
         permissions.refreshPermissions()
         // LSUIElement app: activate so the popover window becomes key (buttons, Return, Esc, ⌘Q).
@@ -261,7 +414,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     public func popoverWillClose(_ notification: Notification) {
         // A transient popover closes on the mouse-down; the status item's action follows on mouse-up.
         if let event = NSApp.currentEvent, event.type == .leftMouseDown,
-           let itemWindow = statusItem.button?.window, event.window === itemWindow {
+           let itemWindow = statusItem?.button?.window, event.window === itemWindow {
             closedByItemClick = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.closedByItemClick = false }
         }
@@ -269,12 +422,12 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     public func popoverDidClose(_ notification: Notification) {
         popoverUI.popoverClosed()
-        statusItem.button?.highlight(false)
+        statusItem?.button?.highlight(false)
         trace?("popover: closed")
     }
 
     public func popoverDidShow(_ notification: Notification) {
-        statusItem.button?.highlight(true)
+        statusItem?.button?.highlight(true)
         if let frame = popover.contentViewController?.view.window?.frame {
             trace?("popover: window frame \(Self.describe(frame.size)) at x \(Int(frame.minX)) y \(Int(frame.minY))")
         }
@@ -282,6 +435,35 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     static func describe(_ size: NSSize) -> String {
         "\(Int(size.width.rounded()))×\(Int(size.height.rounded()))"
+    }
+}
+
+// MARK: - Dock menu
+
+/// What the Dock icon's menu lists, from the app's state. Pure; tested.
+public enum DockMenuModel {
+    public enum Item: Equatable, Sendable {
+        /// "182.4 GB free" (disabled).
+        case freeSpace(String)
+        case cleanNow(enabled: Bool)
+        case settings
+        case separator
+    }
+
+    public static let cleanNowTitle = "Clean Now"
+    public static let settingsTitle = "Settings…"
+
+    /// Clean Now is offered when the popover would show its "Clean all now" button: not while a
+    /// clean runs, nor while the app is asking about busy tools.
+    public static func canCleanNow(_ phase: Phase) -> Bool {
+        PopoverMode.of(phase) == .monitoring
+    }
+
+    public static func items(phase: Phase, disk: DiskReading?) -> [Item] {
+        [.freeSpace(disk.map { "\(Format.bytes($0.freeBytes)) free" } ?? "Reading disk…"),
+         .cleanNow(enabled: canCleanNow(phase)),
+         .separator,
+         .settings]
     }
 }
 
@@ -296,10 +478,13 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 @MainActor
 public final class AppWindows: NSObject, NSWindowDelegate {
     public enum Kind: String, CaseIterable {
+        /// The popover's content in a window, for "Dock only" (no status item to anchor a popover).
+        case main
         case settings, permissions, log
 
         var title: String {
             switch self {
+            case .main: Texts.appName
             case .settings, .permissions: "CleanMyMini Settings"
             case .log: Texts.logWindowTitle
             }
@@ -310,8 +495,12 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     private let actions: any AppActions
     private let permissions: any PermissionActions
     private var windows: [Kind: NSWindow] = [:]
-    /// Which Mac the icons show (Settings > General > Icon).
-    public let iconPreference: IconPreference
+    /// Icon, app icon style and visibility (Settings > General).
+    public let preferences: UIPreferences
+    /// The popover's power button (quits, unless a clean is running).
+    private let quit: () -> Void
+    /// The main window's per-opening state (the OrbStack confirmation).
+    private let mainUI = PopoverUIState()
     /// Selection state of the log window; reset every time it is opened.
     public let logModel = LogWindowModel()
     /// Tool versions and paths shown in Settings; the app fills it in.
@@ -325,11 +514,13 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     var beforeShow: (() -> Void)?
     var trace: ((String) -> Void)?
 
-    init(state: AppState, actions: any AppActions, permissions: any PermissionActions, iconPreference: IconPreference) {
+    init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
+         preferences: UIPreferences, quit: @escaping () -> Void = {}) {
         self.state = state
         self.actions = actions
         self.permissions = permissions
-        self.iconPreference = iconPreference
+        self.preferences = preferences
+        self.quit = quit
     }
 
     /// Opens the log window on `request` (nil cleaner: follow the current or last run).
@@ -347,6 +538,10 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         case .log: showLog(LogWindowRequest())
         case .permissions: showSettings(.permissions)
         case .settings: present(.settings)
+        case .main:
+            actions.refreshEstimates()
+            permissions.refreshPermissions()
+            present(.main)
         }
     }
 
@@ -372,6 +567,13 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         let reused = windows[kind] != nil
         let window = windows[kind] ?? makeWindow(kind)
         windows[kind] = window
+        if kind == .main, window.isVisible {
+            // Already showing: just bring it forward (keeps the OrbStack confirmation).
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            trace?("window: main reused \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow)")
+            return
+        }
         if window.contentViewController == nil {
             let frame = window.frame
             window.contentViewController = makeContent(kind)
@@ -391,6 +593,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     private func makeWindow(_ kind: Kind) -> NSWindow {
         if kind == .log { return makeLogWindow() }
         if kind == .settings { return makeSettingsWindow() }
+        if kind == .main { return makeMainWindow() }
         let window = NSWindow(contentViewController: makeContent(kind))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = kind.title
@@ -442,6 +645,26 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         return controller
     }
 
+    /// The popover's width; the height follows the content (the window is not user-resizable).
+    static let mainWidth: CGFloat = 340
+
+    /// "Dock only": the popover's content in a small titled window, created once and reused.
+    private func makeMainWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: Self.mainWidth, height: 400)),
+                              styleMask: [.titled, .closable, .miniaturizable],
+                              backing: .buffered, defer: true)
+        window.title = Kind.main.title
+        window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier(Kind.main.rawValue)
+        window.delegate = self
+        window.contentViewController = makeContent(.main)
+        if let size = window.contentViewController?.view.fittingSize, size.width > 0, size.height > 0 {
+            window.setContentSize(size)
+        }
+        window.center()          // no autosaved frame: dry runs share the app's defaults domain
+        return window
+    }
+
     private func makeLogWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.logDefaultSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -465,8 +688,19 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             let open = OpenAppWindowAction { [weak self] kind in self?.show(kind) }
             return Self.settingsHostingController(
                 SettingsView(state: state, actions: actions, permissions: permissions,
-                             toolInfo: toolInfo, navigation: settingsNavigation, iconPreference: iconPreference)
+                             toolInfo: toolInfo, navigation: settingsNavigation, preferences: preferences)
                     .environment(\.openAppWindow, open))
+        case .main:
+            let controller = NSHostingController(rootView: PopoverView(
+                state: state, actions: actions,
+                openSettings: { [weak self] in self?.show(.settings) },
+                openPermissions: { [weak self] in self?.showSettings(.permissions) },
+                openLog: { [weak self] in self?.showLog($0) },
+                quit: quit,
+                ui: mainUI))
+            // The window follows the content's height, as the popover does.
+            controller.sizingOptions = .preferredContentSize
+            return controller
         case .log:
             let controller = NSHostingController(rootView: LogWindowView(state: state, model: logModel))
             controller.sizingOptions = []        // the user sizes this window
@@ -477,6 +711,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     public func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
         if window === windows[.settings] { settingsNavigation.clearSearch() }
+        if window === windows[.main] { mainUI.popoverClosed() }
         // Drop the SwiftUI content (stops its tasks); the window itself is kept for reuse.
         DispatchQueue.main.async { window.contentViewController = nil }
     }

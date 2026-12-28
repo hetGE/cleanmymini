@@ -89,7 +89,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable, Identifiable
 /// label text comes from `SettingsCatalog`), so a row cannot exist without a search entry.
 public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // General
-    case launchAtLogin, iconDevice, permissionStatus
+    case launchAtLogin, iconDevice, iconStyle, showIn, permissionStatus
     // Disk space
     case warnGB, thresholdGB, stopAtTarget, targetGB
     // Automatic cleaning
@@ -163,9 +163,17 @@ public enum SettingsCatalog {
             return e(.general, "Launch at login", "Watches free space from the moment you log in.",
                      ["startup", "start", "login items", "boot", "open at login"])
         case .iconDevice:
-            return e(.general, "Icon", "The Mac in the menu bar and in CleanMyMini’s windows.",
+            return e(.general, "Icon", "The Mac in the menu bar, the Dock and the app’s windows.",
                      ["icon", "mac", "mac mini", "mac studio", "macbook", "imac", "menu bar", "status bar",
                       "device", "model", "computer", "laptop", "desktop", "app icon", "appearance", "automatic"])
+        case .iconStyle:
+            return e(.general, "App icon style", "For the Dock and About. The menu bar icon follows the menu bar.",
+                     ["icon", "app icon", "light", "dark", "appearance", "dark mode", "light mode", "paper", "night",
+                      "dock", "style", "theme", "automatic"])
+        case .showIn:
+            return e(.general, "Show app in", "Without the menu bar item, the Dock icon opens the window.",
+                     ["dock", "menu bar", "status bar", "status item", "visibility", "hide", "show", "visible",
+                      "dock icon", "icon", "menu bar only", "dock only"])
         case .permissionStatus:
             return e(.general, "Permissions", "", ["status", "access", "setup", "privacy"])
         case .warnGB:

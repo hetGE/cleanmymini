@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import CleanCore
 @testable import CleanUI
 
 final class MacKindTests: XCTestCase {
@@ -50,7 +51,7 @@ final class MacKindTests: XCTestCase {
 }
 
 @MainActor
-final class IconPreferenceTests: XCTestCase {
+final class UIPreferencesTests: XCTestCase {
     var suiteName = ""
     var defaults: UserDefaults!
 
@@ -64,51 +65,51 @@ final class IconPreferenceTests: XCTestCase {
     }
 
     func testAutomaticByDefault() {
-        let p = IconPreference(defaults: defaults, detected: .macbook)
-        XCTAssertNil(p.choice)
+        let p = UIPreferences(defaults: defaults, detected: .macbook)
+        XCTAssertNil(p.iconChoice)
         XCTAssertEqual(p.device, .macbook)
         XCTAssertEqual(p.title(for: nil), "Automatic (MacBook)")
         XCTAssertEqual(p.title(for: .studio), "Mac Studio")
-        XCTAssertNil(defaults.string(forKey: IconPreference.defaultsKey), "nothing written until the user chooses")
+        XCTAssertNil(defaults.string(forKey: UIPreferences.iconDeviceKey), "nothing written until the user chooses")
     }
 
     func testChoiceRoundTrips() {
-        let p = IconPreference(defaults: defaults, detected: .mini)
-        p.choice = .studio
-        XCTAssertEqual(defaults.string(forKey: IconPreference.defaultsKey), "studio")
+        let p = UIPreferences(defaults: defaults, detected: .mini)
+        p.iconChoice = .studio
+        XCTAssertEqual(defaults.string(forKey: UIPreferences.iconDeviceKey), "studio")
         XCTAssertEqual(p.device, .studio)
-        let again = IconPreference(defaults: defaults, detected: .mini)
-        XCTAssertEqual(again.choice, .studio)
-        again.choice = nil
-        XCTAssertEqual(defaults.string(forKey: IconPreference.defaultsKey), "auto")
-        XCTAssertNil(IconPreference(defaults: defaults, detected: .imac).choice)
-        XCTAssertEqual(IconPreference(defaults: defaults, detected: .imac).device, .imac)
+        let again = UIPreferences(defaults: defaults, detected: .mini)
+        XCTAssertEqual(again.iconChoice, .studio)
+        again.iconChoice = nil
+        XCTAssertEqual(defaults.string(forKey: UIPreferences.iconDeviceKey), "auto")
+        XCTAssertNil(UIPreferences(defaults: defaults, detected: .imac).iconChoice)
+        XCTAssertEqual(UIPreferences(defaults: defaults, detected: .imac).device, .imac)
         for kind in MacKind.allCases {
-            p.choice = kind
-            XCTAssertEqual(IconPreference(defaults: defaults, detected: .mini).choice, kind)
+            p.iconChoice = kind
+            XCTAssertEqual(UIPreferences(defaults: defaults, detected: .mini).iconChoice, kind)
         }
     }
 
     func testUnknownStoredValueIsAutomatic() {
-        defaults.set("macpro", forKey: IconPreference.defaultsKey)
-        XCTAssertNil(IconPreference(defaults: defaults, detected: .mini).choice)
+        defaults.set("macpro", forKey: UIPreferences.iconDeviceKey)
+        XCTAssertNil(UIPreferences(defaults: defaults, detected: .mini).iconChoice)
     }
 
     func testParse() {
-        XCTAssertEqual(IconPreference.parse("auto"), .some(nil))
-        XCTAssertEqual(IconPreference.parse("Automatic"), .some(nil))
-        XCTAssertEqual(IconPreference.parse("iMac"), .some(.imac))
-        XCTAssertEqual(IconPreference.parse("macbook"), .some(.macbook))
-        XCTAssertTrue(IconPreference.parse("bogus") == nil)
-        XCTAssertTrue(IconPreference.parse(nil) == nil)
+        XCTAssertEqual(UIPreferences.parseIconChoice("auto"), .some(nil))
+        XCTAssertEqual(UIPreferences.parseIconChoice("Automatic"), .some(nil))
+        XCTAssertEqual(UIPreferences.parseIconChoice("iMac"), .some(.imac))
+        XCTAssertEqual(UIPreferences.parseIconChoice("macbook"), .some(.macbook))
+        XCTAssertTrue(UIPreferences.parseIconChoice("bogus") == nil)
+        XCTAssertTrue(UIPreferences.parseIconChoice(nil) == nil)
     }
 
     func testChangesAreObservable() {
-        let p = IconPreference(defaults: defaults, detected: .mini)
+        let p = UIPreferences(defaults: defaults, detected: .mini)
         final class Flag: @unchecked Sendable { var on = false }
         let changed = Flag()
         _ = withObservationTracking { p.device } onChange: { changed.on = true }
-        p.choice = .imac
+        p.iconChoice = .imac
         XCTAssertTrue(changed.on)
     }
 
@@ -135,7 +136,7 @@ final class IconPreferenceTests: XCTestCase {
             XCTAssertNil(AppIconImages.image(for: kind, dark: false, bundle: Bundle(for: Self.self)))
             XCTAssertNil(AppIconImages.image(for: kind, dark: true, bundle: Bundle(for: Self.self)))
         }
-        XCTAssertNil(IconPreference(defaults: defaults, detected: .imac).appIcon(dark: true),
+        XCTAssertNil(UIPreferences(defaults: defaults, detected: .imac).appIcon(appearanceIsDark: true),
                      "the test runner's main bundle has no DeviceIcons either")
     }
 
@@ -168,6 +169,145 @@ final class IconPreferenceTests: XCTestCase {
             let old = root.appendingPathComponent("Resources/DeviceIcons/AppIcon-\(kind.rawValue).png")
             XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "\(old.lastPathComponent) is the old artwork")
         }
+    }
+}
+
+@MainActor
+final class AppIconStyleAndVisibilityTests: XCTestCase {
+    var suiteName = ""
+    var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        suiteName = "CleanMyMini.tests.ui.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    // MARK: Defaults and round trips
+
+    func testDefaults() {
+        let p = UIPreferences(defaults: defaults, detected: .mini)
+        XCTAssertEqual(p.iconStyle, .automatic)
+        XCTAssertEqual(p.visibility, .menuBar, "today's behaviour: menu bar only")
+        XCTAssertNil(defaults.string(forKey: UIPreferences.iconStyleKey), "nothing written until the user chooses")
+        XCTAssertNil(defaults.string(forKey: UIPreferences.visibilityKey))
+    }
+
+    func testIconStyleRoundTrips() {
+        let p = UIPreferences(defaults: defaults, detected: .mini)
+        for style in [AppIconStyle.dark, .light, .automatic] {
+            p.iconStyle = style
+            XCTAssertEqual(defaults.string(forKey: UIPreferences.iconStyleKey), style.rawValue)
+            XCTAssertEqual(UIPreferences(defaults: defaults, detected: .mini).iconStyle, style)
+        }
+        XCTAssertEqual(defaults.string(forKey: UIPreferences.iconStyleKey), "auto")
+    }
+
+    func testVisibilityRoundTrips() {
+        let p = UIPreferences(defaults: defaults, detected: .mini)
+        for visibility in [AppVisibility.dock, .both, .menuBar] {
+            p.visibility = visibility
+            XCTAssertEqual(defaults.string(forKey: UIPreferences.visibilityKey), visibility.rawValue)
+            XCTAssertEqual(UIPreferences(defaults: defaults, detected: .mini).visibility, visibility)
+        }
+        XCTAssertEqual(AppVisibility.allCases.map(\.rawValue), ["both", "menubar", "dock"])
+    }
+
+    func testUnknownStoredValuesFallBack() {
+        defaults.set("sepia", forKey: UIPreferences.iconStyleKey)
+        defaults.set("nowhere", forKey: UIPreferences.visibilityKey)
+        var p = UIPreferences(defaults: defaults, detected: .mini)
+        XCTAssertEqual(p.iconStyle, .automatic)
+        XCTAssertEqual(p.visibility, .menuBar, "an unknown value never hides both the Dock icon and the menu bar item")
+        defaults.set(42, forKey: UIPreferences.visibilityKey)
+        defaults.set(true, forKey: UIPreferences.iconStyleKey)
+        p = UIPreferences(defaults: defaults, detected: .mini)
+        XCTAssertEqual(p.visibility, .menuBar)
+        XCTAssertEqual(p.iconStyle, .automatic)
+        defaults.set("", forKey: UIPreferences.visibilityKey)
+        XCTAssertEqual(UIPreferences(defaults: defaults, detected: .mini).visibility, .menuBar)
+    }
+
+    func testArgumentsParse() {
+        XCTAssertEqual(AppIconStyle(argument: "auto"), .automatic)
+        XCTAssertEqual(AppIconStyle(argument: "Automatic"), .automatic)
+        XCTAssertEqual(AppIconStyle(argument: "LIGHT"), .light)
+        XCTAssertEqual(AppIconStyle(argument: " dark "), .dark)
+        XCTAssertNil(AppIconStyle(argument: "night"))
+        XCTAssertNil(AppIconStyle(argument: nil))
+        XCTAssertEqual(AppVisibility(argument: "both"), .both)
+        XCTAssertEqual(AppVisibility(argument: "menubar"), .menuBar)
+        XCTAssertEqual(AppVisibility(argument: "menu-bar"), .menuBar)
+        XCTAssertEqual(AppVisibility(argument: "Menu bar only"), .menuBar)
+        XCTAssertEqual(AppVisibility(argument: "dock"), .dock)
+        XCTAssertEqual(AppVisibility(argument: "DockOnly"), .dock)
+        XCTAssertNil(AppVisibility(argument: "none"))
+        XCTAssertNil(AppVisibility(argument: nil))
+    }
+
+    func testChangesAreObservable() {
+        let p = UIPreferences(defaults: defaults, detected: .mini)
+        final class Flag: @unchecked Sendable { var on = false }
+        let style = Flag(), visibility = Flag()
+        _ = withObservationTracking { p.iconStyle } onChange: { style.on = true }
+        _ = withObservationTracking { p.visibility } onChange: { visibility.on = true }
+        p.iconStyle = .dark
+        p.visibility = .dock
+        XCTAssertTrue(style.on)
+        XCTAssertTrue(visibility.on)
+    }
+
+    // MARK: Style resolution
+
+    func testStyleResolution() {
+        XCTAssertFalse(AppIconStyle.automatic.usesDarkIcon(appearanceIsDark: false))
+        XCTAssertTrue(AppIconStyle.automatic.usesDarkIcon(appearanceIsDark: true))
+        XCTAssertFalse(AppIconStyle.light.usesDarkIcon(appearanceIsDark: false))
+        XCTAssertFalse(AppIconStyle.light.usesDarkIcon(appearanceIsDark: true))
+        XCTAssertTrue(AppIconStyle.dark.usesDarkIcon(appearanceIsDark: false))
+        XCTAssertTrue(AppIconStyle.dark.usesDarkIcon(appearanceIsDark: true))
+        let p = UIPreferences(defaults: defaults, detected: .studio)
+        p.iconStyle = .dark
+        XCTAssertTrue(p.usesDarkIcon(appearanceIsDark: false))
+        XCTAssertEqual(AppIconImages.fileName(for: p.device, dark: p.usesDarkIcon(appearanceIsDark: false)), "AppIcon-studio-dark.png")
+    }
+
+    // MARK: Visibility mapping
+
+    func testVisibilityPresentation() {
+        let both = AppVisibility.both.presentation
+        XCTAssertTrue(both.showsDockIcon); XCTAssertTrue(both.showsStatusItem)
+        XCTAssertEqual(both.activationPolicy, .regular)
+        let menuBar = AppVisibility.menuBar.presentation
+        XCTAssertFalse(menuBar.showsDockIcon); XCTAssertTrue(menuBar.showsStatusItem)
+        XCTAssertEqual(menuBar.activationPolicy, .accessory)
+        let dock = AppVisibility.dock.presentation
+        XCTAssertTrue(dock.showsDockIcon); XCTAssertFalse(dock.showsStatusItem)
+        XCTAssertEqual(dock.activationPolicy, .regular)
+        for v in AppVisibility.allCases {
+            XCTAssertTrue(v.presentation.showsDockIcon || v.presentation.showsStatusItem, "\(v) hides the app completely")
+        }
+    }
+
+    // MARK: Dock menu
+
+    func testDockMenuItems() {
+        let disk = DiskReading(freeBytes: 182_400_000_000, totalBytes: 494_000_000_000)
+        let items = DockMenuModel.items(phase: .monitoring, disk: disk)
+        XCTAssertEqual(items.count, 4)
+        guard case .freeSpace(let text) = items[0] else { return XCTFail("first item is the free space") }
+        XCTAssertTrue(text.hasSuffix(" free"), text)
+        XCTAssertEqual(items[1], .cleanNow(enabled: true))
+        XCTAssertEqual(items.last, .settings)
+        XCTAssertEqual(DockMenuModel.items(phase: .monitoring, disk: nil).first, .freeSpace("Reading disk…"))
+        XCTAssertEqual(DockMenuModel.items(phase: .cleaning(.manual, current: .pnpm), disk: disk)[1],
+                       .cleanNow(enabled: false))
+        XCTAssertTrue(DockMenuModel.canCleanNow(.cooldown(until: Date())))
+        XCTAssertTrue(DockMenuModel.canCleanNow(.snoozed(until: Date())))
+        XCTAssertFalse(DockMenuModel.canCleanNow(.cleaning(.automatic, current: nil)))
     }
 }
 

@@ -91,6 +91,7 @@ final class AppEnvironment {
         // Notifier: answers route to the coordinator, created just below.
         weak var weakCoordinator: Coordinator?
         let notifier = UserNotifier(onAnswer: { answer in weakCoordinator?.answer(answer) },
+                                    onOpen: { AppEnvironment.shared.menuBar?.showMainInterface() },
                                     thresholdGB: { threshold.get() })
 
         // Root daemon registration
@@ -160,6 +161,9 @@ final class AppEnvironment {
             if options.openPopover { msg += " Popover opens after 1 s." }
             if options.iconTour { msg += " Menu bar icon tour." }
             if let d = options.iconDevice { msg += " Icon: \(d)." }
+            if let st = options.iconStyle { msg += " Icon style: \(st)." }
+            if let v = options.showIn { msg += " Show in: \(v)." }
+            if !options.switchShowIn.isEmpty { msg += " Switches Show app in: \(options.switchShowIn.joined(separator: ","))." }
             if let r = options.reopenPopoverAfter { msg += " Popover reopens after \(r) s." }
             if !options.openWindows.isEmpty { msg += " Opens windows: \(options.openWindows.joined(separator: ","))." }
             if let n = options.dryRunLogLines { msg += " \(n) log lines per cleaner at \(Int(DryRunRunner.fastRate)) lines/s." }
@@ -184,23 +188,30 @@ final class AppEnvironment {
         let found = ((try? FileManager.default.contentsOfDirectory(atPath: scripts.path)) ?? []).filter { $0.hasSuffix(".sh") }
         trace("scripts: \(scripts.path) (\(found.count) found)")
 
-        // The binary run outside its bundle has no LSUIElement key: stay out of the Dock anyway.
-        NSApp.setActivationPolicy(.accessory)
+        // The activation policy (Dock icon or not) is set by MenuBarController from Settings ›
+        // General › Show app in; the binary run outside its bundle has no LSUIElement key, which
+        // does not matter since the policy is always set explicitly.
         switch options.appearance {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: break
         }
-        // The Icon setting is a UI preference outside CleanCore's Settings; a dry run keeps it in
-        // the dry-run suite so it never changes the real app's choice.
-        let iconPreference = IconPreference(defaults: options.dryRun
+        // Icon, app icon style and visibility are UI preferences outside CleanCore's Settings; a
+        // dry run keeps them in the dry-run suite so it never changes the real app's choices.
+        let preferences = UIPreferences(defaults: options.dryRun
             ? (UserDefaults(suiteName: Self.dryRunDefaultsSuite) ?? .standard) : .standard)
         if let raw = options.iconDevice {
-            if let choice = IconPreference.parse(raw) { iconPreference.choice = choice } else { trace("--icon-device: unknown Mac \(raw)") }
+            if let choice = UIPreferences.parseIconChoice(raw) { preferences.iconChoice = choice } else { trace("--icon-device: unknown Mac \(raw)") }
         }
-        trace("icon: \(iconPreference.device.rawValue) (\(iconPreference.choice?.rawValue ?? "automatic"); this Mac: \(MacKind.current.rawValue), product \(SystemModel.productName() ?? "?"), model \(SystemModel.hardwareModel() ?? "?"))")
+        if let raw = options.iconStyle {
+            if let style = AppIconStyle(argument: raw) { preferences.iconStyle = style } else { trace("--icon-style: unknown style \(raw)") }
+        }
+        if let raw = options.showIn {
+            if let visibility = AppVisibility(argument: raw) { preferences.visibility = visibility } else { trace("--show-in: unknown value \(raw)") }
+        }
+        trace("icon: \(preferences.device.rawValue) (\(preferences.iconChoice?.rawValue ?? "automatic"); this Mac: \(MacKind.current.rawValue), product \(SystemModel.productName() ?? "?"), model \(SystemModel.hardwareModel() ?? "?")), style \(preferences.iconStyle.rawValue), show in \(preferences.visibility.rawValue)")
         let menuBar = MenuBarController(state: state, actions: coordinator, permissions: permissions,
-                                        iconPreference: iconPreference,
+                                        preferences: preferences,
                                         quit: { NSApp.terminate(nil) },
                                         trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
         self.menuBar = menuBar
@@ -213,6 +224,11 @@ final class AppEnvironment {
             Task { menuBar.windows.toolInfo.moleDescription = await runner.moleDescription() }
         }
         if options.iconTour { menuBar.startIconTour() }
+        // "Dock only": nothing in the menu bar, so the window opens at launch.
+        if !menuBar.hasStatusItem { menuBar.showMainInterface() }
+        NSWindow.allowsAutomaticWindowTabbing = false      // no Show Tab Bar items: the windows are single panels
+        MainMenuTidy.start()
+        if options.dryRun { traceMainMenu() }
         if options.openPopover {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { menuBar.showPopover() }
         }
@@ -235,6 +251,11 @@ final class AppEnvironment {
             } else {
                 trace("--settings-reveal: unknown setting \(raw)")
             }
+        }
+        for (i, raw) in options.switchShowIn.enumerated() {
+            guard let visibility = AppVisibility(argument: raw) else { trace("--switch-show-in: unknown value \(raw)"); continue }
+            let at = DispatchTime.now() + options.openWindowAfter + 2 + 5 * Double(i)
+            DispatchQueue.main.asyncAfter(deadline: at) { [weak self] in self?.switchVisibility(to: visibility, menuBar: menuBar) }
         }
         if options.settingsCheck {
             let checkTrace: (String) -> Void = { [weak self] in self?.trace($0) }
@@ -271,6 +292,45 @@ final class AppEnvironment {
 
     /// The app menu's "Settings…" (⌘,).
     func showSettings() { menuBar?.windows.showSettings() }
+
+    /// Dry run (`--switch-show-in`): the Settings window in front and key, as after a click in its
+    /// picker; then the change; then where that window ended up.
+    private func switchVisibility(to visibility: AppVisibility, menuBar: MenuBarController) {
+        let window = menuBar.windows.settingsWindow
+        if let window, window.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+        trace("switch: show in \(visibility.rawValue) (settings key \(window?.isKeyWindow ?? false), active \(NSApp.isActive))")
+        menuBar.preferences.visibility = visibility
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            let front = NSApp.orderedWindows.first { $0.isVisible }
+            self?.trace("switch: after \(visibility.rawValue): policy \(NSApp.activationPolicy().rawValue), status item \(menuBar.hasStatusItem), icon timers \(menuBar.iconTimersRunning), settings visible \(window?.isVisible ?? false) key \(window?.isKeyWindow ?? false) onActiveSpace \(window?.isOnActiveSpace ?? false), app active \(NSApp.isActive), hidden \(NSApp.isHidden), front window \(front?.identifier?.rawValue ?? "none")")
+            self?.traceMenuNow()
+        }
+    }
+
+    /// Dry run: the main menu's items, once SwiftUI has built it ("menu: …").
+    private func traceMainMenu() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter + 2.5) { [weak self] in
+            self?.traceMenuNow()
+        }
+    }
+
+    private func traceMenuNow() {
+        do {
+            guard let menu = NSApp.mainMenu else { trace("menu: none"); return }
+            for top in menu.items {
+                let titles = (top.submenu?.items ?? []).map { item -> String in
+                    if item.isSeparatorItem { return "—" }
+                    let m = item.keyEquivalentModifierMask
+                    let mods = (m.contains(.option) ? "⌥" : "") + (m.contains(.shift) ? "⇧" : "") + (m.contains(.command) ? "⌘" : "")
+                    return item.title + (item.keyEquivalent.isEmpty ? "" : " " + mods + item.keyEquivalent)
+                }
+                trace("menu: \(top.title): \(titles.joined(separator: " | "))")
+            }
+        }
+    }
 
     // MARK: Dry run diagnostics
 

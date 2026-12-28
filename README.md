@@ -23,6 +23,9 @@ Steps whose tool is not installed are skipped. Each cleaner can be switched off 
 - **Menu bar monitor.** Free space next to a small animated Mac: calm when all is well, worried
   when space is low, sad when it is critical, sweeping while a clean runs, happy when it worked.
   The icon follows your Mac (Mac mini, Mac Studio, MacBook or iMac) or the one you pick.
+- **Menu bar, Dock or both.** Show the app in the menu bar only (the default), in the Dock only
+  (the Dock icon opens its window), or in both; the Dock icon has a menu with Clean Now.
+- **Light or dark app icon.** The app icon follows the system appearance, or stays light or dark.
 - **Automatic cleaning.** Cleans when free space falls under your threshold, with a waiting time
   between cleans and an optional target to stop at.
 - **Asks when it should.** If OrbStack, pnpm or a build looks active, you choose: clean everything,

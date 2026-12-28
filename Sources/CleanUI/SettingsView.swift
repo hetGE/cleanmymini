@@ -14,7 +14,7 @@ public struct SettingsView: View {
     @Bindable var navigation: SettingsNavigation
     let appInfo: [String: Any]?
     let appIcon: NSImage?
-    let iconPreference: IconPreference
+    let preferences: UIPreferences
 
     /// The window's size. Every pane fits it without scrolling (checked by `SettingsLayoutTests`).
     public static let windowSize = CGSize(width: 760, height: 500)
@@ -23,10 +23,10 @@ public struct SettingsView: View {
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
                 toolInfo: ToolInfo? = nil, navigation: SettingsNavigation? = nil,
                 appInfo: [String: Any]? = Bundle.main.infoDictionary, appIcon: NSImage? = nil,
-                iconPreference: IconPreference? = nil) {
+                preferences: UIPreferences? = nil) {
         self.appInfo = appInfo
         self.appIcon = appIcon
-        self.iconPreference = iconPreference ?? IconPreference()
+        self.preferences = preferences ?? UIPreferences()
         self.state = state
         self.actions = actions
         self.permissions = permissions
@@ -55,7 +55,7 @@ public struct SettingsView: View {
                     .accessibilityAddTraits(.isHeader)
                 SettingsDetail(state: state, actions: actions, permissions: permissions,
                                toolInfo: toolInfo, navigation: navigation, appInfo: appInfo, appIcon: appIcon,
-                               iconPreference: iconPreference)
+                               preferences: preferences)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(Color(nsColor: .windowBackgroundColor))
@@ -95,13 +95,13 @@ struct SettingsDetail: View {
     let navigation: SettingsNavigation
     var appInfo: [String: Any]? = nil
     var appIcon: NSImage? = nil
-    let iconPreference: IconPreference
+    let preferences: UIPreferences
     var pollPermissions: Double? = 2
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         switch navigation.pane {
-        case .general: GeneralPane(state: state, actions: actions, navigation: navigation, iconPreference: iconPreference)
+        case .general: GeneralPane(state: state, actions: actions, navigation: navigation, preferences: preferences)
         case .disk: DiskPane(state: state, actions: actions)
         case .automatic: AutomaticPane(state: state, actions: actions)
         case .cleaners: CleanersPane(state: state, actions: actions)
@@ -110,7 +110,7 @@ struct SettingsDetail: View {
         case .mole: MolePane(state: state, actions: actions, toolInfo: toolInfo, navigation: navigation)
         case .permissions: PermissionsPane(state: state, actions: actions, permissions: permissions, pollSeconds: pollPermissions)
         case .history: HistoryPane(history: state.history)
-        case .about: AboutPane(info: appInfo, icon: appIcon ?? iconPreference.appIcon(dark: colorScheme == .dark))
+        case .about: AboutPane(info: appInfo, icon: appIcon ?? preferences.appIcon(appearanceIsDark: colorScheme == .dark))
         }
     }
 }

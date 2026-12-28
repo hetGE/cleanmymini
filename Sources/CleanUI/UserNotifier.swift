@@ -22,6 +22,7 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
     }
 
     private let onAnswer: @MainActor (UserAnswer) -> Void
+    private let onOpen: @MainActor () -> Void
     private let thresholdGB: @Sendable () -> Double
     private let log = Logger(subsystem: AppIdentity.bundleID, category: "notifications")
     private let lock = NSLock()
@@ -30,10 +31,14 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
 
     /// - Parameters:
     ///   - onAnswer: called on the main actor when the user picks an action on the question.
+    ///   - onOpen: called on the main actor when the user clicks a notification itself (opens the
+    ///     popover, or the main window when there is no menu bar item).
     ///   - thresholdGB: current threshold, used in the notification wording.
     public init(onAnswer: @escaping @MainActor (UserAnswer) -> Void,
+                onOpen: @escaping @MainActor () -> Void = {},
                 thresholdGB: @escaping @Sendable () -> Double = { Settings().thresholdGB }) {
         self.onAnswer = onAnswer
+        self.onOpen = onOpen
         self.thresholdGB = thresholdGB
         self.center = Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
         super.init()
@@ -118,7 +123,11 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
             let onAnswer = self.onAnswer
             Task { @MainActor in onAnswer(answer) }
         }
-        // Clicking the banner itself (default action) just leaves the question open in the popover.
+        // Clicking the banner itself shows the app (the question stays open there).
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            let onOpen = self.onOpen
+            Task { @MainActor in onOpen() }
+        }
         completionHandler()
     }
 }

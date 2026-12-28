@@ -3,7 +3,7 @@ import AppKit
 import IOKit
 import Observation
 
-// The Mac drawn by the menu bar icon and shown as the app icon inside the app.
+// The Mac drawn by the menu bar icon and shown as the app icon (Dock, About), and the UI preferences.
 
 /// The four Macs the icon can draw. A Mac Pro or an unrecognised model uses the Mac mini.
 public enum MacKind: String, CaseIterable, Sendable, Identifiable {
@@ -71,20 +71,125 @@ public enum SystemModel {
     }
 }
 
-// MARK: - Preference
+// MARK: - Preferences
 
-/// The "Icon" setting: Automatic (this Mac) or one of the four. A UI preference kept in user
-/// defaults (key `iconDevice`: auto, mini, studio, macbook, imac), outside the app's Settings.
-/// The menu bar icon and the Settings pane share one instance, so a change shows at once.
+/// Settings › General › App icon style: which version of the app icon the app shows (Dock, About).
+/// The menu bar icon is a template image and always follows the menu bar instead.
+public enum AppIconStyle: String, CaseIterable, Sendable, Identifiable {
+    /// Follows the system appearance.
+    case automatic = "auto"
+    case light, dark
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    /// Whether the dark ("Night") icon is shown, given whether the appearance is dark.
+    public func usesDarkIcon(appearanceIsDark: Bool) -> Bool {
+        switch self {
+        case .automatic: appearanceIsDark
+        case .light: false
+        case .dark: true
+        }
+    }
+
+    /// "auto", "automatic", "light", "dark" (any case); nil for anything else.
+    public init?(argument raw: String?) {
+        guard let raw else { return nil }
+        let key = raw.lowercased().trimmingCharacters(in: .whitespaces)
+        if key == "automatic" { self = .automatic; return }
+        self.init(rawValue: key)
+    }
+}
+
+/// Settings › General › Show app in: where CleanMyMini appears. There is no "neither": the app
+/// always keeps a way back to its window.
+public enum AppVisibility: String, CaseIterable, Sendable, Identifiable {
+    case both
+    case menuBar = "menubar"
+    case dock
+
+    public var id: String { rawValue }
+
+    /// Today's behaviour (Info.plist keeps LSUIElement).
+    public static let defaultValue: AppVisibility = .menuBar
+
+    public var title: String {
+        switch self {
+        case .both: "Menu bar and Dock"
+        case .menuBar: "Menu bar only"
+        case .dock: "Dock only"
+        }
+    }
+
+    /// What the app shows for this choice: the Dock icon (regular activation policy) and the
+    /// status item. Pure; at least one of the two is always on.
+    public struct Presentation: Equatable, Sendable {
+        public let showsDockIcon: Bool
+        public let showsStatusItem: Bool
+        public var activationPolicy: NSApplication.ActivationPolicy { showsDockIcon ? .regular : .accessory }
+    }
+
+    public var presentation: Presentation {
+        switch self {
+        case .both: Presentation(showsDockIcon: true, showsStatusItem: true)
+        case .menuBar: Presentation(showsDockIcon: false, showsStatusItem: true)
+        case .dock: Presentation(showsDockIcon: true, showsStatusItem: false)
+        }
+    }
+
+    /// "both", "menubar" (also "menu-bar", "menu bar", "statusbar"), "dock" (any case); nil otherwise.
+    public init?(argument raw: String?) {
+        guard let raw else { return nil }
+        let key = raw.lowercased().filter { $0.isLetter }
+        switch key {
+        case "both", "menubaranddock", "all": self = .both
+        case "menubar", "menubaronly", "statusbar", "statusitem": self = .menuBar
+        case "dock", "dockonly": self = .dock
+        default: return nil
+        }
+    }
+}
+
+/// The app's UI preferences, kept in user defaults outside CleanCore's Settings:
+/// - `iconDevice`: the Mac the icons draw (auto, mini, studio, macbook, imac),
+/// - `iconStyle`: the app icon's light or dark version (auto, light, dark),
+/// - `showIn`: where the app appears (both, menubar, dock).
+/// Unknown stored values read as the default. The menu bar controller, the Dock and the Settings
+/// window share one instance, so a change shows at once.
 @MainActor @Observable
-public final class IconPreference {
-    public static let defaultsKey = "iconDevice"
+public final class UIPreferences {
+    public static let iconDeviceKey = "iconDevice"
+    public static let iconStyleKey = "iconStyle"
+    public static let visibilityKey = "showIn"
 
-    /// nil: Automatic.
-    public var choice: MacKind? {
+    /// The Icon setting; nil: Automatic.
+    public var iconChoice: MacKind? {
         didSet {
-            guard choice != oldValue else { return }
-            defaults.set(choice?.rawValue ?? "auto", forKey: Self.defaultsKey)
+            guard iconChoice != oldValue else { return }
+            defaults.set(iconChoice?.rawValue ?? "auto", forKey: Self.iconDeviceKey)
+        }
+    }
+
+    /// The App icon style setting.
+    public var iconStyle: AppIconStyle {
+        didSet {
+            guard iconStyle != oldValue else { return }
+            defaults.set(iconStyle.rawValue, forKey: Self.iconStyleKey)
+        }
+    }
+
+    /// The Show app in setting.
+    public var visibility: AppVisibility {
+        didSet {
+            guard visibility != oldValue else { return }
+            defaults.set(visibility.rawValue, forKey: Self.visibilityKey)
         }
     }
 
@@ -96,14 +201,16 @@ public final class IconPreference {
     public init(defaults: UserDefaults = .standard, detected: MacKind = MacKind.current) {
         self.defaults = defaults
         self.detected = detected
-        self.choice = Self.parse(defaults.string(forKey: Self.defaultsKey)) ?? nil
+        self.iconChoice = Self.parseIconChoice(defaults.string(forKey: Self.iconDeviceKey)) ?? nil
+        self.iconStyle = AppIconStyle(argument: defaults.string(forKey: Self.iconStyleKey)) ?? .automatic
+        self.visibility = AppVisibility(argument: defaults.string(forKey: Self.visibilityKey)) ?? AppVisibility.defaultValue
     }
 
     /// The Mac to draw.
-    public var device: MacKind { choice ?? detected }
+    public var device: MacKind { iconChoice ?? detected }
 
     /// "auto" → .some(nil), a kind's raw value → that kind, anything else → nil (unknown).
-    public static func parse(_ raw: String?) -> MacKind?? {
+    public static func parseIconChoice(_ raw: String?) -> MacKind?? {
         guard let raw else { return nil }
         let key = raw.lowercased().trimmingCharacters(in: .whitespaces)
         if key == "auto" || key == "automatic" { return .some(nil) }
@@ -111,13 +218,20 @@ public final class IconPreference {
         return nil
     }
 
-    /// Picker label for a choice: "Automatic (Mac mini)", "Mac Studio".
+    /// Picker label for an Icon choice: "Automatic (Mac mini)", "Mac Studio".
     public func title(for choice: MacKind?) -> String {
         choice?.name ?? "Automatic (\(detected.name))"
     }
 
-    /// The app icon for the chosen Mac, in its light or dark version.
-    public func appIcon(dark: Bool) -> NSImage? { AppIconImages.image(for: device, dark: dark) }
+    /// Whether the dark app icon is shown when the appearance is (or is not) dark.
+    public func usesDarkIcon(appearanceIsDark: Bool) -> Bool {
+        iconStyle.usesDarkIcon(appearanceIsDark: appearanceIsDark)
+    }
+
+    /// The app icon for the chosen Mac and style, given whether the appearance is dark.
+    public func appIcon(appearanceIsDark: Bool) -> NSImage? {
+        AppIconImages.image(for: device, dark: usesDarkIcon(appearanceIsDark: appearanceIsDark))
+    }
 }
 
 // MARK: - App icon images
@@ -154,13 +268,19 @@ public enum AppIconImages {
         return image
     }
 
-    /// Shows `kind`'s icon for the app's current appearance in the app (alerts, About). Falls back
-    /// to the bundle's icon.
-    public static func apply(_ kind: MacKind) {
-        guard let app = NSApp else { return }
+    /// Shows the chosen Mac's icon, in the chosen style for the app's current appearance, as the
+    /// application icon (the Dock tile while the Dock icon is shown, alerts). Falls back to the
+    /// bundle's icon. Returns the file name used (nil: the bundle's icon).
+    @discardableResult
+    public static func apply(_ preferences: UIPreferences) -> String? {
+        guard let app = NSApp else { return nil }
         if bundleIcon == nil { bundleIcon = app.applicationIconImage }
-        if let image = image(for: kind, dark: isDark(app.effectiveAppearance)) ?? bundleIcon {
+        let dark = preferences.usesDarkIcon(appearanceIsDark: isDark(app.effectiveAppearance))
+        if let image = image(for: preferences.device, dark: dark) {
             app.applicationIconImage = image
+            return fileName(for: preferences.device, dark: dark)
         }
+        if let bundleIcon { app.applicationIconImage = bundleIcon }
+        return nil
     }
 }

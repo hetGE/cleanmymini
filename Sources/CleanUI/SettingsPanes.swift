@@ -185,17 +185,17 @@ struct GeneralPane: View {
     let state: AppState
     let actions: any AppActions
     let navigation: SettingsNavigation
-    @Bindable var iconPreference: IconPreference
+    @Bindable var preferences: UIPreferences
 
     var body: some View {
         Form {
             Section("Startup") {
                 SettingToggle(id: .launchAtLogin, isOn: settingBinding(state, actions, \.launchAtLogin))
             }
-            Section("Menu bar") {
+            Section("Appearance") {
                 SettingRow(.iconDevice) {
-                    Picker(selection: $iconPreference.choice) {
-                        Text(iconPreference.title(for: nil)).tag(MacKind?.none)
+                    Picker(selection: $preferences.iconChoice) {
+                        Text(preferences.title(for: nil)).tag(MacKind?.none)
                         Divider()
                         ForEach(MacKind.allCases) { kind in
                             Text(kind.name).tag(MacKind?.some(kind))
@@ -204,6 +204,26 @@ struct GeneralPane: View {
                         SettingLabel(.iconDevice)
                     }
                     .accessibilityLabel(SettingsCatalog[.iconDevice].title)
+                }
+                SettingRow(.iconStyle) {
+                    Picker(selection: $preferences.iconStyle) {
+                        ForEach(AppIconStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    } label: {
+                        SettingLabel(.iconStyle)
+                    }
+                    .accessibilityLabel(SettingsCatalog[.iconStyle].title)
+                }
+                SettingRow(.showIn) {
+                    Picker(selection: $preferences.visibility) {
+                        ForEach(AppVisibility.allCases) { visibility in
+                            Text(visibility.title).tag(visibility)
+                        }
+                    } label: {
+                        SettingLabel(.showIn)
+                    }
+                    .accessibilityLabel(SettingsCatalog[.showIn].title)
                 }
             }
             Section("Status") {

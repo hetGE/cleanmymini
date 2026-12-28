@@ -52,7 +52,7 @@ final class SettingsSearchTests: XCTestCase {
 
     func testIconRowIsFoundByMacNames() {
         XCTAssertEqual(SettingsCatalog[.iconDevice].pane, .general)
-        XCTAssertEqual(SettingsCatalog.entries(in: .general).map(\.id), [.launchAtLogin, .iconDevice, .permissionStatus])
+        XCTAssertEqual(SettingsCatalog.entries(in: .general).map(\.id), [.launchAtLogin, .iconDevice, .iconStyle, .showIn, .permissionStatus])
         XCTAssertEqual(SettingsCatalog.search("icon").first?.id, .iconDevice)
         for query in ["macbook", "iMac", "studio", "mac mini", "menu bar", "status bar", "app icon"] {
             XCTAssertTrue(SettingsCatalog.search(query).map(\.id).contains(.iconDevice), query)
@@ -62,6 +62,25 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertTrue(nav.activateSelection())
         XCTAssertEqual(nav.pane, .general)
         XCTAssertEqual(nav.highlighted, .iconDevice)
+    }
+
+    func testAppIconStyleAndVisibilityRowsAreFound() {
+        XCTAssertEqual(SettingsCatalog[.iconStyle].pane, .general)
+        XCTAssertEqual(SettingsCatalog[.showIn].pane, .general)
+        for query in ["light", "dark", "appearance", "icon", "app icon", "dark mode"] {
+            XCTAssertTrue(SettingsCatalog.search(query).map(\.id).contains(.iconStyle), query)
+        }
+        for query in ["dock", "menu bar", "status bar", "visibility", "hide", "show", "dock icon"] {
+            XCTAssertTrue(SettingsCatalog.search(query).map(\.id).contains(.showIn), query)
+        }
+        XCTAssertEqual(SettingsCatalog.search("dock only").first?.id, .showIn)
+        XCTAssertEqual(SettingsCatalog.search("style").first?.id, .iconStyle)
+        XCTAssertEqual(SettingsCatalog.search("visibility").first?.id, .showIn)
+        let nav = SettingsNavigation()
+        nav.query = "dock only"
+        XCTAssertTrue(nav.activateSelection())
+        XCTAssertEqual(nav.pane, .general)
+        XCTAssertEqual(nav.highlighted, .showIn)
     }
 
     func testEveryWordMustMatch() {

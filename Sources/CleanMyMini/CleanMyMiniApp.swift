@@ -35,6 +35,7 @@ struct CleanMyMiniApp: App {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
@@ -42,8 +43,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The Dock icon was clicked (or the app was opened again): the popover from the menu bar
+    /// item, or the main window in "Dock only".
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        AppEnvironment.shared.menuBar?.handleReopen()
+        return false
+    }
+
+    /// The Dock icon's menu: free space, Clean Now, Settings….
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        AppEnvironment.shared.menuBar?.dockMenu()
+    }
+
     /// Quit is refused while a clean is running, whichever way it was asked for (popover button,
-    /// ⌘Q in the Settings or Permissions window, the app menu). Logout, restart and shutdown are
+    /// ⌘Q in the Settings or Permissions window, the app menu, the Dock icon's Quit). Logout, restart and shutdown are
     /// let through: they carry a quit reason, a plain Quit does not.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {

@@ -53,6 +53,14 @@ struct LaunchOptions {
     var iconTour = false
     /// `--icon-device auto|mini|studio|macbook|imac` (dry run only): the Icon setting starts on that choice.
     var iconDevice: String? = nil
+    /// `--icon-style auto|light|dark` (dry run only): the App icon style setting starts on that choice.
+    var iconStyle: String? = nil
+    /// `--show-in both|menubar|dock` (dry run only): the Show app in setting starts on that choice.
+    var showIn: String? = nil
+    /// `--switch-show-in dock,both,menubar` (dry run only): from 2 s after the first `--open-window`,
+    /// change Show app in to each value, 5 s apart, as its picker does (with the Settings window key
+    /// first, as after a click in it), and report 1 s later whether that window is still in front.
+    var switchShowIn: [String] = []
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -81,6 +89,15 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--icon-device", in: arguments) {
             if dryRun { iconDevice = raw } else { ignored.append("--icon-device") }
+        }
+        if let raw = Self.value(after: "--icon-style", in: arguments) {
+            if dryRun { iconStyle = raw } else { ignored.append("--icon-style") }
+        }
+        if let raw = Self.value(after: "--show-in", in: arguments) {
+            if dryRun { showIn = raw } else { ignored.append("--show-in") }
+        }
+        if let raw = Self.value(after: "--switch-show-in", in: arguments) {
+            if dryRun { switchShowIn = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } else { ignored.append("--switch-show-in") }
         }
         if arguments.contains("--open-popover") {
             if dryRun { openPopover = true } else { ignored.append("--open-popover") }
