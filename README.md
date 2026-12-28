@@ -1,10 +1,86 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Resources/DeviceIcons/AppIcon-mini-dark.png">
+  <img src="Resources/DeviceIcons/AppIcon-mini-light.png" width="128" height="128" alt="CleanMyMini app icon: a Mac mini with a broom">
+</picture>
+
 # CleanMyMini
 
-A macOS menu bar app by hetGE that watches free disk space and wins it back before your Mac runs out.
+**…or CleanMyStudio. Or CleanMyMacBook. Or CleanMyiMac.**
+
+A menu bar app by hetGE that wins disk space back before your Mac runs out.
+
+[![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-555?logo=apple&logoColor=white)](#requirements)
+[![Signed and notarised](https://img.shields.io/badge/Developer%20ID-notarised-2ea44f)](#download)
+[![Download from Releases](https://img.shields.io/badge/download-Releases-0969da)](https://github.com/hetGE/cleanmymini/releases)
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/icon-mini.gif" width="180" alt="The Mac mini icon: calm, worried, sad, sweeping, happy"><br><sub><b>Mac mini</b></sub></td>
+    <td align="center"><img src="docs/images/icon-studio.gif" width="180" alt="The Mac Studio icon: calm, worried, sad, sweeping, happy"><br><sub><b>Mac Studio</b></sub></td>
+    <td align="center"><img src="docs/images/icon-macbook.gif" width="180" alt="The MacBook icon: calm, worried, sad, sweeping, happy"><br><sub><b>MacBook</b></sub></td>
+    <td align="center"><img src="docs/images/icon-imac.gif" width="180" alt="The iMac icon: calm, worried, sad, sweeping, happy"><br><sub><b>iMac</b></sub></td>
+  </tr>
+</table>
+
+The little Mac in your menu bar is *your* Mac, and it lets you know how it feels about its disk.
+
+</div>
+
+## What it does
 
 When free space stays under a threshold (5 GB by default), CleanMyMini runs its cleaners one after
 another and shows each step as it happens. If a cleaner's target looks busy — running containers, a
 package install, a build, possibly started by a coding agent — it asks before touching anything.
+
+## How it feels
+
+The menu bar shows the free space next to a small animated Mac. Its face tells you where things
+stand at a glance:
+
+| The Mac | When |
+|---|---|
+| **Calm**: a plain Mac, no face | There is enough free space. |
+| **Worried**: orange, wobbly mouth; now and then it trembles, glances around and sweats a drop | Free space is getting low (under 10 GB by default). |
+| **Sad**: red, frowning, with the occasional sigh | Free space is critical (under the cleaning threshold, 5 GB by default). |
+| **Sweeping**: a broom brushes the dust off its top | A clean is running. |
+| **Happy**: a little hop, a smile and a sparkle | The clean worked and space is back to normal. |
+| **Dusty**: red dust left on top | The last clean failed. The next clean sweeps it off. |
+
+With Reduce Motion on, the icon shows still pictures instead of animations.
+
+## In action
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/popover-light.png" width="340" alt="The menu bar panel in light mode, listing the five cleaners with their estimates"><br>Click the icon: free space, and what each cleaner could win back.</td>
+    <td align="center" width="50%"><img src="docs/images/popover-dark.png" width="340" alt="The menu bar panel in dark mode"><br>The same panel after dark.</td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/cleaning.png" width="340" alt="The panel during a clean: step 2 of 5 running, with live output"><br>Mid-clean: one step at a time, live output, and how much has been freed so far.</td>
+    <td align="center" width="50%"><img src="docs/images/ask.png" width="340" alt="The panel asking before cleaning because pnpm and OrbStack are in use"><br>Something looks busy? It asks first: clean everything, skip the busy ones, or not now.</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/log.png" width="760" alt="The Cleaning log window following every cleaner's output"><br>
+  The Cleaning log follows every cleaner's output, for the whole run or one step.
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/settings-general.png" width="400" alt="Settings, General: launch at login, icon, app icon style, show app in"><br>General: pick your Mac, a light or dark app icon, and where the app shows up.</td>
+    <td align="center" width="50%"><img src="docs/images/settings-cleaners.png" width="400" alt="Settings, Cleaners: switch each cleaner on or off"><br>Cleaners: switch each one on or off.</td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/images/settings-permissions.png" width="400" alt="Settings, Permissions: the root helper and other permissions"><br>Permissions: one row per permission, each with what to do.</td>
+    <td align="center" width="50%"><img src="docs/images/about.png" width="400" alt="Settings, About"><br>About.</td>
+  </tr>
+</table>
 
 ## What it cleans
 
@@ -18,13 +94,19 @@ package install, a build, possibly started by a coding agent — it asks before 
 
 Steps whose tool is not installed are skipped. Each cleaner can be switched off in Settings.
 
+> [!WARNING]
+> The OrbStack step's default is a **full reset**: it deletes all containers, images, build cache,
+> **volumes and machines** — local dev databases included. If you keep data in OrbStack, pick
+> "Prune — keeps volumes" or "Full reset, always confirm" in Settings > OrbStack, or switch the
+> step off in Settings > Cleaners.
+
 ## Features
 
 - **Menu bar monitor.** Free space next to a small animated Mac: calm when all is well, worried
   when space is low, sad when it is critical, sweeping while a clean runs, happy when it worked.
   The icon follows your Mac (Mac mini, Mac Studio, MacBook or iMac) or the one you pick.
-- **Menu bar, Dock or both.** Show the app in the menu bar only (the default), in the Dock only
-  (the Dock icon opens its window), or in both; the Dock icon has a menu with Clean Now.
+- **Menu bar, Dock or both.** Settings > General > Show app in: Menu bar only (the default), Dock only
+  (the Dock icon opens the app's window), or Menu bar and Dock. The Dock icon has a menu with Clean Now.
 - **Light or dark app icon.** The app icon follows the system appearance, or stays light or dark.
 - **Automatic cleaning.** Cleans when free space falls under your threshold, with a waiting time
   between cleans and an optional target to stop at.
@@ -89,7 +171,8 @@ to Mole's whitelist for the duration of each run and removes exactly that entry 
 
 ## Development
 
-Building, tests, dry-run flags and file locations are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Building, tests, dry-run flags and file locations are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md),
+including how to regenerate the animated icons above.
 
 ## Status
 

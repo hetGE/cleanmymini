@@ -379,6 +379,10 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     public var isPopoverShown: Bool { popover.isShown }
 
+    /// Forces the popover's appearance (dry-run `--appearance`): NSPopover otherwise follows the
+    /// menu bar's appearance, not `NSApp.appearance`.
+    public func setPopoverAppearance(_ appearance: NSAppearance?) { popover.appearance = appearance }
+
     /// Shows the popover from the status item; in "Dock only" (no status item), the main window.
     public func showPopover() {
         guard let button = statusItem?.button else {

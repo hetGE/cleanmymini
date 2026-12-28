@@ -38,6 +38,11 @@ struct DryRunRunner: CleanerRunning {
     var failing: Set<CleanerID> = []
     /// `--dry-run-unavailable mole`: these cleaners report "not installed".
     var unavailable: Set<CleanerID> = []
+    /// `--dry-run-hold`: this cleaner stops for `holdSeconds` after its first line (screenshots).
+    var hold: CleanerID? = nil
+    static let holdSeconds: Double = 60
+    /// `--simulate-estimates`: fixed estimates (bytes) for these cleaners.
+    var estimates: [CleanerID: Int64] = [:]
 
     static let fastRate: Double = 200
     /// Pause between lines of the normal output (20 to 30 lines, so 3 to 4 s per cleaner).
@@ -51,6 +56,7 @@ struct DryRunRunner: CleanerRunning {
 
     func estimate(_ cleaner: CleanerID, settings: Settings) async -> Int64? {
         if unavailable.contains(cleaner) { return nil }
+        if let fixed = estimates[cleaner] { return fixed }
         // The real Mole estimate edits Mole's whitelist for a moment (Trash protection); a dry run
         // never touches it, so it shows the canned figure.
         if cleaner == .mole { return Self.moleCannedBytes }
@@ -78,9 +84,10 @@ struct DryRunRunner: CleanerRunning {
                 onOutput(line)
             }
         } else {
-            for line in Self.lines(cleaner, settings: settings) {
+            for (i, line) in Self.lines(cleaner, settings: settings).enumerated() {
                 try? await Task.sleep(nanoseconds: UInt64(Self.lineDelay * 1e9))
                 onOutput(line)
+                if i == 0, hold == cleaner { try? await Task.sleep(nanoseconds: UInt64(Self.holdSeconds * 1e9)) }
             }
         }
         if failing.contains(cleaner) {
@@ -254,7 +261,8 @@ let moleCannedLines: [String] = [
     "Skipped in this preview · Chrome, Clang, Claude, Codex, Xcode"
 ]
 
-/// Reports the given cleaners as busy (dry run + `--probe-busy`).
+/// Reports the given cleaners as busy (dry run + `--probe-busy`), worded as the real probe words
+/// them (`ActivityClassifier`), so the prompt looks as it would (screenshots).
 struct FakeBusyProbe: ActivityProbing {
     let busy: Set<CleanerID>
 
@@ -267,14 +275,14 @@ struct FakeBusyProbe: ActivityProbing {
             r.orbStackRunning = true
             r.runningContainers = 2
             r.dockerCommands = [ProcessSummary(pid: 99901, command: "docker compose up", startedBy: "Claude Code")]
-            r.reasons[.orbstack] = "Dry run: 2 containers are running, started by Claude Code"
+            r.reasons[.orbstack] = "2 containers are running, started by Claude Code."
         }
         if busy.contains(.mole) {
-            r.reasons[.mole] = "Dry run: xcodebuild is running, started by Claude Code"
+            r.reasons[.mole] = "xcodebuild is running, started by Claude Code."
         }
         if busy.contains(.pnpm) {
             r.pnpmInstalls = [ProcessSummary(pid: 99902, command: "pnpm install", startedBy: "Claude Code")]
-            r.reasons[.pnpm] = "Dry run: pnpm install is running, started by Claude Code"
+            r.reasons[.pnpm] = "pnpm install is running, started by Claude Code."
         }
         for c in busy where r.reasons[c] == nil {
             r.reasons[c] = "Dry run: pretending \(c.title) is in use"

@@ -56,6 +56,13 @@ the Mac mini), or the one chosen under Settings > General > Icon. Contact sheets
 `CLEANUI_ICON_SHEET=/tmp/icon/contact.png CLEANUI_ICON_DEVICES=all swift test --filter MiniIconContactSheet`
 (`contact.png` is the Mac mini, `contact-studio.png` etc. the others).
 
+README icon GIFs: `docs/images/icon-<mini|studio|macbook|imac>.gif` are drawn by the real animator (driven
+by a manual clock, sampled at 20 fps) and renderer (scaled up as vector art, dark-appearance colours on a
+dark rounded tile). The 12.2 s loop: fine, getting low, critical, a clean, the happy ending. Regenerate with
+`CLEANUI_ICON_GIFS=docs/images DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter MiniIconReadmeGIFs`
+(about 20 s; the script, tile and sizes are at the top of `Tests/CleanUITests/MiniIconReadmeGIFs.swift`).
+The output is deterministic, so unchanged art gives byte-identical files.
+
 Show app in (Settings > General): Menu bar only (default; Info.plist keeps `LSUIElement`), Menu bar and
 Dock, or Dock only. The Dock icon is the regular activation policy, set live; switching back to accessory
 re-fronts the window the user was in. Dock only removes the status item (and stops its icon timers);
@@ -177,3 +184,27 @@ Example: `build/CleanMyMini.app/Contents/MacOS/CleanMyMini --dry-run --simulate-
 3. Quit the app and delete `/Applications/CleanMyMini.app`.
 4. Optionally: `rm -rf ~/Library/Application\ Support/CleanMyMini` and
    `defaults delete com.hetge.CleanMyMini`.
+
+## Screenshots
+
+The README images in `docs/images/` (`popover-light`, `popover-dark`, `cleaning`, `ask`, `log`,
+`settings-general`, `settings-cleaners`, `settings-permissions`, `about`; not the `icon-*.gif`) come from
+dry-run instances of the debug build, one window each, captured by window id (`screencapture -l -o`, no
+shadow) and rewritten as 256-colour sRGB PNGs by `tools/quantize-png.swift`:
+
+```
+tools/screenshots.sh                 # build (debug), then capture all nine
+tools/screenshots.sh --no-build ask  # recapture some, by name
+```
+
+Needs Screen Recording permission for the terminal; look at every image before committing (Settings
+shows this Mac's real permission status and disk size; the light popover's material shows a blur of
+whatever is behind it). Two dry-run-only flags exist for it:
+
+| Flag | Effect |
+|---|---|
+| `--simulate-estimates powerlog=1.5,appleAI=2.3,pnpm=3.8,orbstack=7.2` | Dry run only: these cleaners show that estimate (GB, decimal) instead of measuring this Mac; with `--simulate-free-gb` the free space rises by it after the step. |
+| `--dry-run-hold appleAI` | Dry run only: that cleaner pauses 60 s after its first output line (a step in progress). |
+
+`--appearance` also sets the popover's appearance (NSPopover otherwise follows the menu bar), and
+`--probe-busy` reasons are worded like the real probe's ("pnpm install is running, started by Claude Code.").

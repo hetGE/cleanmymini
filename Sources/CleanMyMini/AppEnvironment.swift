@@ -80,7 +80,7 @@ final class AppEnvironment {
         let runner: CleanerRunning = dryRun
             ? DryRunRunner(real: realRunner, disk: simulated, currentEstimate: { state.estimates[$0] },
                            fastLines: options.dryRunLogLines, failing: options.dryRunFail,
-                           unavailable: options.dryRunUnavailable)
+                           unavailable: options.dryRunUnavailable, hold: options.dryRunHold, estimates: options.simulatedEstimates)
             : realRunner
 
         // Clock
@@ -215,6 +215,7 @@ final class AppEnvironment {
                                         quit: { NSApp.terminate(nil) },
                                         trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
         self.menuBar = menuBar
+        if options.appearance == "light" || options.appearance == "dark" { menuBar.setPopoverAppearance(NSApp.appearance) }
         if let tab = options.settingsTab {
             if let pane = SettingsPane(argument: tab) { menuBar.windows.settingsNavigation.open(pane) } else { trace("--settings-tab: unknown pane \(tab)") }
         }

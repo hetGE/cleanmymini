@@ -1,0 +1,115 @@
+#!/bin/bash
+# Regenerates the README screenshots in docs/images/ from dry-run instances of the debug build.
+#
+#   tools/screenshots.sh              build (debug) and capture every image
+#   tools/screenshots.sh --no-build   reuse build/CleanMyMini.app (must be a build with --simulate-estimates)
+#   tools/screenshots.sh ask log      capture only these images (names below)
+#
+# Images: popover-light popover-dark cleaning ask log settings-general settings-cleaners
+#         settings-permissions about
+#
+# Every instance runs with --dry-run (nothing is cleaned, the dry-run defaults suite is used).
+# Only that instance's own window is captured (screencapture -l <window id> -o, no shadow), found
+# by its PID, so nothing else on screen can end up in an image. Each PNG is then rewritten as a
+# 256-colour sRGB palette image by tools/quantize-png.swift (a fraction of the size). Needs Screen Recording permission
+# for the terminal. Look at every image before committing: the panes show this Mac's real
+# permission status and disk size.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
+BUILD=1
+ONLY=()
+for arg in "$@"; do
+    case "$arg" in
+        --no-build) BUILD=0 ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+        -*) echo "error: unknown option $arg" >&2; exit 2 ;;
+        *) ONLY+=("$arg") ;;
+    esac
+done
+
+APP_BIN="$ROOT/build/CleanMyMini.app/Contents/MacOS/CleanMyMini"
+OUT="$ROOT/docs/images"
+WORK="$(mktemp -d -t cleanmymini-shots)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$OUT"
+
+[[ $BUILD == 1 ]] && tools/build-app.sh --debug
+
+# Lists the on-screen windows of one process: "<id> <layer> <width> <height> <name>".
+cat > "$WORK/winlist.swift" <<'EOF'
+import CoreGraphics
+let pid = Int(CommandLine.arguments[1])!
+let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+for w in list where (w[kCGWindowOwnerPID as String] as? Int) == pid {
+    let b = w[kCGWindowBounds as String] as? [String: Any] ?? [:]
+    print(w[kCGWindowNumber as String] ?? 0, w[kCGWindowLayer as String] ?? 0,
+          b["Width"] ?? 0, b["Height"] ?? 0, w[kCGWindowName as String] ?? "")
+}
+EOF
+xcrun swiftc -O "$WORK/winlist.swift" -o "$WORK/winlist"
+# Rewrites a PNG as an 8-bit palette image in sRGB (no extra tools needed).
+xcrun swiftc -O tools/quantize-png.swift -o "$WORK/quantize-png"
+
+# Realistic estimates instead of this Mac's own (GB, decimal); Mole keeps its canned 783.1 MB.
+ESTIMATES="powerlog=1.5,appleAI=2.3,pnpm=3.8,orbstack=7.2"
+
+wanted() {
+    [[ ${#ONLY[@]} == 0 ]] && return 0
+    local n; for n in "${ONLY[@]}"; do [[ $n == "$1" ]] && return 0; done
+    return 1
+}
+
+# shot <name> <seconds to wait> <app flags…>: captures the instance's largest on-screen window.
+shot() {
+    local name="$1" wait="$2"; shift 2
+    wanted "$name" || return 0
+    caffeinate -u -d -t $((${wait%.*} + 10)) &
+    "$APP_BIN" --dry-run --simulate-estimates "$ESTIMATES" "$@" > "$WORK/$name.log" 2>&1 &
+    local pid=$!
+    sleep "$wait"
+    local id
+    id=$("$WORK/winlist" "$pid" | awk '$3 * $4 > best { best = $3 * $4; id = $1 } END { print id }')
+    if [[ -z $id ]]; then
+        echo "error: $name: no window found" >&2
+        "$WORK/winlist" "$pid" >&2 || true
+        kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+        return 1
+    fi
+    screencapture -x -o -l "$id" "$OUT/$name.png"
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    "$WORK/quantize-png" "$OUT/$name.png" >/dev/null
+    echo "==> $OUT/$name.png ($(sips -g pixelWidth -g pixelHeight "$OUT/$name.png" | awk '/pixel/ {printf "%s ", $2}')px, $(($(stat -f %z "$OUT/$name.png") / 1024)) KB)"
+}
+
+COMMON=(--icon-device mini --show-in menubar)
+
+# The menu bar panel, idle: 38.2 GB free of the disk.
+shot popover-light 4 "${COMMON[@]}" --appearance light --simulate-free-gb 38.2 --open-popover
+shot popover-dark 4 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --open-popover
+
+# Under the 5 GB threshold: the automatic clean starts after two readings (1 s apart). The power
+# log finishes, then Apple AI data holds after its first line (--dry-run-hold), so the capture
+# shows one step done, one running and the rest waiting.
+shot cleaning 9 "${COMMON[@]}" --appearance dark --simulate-free-gb 2.4 \
+    --tick-seconds 1 --dry-run-hold appleAI --open-popover
+
+# OrbStack and pnpm look busy: the app asks before cleaning.
+shot ask 6 "${COMMON[@]}" --appearance dark --simulate-free-gb 1.9 --tick-seconds 1 \
+    --probe-busy orbstack,pnpm --open-popover
+
+# The cleaning log of an automatic clean, following Mole (the last step, canned output) midway,
+# after the header lines have scrolled out of view.
+shot log "${LOG_WAIT:-17.5}" "${COMMON[@]}" --appearance dark --simulate-free-gb 2.4 \
+    --tick-seconds 1 --open-window log --open-window-after 2
+
+# Settings panes.
+for pane in general cleaners permissions about; do
+    file="settings-$pane"; [[ $pane == about ]] && file=about
+    shot "$file" 5 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 \
+        --open-window settings --open-window-after 1 --settings-tab "$pane"
+done

@@ -61,6 +61,12 @@ struct LaunchOptions {
     /// change Show app in to each value, 5 s apart, as its picker does (with the Settings window key
     /// first, as after a click in it), and report 1 s later whether that window is still in front.
     var switchShowIn: [String] = []
+    /// `--simulate-estimates powerlog=1.6,pnpm=2.3` (dry run only): these cleaners show that estimate
+    /// (GB, decimal) instead of measuring this Mac (screenshots); Mole's replaces its canned figure.
+    var simulatedEstimates: [CleanerID: Int64] = [:]
+    /// `--dry-run-hold appleAI` (dry run only): that cleaner pauses 60 s after its first output line
+    /// (screenshots of a step in progress).
+    var dryRunHold: CleanerID? = nil
     /// Test flags given without `--dry-run`, ignored; reported on stderr.
     var ignored: [String] = []
 
@@ -167,6 +173,21 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--open-log", in: arguments) {
             if dryRun { openLog = CleanerID(rawValue: raw) } else { ignored.append("--open-log") }
+        }
+        if let raw = Self.value(after: "--dry-run-hold", in: arguments) {
+            if dryRun { dryRunHold = CleanerID(rawValue: raw) } else { ignored.append("--dry-run-hold") }
+        }
+        if let raw = Self.value(after: "--simulate-estimates", in: arguments) {
+            if dryRun {
+                for pair in raw.split(separator: ",") {
+                    let kv = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                    if kv.count == 2, let c = CleanerID(rawValue: kv[0]), let gb = Double(kv[1]), gb >= 0 {
+                        simulatedEstimates[c] = Int64(gb * 1_000_000_000)
+                    }
+                }
+            } else {
+                ignored.append("--simulate-estimates")
+            }
         }
         if let raw = Self.value(after: "--fake-permissions", in: arguments) {
             if dryRun {
