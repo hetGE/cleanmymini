@@ -211,5 +211,12 @@ final class MiniIconReadmeGIFs: XCTestCase {
             ]] as CFDictionary)
         }
         XCTAssertTrue(CGImageDestinationFinalize(dest), "could not write \(url.path)")
+        // ImageIO labels the file GIF87a although it holds animation extensions, which only
+        // GIF89a defines. Strict decoders may show a still, so correct the version bytes.
+        var data = try Data(contentsOf: url)
+        if data.prefix(6) == Data("GIF87a".utf8) {
+            data.replaceSubrange(0..<6, with: Data("GIF89a".utf8))
+            try data.write(to: url)
+        }
     }
 }
