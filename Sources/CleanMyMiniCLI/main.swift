@@ -7,8 +7,18 @@ import CleanEngine
 // `cleanmymini`: a thin client of the running CleanMyMini (see CleanControl). It lives at
 // CleanMyMini.app/Contents/Helpers/cleanmymini; Settings › General can link it into a folder on PATH.
 
-func fail(_ message: String, _ code: ControlExit) -> Never {
+/// `--json` anywhere on the line: failures of the command itself are printed as a JSON error object
+/// on standard output too (also when the rest of the line could not be parsed).
+let wantsJSON = CommandLine.arguments.dropFirst().contains("--json")
+
+/// Ends the command. The message always goes to standard error; with `--json` standard output gets
+/// `{"ok":false,"exitCode":…,"error":{"code":…,"message":…}}` (codes: see `CLIFormat.jsonError`).
+func fail(_ message: String, _ code: ControlExit, errorCode: String = "connection") -> Never {
     FileHandle.standardError.write(Data("cleanmymini: \(message)\n".utf8))
+    if wantsJSON {
+        let firstLine = message.split(separator: "\n").first.map(String.init) ?? message
+        say(CLIFormat.jsonError(code: errorCode, message: firstLine, exit: code))
+    }
     exit(code.rawValue)
 }
 
@@ -95,7 +105,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 let invocation: CLIInvocation
 switch CLI.parse(arguments, environment: ProcessInfo.processInfo.environment) {
 case .failure(let e):
-    fail("\(e.message)\nRun cleanmymini --help for the commands.", .usage)
+    fail("\(e.message)\nRun cleanmymini --help for the commands.", .usage, errorCode: "usage")
 case .success(let inv):
     invocation = inv
 }
@@ -126,21 +136,23 @@ case .run(let command):
         case .preview, .clean:
             // Only the real app is started, and only from the command inside it.
             guard usesDefaultSocket, !invocation.noLaunch, let bundle else {
-                fail("CleanMyMini is not running" + (usesDefaultSocket ? ". Open it first." : " on \(path)."), .error)
+                fail("CleanMyMini is not running" + (usesDefaultSocket ? ". Open it first." : " on \(path)."), .error, errorCode: "notRunning")
             }
             note("Starting CleanMyMini…")
             let open = Process()
             open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             open.arguments = ["-g", bundle.path]
-            do { try open.run(); open.waitUntilExit() } catch { fail("could not start CleanMyMini: \(error.localizedDescription)", .error) }
+            do { try open.run(); open.waitUntilExit() } catch { fail("could not start CleanMyMini: \(error.localizedDescription)", .error, errorCode: "launchFailed") }
             var started: ControlClient? = nil
             for _ in 0..<60 {
                 usleep(500_000)
                 if let c = try? ControlClient(path: path) { started = c; break }
             }
-            guard let started else { fail("CleanMyMini did not start in 30 s.", .error) }
+            guard let started else { fail("CleanMyMini did not start in 30 s.", .error, errorCode: "launchFailed") }
             client = started
         }
+    } catch ControlSocketError.timedOut {
+        fail("CleanMyMini did not answer.", .error, errorCode: "timedOut")
     } catch {
         fail("\(error)", .error)
     }
@@ -153,7 +165,7 @@ case .run(let command):
     var errorInfo: (code: String, message: String)? = nil
     let exitCode: ControlExit
     do {
-        exitCode = try client.run(invocation.request!) { event in
+        exitCode = try client.run(invocation.request!, eventTimeout: invocation.answerTimeout) { event in
             switch event.type {
             case .result: result = event.result
             case .error: errorInfo = (event.code ?? "error", event.message ?? "error")
@@ -161,8 +173,11 @@ case .run(let command):
                 if !invocation.json, let line = CLIFormat.progress(event, verbose: invocation.verbose) { say(line) }
             }
         }
+    } catch ControlSocketError.timedOut {
+        fail(invocation.answerTimeout > 0 ? "CleanMyMini did not answer in \(Int(invocation.answerTimeout)) s." : "CleanMyMini did not answer.",
+             .error, errorCode: "timedOut")
     } catch {
-        fail("\(error). A clean that started goes on in the app.", .error)
+        fail("\(error)." + (invocation.isDestructive || invocation.needsApp ? " A clean that started goes on in the app." : ""), .error)
     }
     if invocation.json {
         say(CLIFormat.json(result ?? ControlResult(command: command.rawValue, running: true), error: errorInfo, exit: exitCode))

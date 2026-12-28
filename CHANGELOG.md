@@ -1,5 +1,27 @@
 # Changelog
 
+**From 0.1 to 1.0.** 0.1 was a menu bar monitor that cleaned five things when free space ran low.
+On the way to 1.0 it learned to show a preview before anything is deleted (0.2), to look at what is
+on the Mac when it first opens (0.3), to clean Xcode, Homebrew, Docker Desktop and old Trash items
+with one owner per pile (0.4), to take cleaners and options of your own (0.5), to clean on a schedule
+and keep totals (0.6), to answer a `cleanmymini` command and Shortcuts (0.7), and to update itself
+from verified downloads (0.8). 0.9 and 1.0 added no features: they went over what deletes, what is
+stored and what is said, once more.
+
+## 1.0.0 (build 10) — Ready
+
+- Version 1.0: the same app as 0.9, looked over once more, with the small fixes below. No new
+  features.
+- If CleanMyMini quit during a Mole run, the lines it had added to Mole's whitelist are now taken out
+  at the next launch, not only before the next Mole run. Only its own marked lines, and never while
+  Mole is running.
+- `cleanmymini --json` also prints a JSON error when the command itself fails (app not running,
+  wrong option, no answer); exit codes are unchanged. `status`, `free`, `list` and `last` give up
+  after 30 seconds instead of waiting for an app that stopped answering.
+- Keyboard and VoiceOver: ↑ and ↓ move through the steps in the Cleaning log after a click on one,
+  and VoiceOver starts each welcome step at its heading.
+- Small wording fixes.
+
 ## 0.9.0 (build 9) — Dress rehearsal
 
 - No new features: a release of fixes and polish before 1.0, after a review of everything that

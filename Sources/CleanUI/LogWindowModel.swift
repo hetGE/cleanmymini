@@ -20,6 +20,14 @@ public struct LogWindowContent: Equatable, Sendable {
     public var followingRun: Bool
 
     public var selectedStage: LogStage? { stages.first { $0.cleaner == selected } }
+
+    /// The stage `offset` rows from the selected one (arrow keys in the stage list), clamped to the
+    /// first and last; the first stage when none is selected. nil without stages.
+    public func stage(movedBy offset: Int) -> CleanerID? {
+        guard !stages.isEmpty else { return nil }
+        guard let selected, let i = stages.firstIndex(where: { $0.cleaner == selected }) else { return stages.first?.cleaner }
+        return stages[min(max(i + offset, 0), stages.count - 1)].cleaner
+    }
 }
 
 /// Which logs belong to which run. Pure; unit tested.

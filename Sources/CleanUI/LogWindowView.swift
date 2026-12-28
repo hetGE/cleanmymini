@@ -18,6 +18,8 @@ public struct LogWindowView: View {
     @State private var follow = LogFollow()
     @State private var jumpToken = 0
     @State private var scriptFor: CleanerID?
+    /// The stage list has keyboard focus: ↑ and ↓ move the selection (1.0).
+    @FocusState private var stagesFocused: Bool
 
     public init(state: AppState, model: LogWindowModel, actions: (any AppActions)? = nil, toolInfo: ToolInfo? = nil,
                 showPanel: @escaping () -> Void = {}) {
@@ -170,6 +172,7 @@ public struct LogWindowView: View {
                                      label: preview.map { Texts.previewStageLabel(stage.status, result: $0.results[stage.cleaner]) },
                                      busy: preview?.busy[stage.cleaner] != nil) {
                                 model.pick(stage.cleaner, in: content, runInProgress: shownInProgress)
+                                stagesFocused = true
                             }
                             .id(stage.cleaner)
                         }
@@ -177,6 +180,15 @@ public struct LogWindowView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.automatic)
+                // After a click on a stage (or Tab), ↑ and ↓ select the stage above or below.
+                .focusable()
+                .focused($stagesFocused)
+                .focusEffectDisabled()
+                .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                    guard let next = content.stage(movedBy: press.key == .upArrow ? -1 : 1) else { return .ignored }
+                    if next != content.selected { model.pick(next, in: content, runInProgress: shownInProgress) }
+                    return .handled
+                }
                 .onChange(of: content.selected, initial: true) { _, selected in
                     guard let selected else { return }
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { proxy.scrollTo(selected, anchor: nil) }

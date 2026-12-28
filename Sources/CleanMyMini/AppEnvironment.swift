@@ -44,6 +44,9 @@ final class AppEnvironment {
     /// Update check and one-click update (0.8).
     let updater: Updater
     private let log = Logger(subsystem: AppIdentity.bundleID, category: "app")
+    /// The runner of a real launch (the coordinator's), so the launch clean-up of Mole's whitelist
+    /// waits for its Mole estimate, preview or run. nil in a dry run.
+    private let realScriptRunner: ScriptRunner?
     private let threshold: ThresholdBox
     private var started = false
     /// Status item + popover + windows; created at launch.
@@ -209,6 +212,7 @@ final class AppEnvironment {
                                       detector: detector)
         weakCoordinator = coordinator
         self.coordinator = coordinator
+        self.realScriptRunner = dryRun ? nil : realRunner
         let info = Bundle.main.infoDictionary ?? [:]
         self.control = ControlService(coordinator: coordinator, info: .init(
             version: info["CFBundleShortVersionString"] as? String ?? "?",
@@ -432,6 +436,7 @@ final class AppEnvironment {
         }
         if options.dryRun && !options.noStallMonitor { startStallMonitor() }
 
+        cleanUpMoleLeftovers(scripts: scripts)
         observePhase()
         observeSettings()
         if options.dryRun { observePreview() }
@@ -445,6 +450,29 @@ final class AppEnvironment {
         updater.appIsBusy = { !coordinator.isIdleForUpdate }
         updater.holdCleaning = { coordinator.holdForUpdate = $0 }
         updater.start()
+    }
+
+    // MARK: Mole whitelist left behind
+
+    /// Takes out the Mole whitelist lines a run that did not finish left behind (the app quit or
+    /// crashed during Mole), at launch rather than at the next Mole run. Only the app's own marked
+    /// lines, never while a Mole process runs. A dry run never touches the real whitelist: only the
+    /// one under `--mole-leftovers-home`, if given.
+    private func cleanUpMoleLeftovers(scripts: URL) {
+        var configuration = ScriptRunner.Configuration()
+        if options.dryRun {
+            guard let dir = options.moleLeftoversHome else { return }
+            configuration.homeDirectory = (dir as NSString).expandingTildeInPath
+        }
+        let runner = options.dryRun ? ScriptRunner(scriptsDirectory: scripts, configuration: configuration) : realScriptRunner
+        let dryRun = options.dryRun
+        Task { [weak self] in
+            let result = await runner?.removeMoleLeftoversAtLaunch(moleProcess: { command in
+                if dryRun { DispatchQueue.main.async { self?.trace("mole leftovers: Mole runs: \(command.prefix(160))") } }
+            }) ?? .none
+            if dryRun { self?.trace("mole leftovers: \(result)") }
+            else if result != .none { self?.log.notice("Mole whitelist lines left by an earlier run: \(String(describing: result), privacy: .public)") }
+        }
     }
 
     // MARK: Control channel

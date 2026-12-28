@@ -461,6 +461,30 @@ public struct MoleTrashGuard: Sendable {
         }
     }
 
+    /// Whether the whitelist still holds a line under one of the app's own marker comments (a run
+    /// that never got to take its entries out). Only reads.
+    public func hasLeftovers() -> Bool {
+        guard let data = FileManager.default.contents(atPath: target()) else { return false }
+        return String(decoding: data, as: UTF8.self).components(separatedBy: "\n")
+            .contains { $0 == Self.entryComment || $0 == Self.keepComment }
+    }
+
+    /// Whether a `ps` command line is a Mole process: `mo` or `mole` itself (also run as
+    /// `bash …/mo`), or one of Mole's scripts in its install folder (`…/mole/…`). Errs towards yes;
+    /// only `mo --version` and `mo --help` (which the app itself runs to name Mole) do not count.
+    public static func isMoleProcess(_ command: String) -> Bool {
+        let all = command.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        for (i, arg) in all.prefix(3).enumerated() {
+            let name = (arg as NSString).lastPathComponent
+            if name == "mo" || name == "mole" {
+                let next = i + 1 < all.count ? all[i + 1] : ""
+                return !["--version", "-V", "version", "--help", "-h", "help"].contains(next)
+            }
+            if arg.hasPrefix("/") && arg.contains("/mole/") { return true }
+        }
+        return false
+    }
+
     /// Removes the app's comment line and the Trash line right after it; nothing else.
     func removeOwnEntry(at target: String, current: Data) {
         let text = String(decoding: current, as: UTF8.self)

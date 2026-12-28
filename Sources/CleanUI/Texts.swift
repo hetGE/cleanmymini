@@ -99,7 +99,7 @@ public enum Texts {
     public static func estimateIsLowerBound(_ id: CleanerID) -> Bool { id.descriptor?.estimateIsLowerBound ?? false }
 
     public static let moleEstimateHelp =
-        "Mole's preview does not count the npm, pnpm, pip and Docker caches it also clears, so a run usually frees more."
+        "Mole's preview does not count the npm, pnpm, pip and Docker caches it also clears, so a clean usually frees more."
 
     /// Cleaners the popover and the log window show: the ones that can run on this Mac.
     public static func visibleCleaners(_ unavailable: [CleanerID: String]) -> [CleanerID] {
@@ -163,7 +163,7 @@ public enum Texts {
         case .pnpm: "Cleaning deletes the package store; the running install may fail."
         case .appleAI: "Cleaning removes Apple AI caches and model bundles while they are in use."
         case .powerlog: "Cleaning resets the energy history while it is being written."
-        case .mole: "Cleaning deletes developer caches (DerivedData, SwiftPM, npm) the build may be using."
+        case .mole: "Cleaning deletes developer caches (derived data, SwiftPM, npm) the build may be using."
         case .xcode: "Cleaning removes derived data the build is writing to; the build may fail."
         case .homebrew: "Cleaning while brew installs or upgrades can remove files it still needs."
         case .docker: "Cleaning removes unused images and the build cache; running containers and volumes are kept."

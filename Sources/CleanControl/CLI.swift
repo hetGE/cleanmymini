@@ -43,6 +43,14 @@ public struct CLIInvocation: Equatable, Sendable {
         return false
     }
 
+    /// How long the command waits for each answer of the app, in seconds; 0 = no limit. The read-only
+    /// commands answer at once, so they give up after `CLI.answerTimeout` instead of hanging on an
+    /// app that stopped responding (1.0); `preview`, `clean` and `stop` follow a run and wait.
+    public var answerTimeout: Double {
+        if case .run(let c) = action, [.status, .free, .list, .last].contains(c) { return CLI.answerTimeout }
+        return 0
+    }
+
     /// The app is started for these when it is not running (default socket only).
     public var needsApp: Bool {
         if case .run(let c) = action { return c == .clean || c == .preview }
@@ -58,6 +66,8 @@ public struct CLIUsageError: Error, Equatable, CustomStringConvertible {
 
 public enum CLI {
     public static let name = "cleanmymini"
+    /// Seconds `status`, `free`, `list` and `last` wait for each answer of a running app.
+    public static let answerTimeout: Double = 30
 
     public static func parse(_ arguments: [String], environment: [String: String] = [:]) -> Result<CLIInvocation, CLIUsageError> {
         var command: ControlRequest.Command?
@@ -162,7 +172,7 @@ public enum CLI {
                              without it
 
     Options:
-      --json                 Print the result as JSON (progress goes nowhere)
+      --json                 Print the result, or the error, as JSON (no progress)
       -v, --verbose          Also print each cleaner's output
       --no-launch            Fail instead of opening CleanMyMini when it is not running
       --socket PATH          Talk to the app listening on PATH (also CLEANMYMINI_SOCKET)
@@ -171,7 +181,8 @@ public enum CLI {
       --version              The command's version
 
     Exit codes: 0 done, 1 error (or a step failed), 2 usage, 3 nothing ran because
-    something was busy, 4 held back by a rule of the app.
+    something was busy, 4 held back by a rule of the app. status, free, list and
+    last give up after 30 s when the app does not answer.
 
     Examples:
       cleanmymini preview
@@ -340,15 +351,26 @@ public enum CLIFormat {
 
     /// JSON of the result for `--json`, pretty and stable.
     public static func json(_ r: ControlResult, error: (code: String, message: String)?, exit: ControlExit) -> String {
-        struct Out: Encodable {
-            var ok: Bool
-            var exitCode: Int32
-            var error: ErrorOut?
-            var result: ControlResult?
-        }
-        struct ErrorOut: Encodable { var code: String; var message: String }
-        let out = Out(ok: exit == .ok, exitCode: exit.rawValue,
-                      error: error.map { ErrorOut(code: $0.code, message: $0.message) }, result: r)
+        encode(JSONOut(ok: exit == .ok, exitCode: exit.rawValue,
+                       error: error.map { JSONError(code: $0.code, message: $0.message) }, result: r))
+    }
+
+    /// `--json` when the command itself fails (no result from the app): the same object without
+    /// `result`, e.g. `{"error":{"code":"notRunning","message":"…"},"exitCode":1,"ok":false}`.
+    /// Codes of the command: `usage`, `notRunning`, `launchFailed`, `timedOut`, `connection`.
+    public static func jsonError(code: String, message: String, exit: ControlExit) -> String {
+        encode(JSONOut(ok: false, exitCode: exit.rawValue, error: JSONError(code: code, message: message), result: nil))
+    }
+
+    struct JSONOut: Encodable {
+        var ok: Bool
+        var exitCode: Int32
+        var error: JSONError?
+        var result: ControlResult?
+    }
+    struct JSONError: Encodable { var code: String; var message: String }
+
+    static func encode(_ out: JSONOut) -> String {
         let e = ControlProtocol.encoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return String(decoding: (try? e.encode(out)) ?? Data("{}".utf8), as: UTF8.self)

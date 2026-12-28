@@ -125,6 +125,9 @@ struct LaunchOptions {
     /// `--cli-install-dir <dir>` (dry run only): where Settings › General › Install puts the
     /// `cleanmymini` link (a dry run's default is a folder in the per-user temporary folder).
     var cliInstallDir: String? = nil
+    /// `--mole-leftovers-home <dir>` (dry run only, 1.0): run the launch clean-up of Mole whitelist lines
+    /// a crashed run left behind against `<dir>/.config/mole/whitelist` (a dry run never touches the real one).
+    var moleLeftoversHome: String? = nil
     /// `--show-cli-install` (dry run only): at the `--open-window-after` time, open Settings › General
     /// with the command line tool's Install sheet.
     var showCLIInstall = false
@@ -372,6 +375,9 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--cli-install-dir", in: arguments) {
             if dryRun { cliInstallDir = raw } else { ignored.append("--cli-install-dir") }
+        }
+        if let raw = Self.value(after: "--mole-leftovers-home", in: arguments) {
+            if dryRun { moleLeftoversHome = raw } else { ignored.append("--mole-leftovers-home") }
         }
         if arguments.contains("--show-cli-install") {
             if dryRun { showCLIInstall = true } else { ignored.append("--show-cli-install") }

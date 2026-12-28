@@ -18,7 +18,7 @@ final class MoleTextsTests: XCTestCase {
         r.reasons = [.mole: "xcodebuild is running, started by Claude Code."]
         XCTAssertEqual(Texts.bannerTitle(r), "Mole is in use")
         XCTAssertEqual(Texts.bannerLines(r), [
-            "xcodebuild is running, started by Claude Code. Cleaning deletes developer caches (DerivedData, SwiftPM, npm) the build may be using.",
+            "xcodebuild is running, started by Claude Code. Cleaning deletes developer caches (derived data, SwiftPM, npm) the build may be using.",
         ])
         XCTAssertEqual(Texts.notificationText(.question(r, freeBytes: 3 * gb)).body,
                        "xcodebuild is running, started by Claude Code. Clean everything, skip Mole, or ask again later?")

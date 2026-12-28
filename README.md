@@ -156,6 +156,13 @@ gives any cleaner a minimum: in a clean of several, a step that would free less 
 > Installs updated from 0.1 kept the mode they had, which was the full reset unless it was changed:
 > check Settings › OrbStack, and use Preview to see what is there.
 
+## Status
+
+1.0. The repository and downloads are private for now; see
+[docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md) for the steps to open it. Until then the
+release links below work only for people with access, and the update check and the Homebrew cask
+have nothing to find. What changed along the way is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Install
 
 ### Download
@@ -265,7 +272,9 @@ freed 11.7 GB · 49.8 GB free
 | `clean [ids…]` | Clean now: every cleaner that is on, or the ones named (`xcode homebrew`) |
 | `stop` | Stop the running clean after its current step |
 
-`--json` prints one JSON result for scripts and coding agents, `-v` adds each cleaner's output. For
+`--json` prints one JSON result for scripts and coding agents (also when the command fails:
+`{"ok": false, "exitCode": 1, "error": {"code": "notRunning", "message": "…"}}`), `-v` adds each
+cleaner's output. `status`, `free`, `list` and `last` give up after 30 s if the app does not answer. For
 `clean`, busy cleaners are skipped and reported (`--skip-busy`, the default), waited for
 (`--wait N` seconds) or cleaned anyway (`--force`); OrbStack's full reset also needs
 `--force-orbstack-reset`. Exit codes: `0` done, `1` error, `2` usage, `3` nothing ran because something
@@ -292,6 +301,24 @@ installs it only if it is this app, newer, signed with the developer's Developer
 Apple, the root helper and the command included. Then it replaces the app in one step and restarts;
 "What's new" shows once. Anything not exactly right deletes the download and offers the release page
 instead, as do copies outside Applications and development builds.
+
+## Known limitations
+
+- **Tested on one Mac.** Every version so far has run on one Apple silicon Mac mini with macOS 27.
+  macOS 14 and 15, laptops, other desktops and a second user account are still to be tried
+  (the list is in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md)), and so is the root
+  helper registering on another Mac.
+- **Intel.** The app is universal, but its Intel half has never run: no Intel Mac has tried it yet.
+- **Updates and Homebrew** start working when the repository is public. Until then the update check
+  quietly finds nothing, and `brew install --cask cleanmymini` does not exist yet.
+- **Mole.** How the app keeps the Trash and your keep list out of Mole's runs mirrors Mole 1.78's
+  whitelist rules. A later Mole that reads its whitelist differently could clean something the app
+  meant it to keep; Mole's own changelog is worth a look before updating it.
+- **Larger text.** The panel and windows use fixed text sizes: macOS's larger text setting does not
+  reach apps like this one. A Settings pane that outgrows its window scrolls instead of being cut off.
+- **VoiceOver** reads an empty row between the groups of the Settings sidebar (a quirk of the macOS
+  sidebar list).
+- **English only.**
 
 ## Uninstall
 

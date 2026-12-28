@@ -375,4 +375,18 @@ final class LogTextViewTests: XCTestCase {
         print("LogTextView: 6000 one-line updates in \(String(format: "%.3f", elapsed)) s")
         XCTAssertLessThan(elapsed, 3)
     }
+
+    func testArrowKeysMoveThroughTheStages() {
+        let stages = [CleanerID.powerlog, .appleAI, .mole].map { LogStage(cleaner: $0, status: .done(freedBytes: 0), log: nil) }
+        var c = LogWindowContent(runID: nil, stages: stages, selected: .appleAI, followingRun: false)
+        XCTAssertEqual(c.stage(movedBy: 1), CleanerID.mole)
+        XCTAssertEqual(c.stage(movedBy: -1), .powerlog)
+        c.selected = .mole
+        XCTAssertEqual(c.stage(movedBy: 1), .mole, "stays on the last")
+        c.selected = .powerlog
+        XCTAssertEqual(c.stage(movedBy: -1), .powerlog, "stays on the first")
+        c.selected = nil
+        XCTAssertEqual(c.stage(movedBy: 1), .powerlog)
+        XCTAssertNil(LogWindowContent(runID: nil, stages: [], selected: nil, followingRun: false).stage(movedBy: 1))
+    }
 }

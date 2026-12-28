@@ -156,11 +156,14 @@ private struct StepDots: View {
 private struct StepHeader: View {
     let title: String
     let text: String
+    @AccessibilityFocusState private var headingFocused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($headingFocused)
+                .onAppear { WelcomeHeadingFocus.move($headingFocused) }
             Text(text)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -171,8 +174,18 @@ private struct StepHeader: View {
 
 // MARK: - 1 Welcome
 
+/// A new step's content appears (each step is its own view, `.id(step)`): VoiceOver moves to its
+/// heading, so Continue and Back read the new step from the top (1.0). Without VoiceOver nothing changes.
+enum WelcomeHeadingFocus {
+    static func move(_ focus: AccessibilityFocusState<Bool>.Binding) {
+        // After the step's fade-in has put the heading on screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focus.wrappedValue = true }
+    }
+}
+
 private struct WelcomeIntro: View {
     let icon: NSImage?
+    @AccessibilityFocusState private var headingFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -185,6 +198,8 @@ private struct WelcomeIntro: View {
                 .font(.title.weight(.semibold))
                 .padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($headingFocused)
+                .onAppear { WelcomeHeadingFocus.move($headingFocused) }
             Text(Texts.welcomeIntro)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)

@@ -453,12 +453,13 @@ public final class ControlClient {
     }
 
     /// Sends `request` and hands every event to `onEvent` until "end"; returns the exit code.
-    /// The connection closing before "end" throws `.closed`.
-    public func run(_ request: ControlRequest, onEvent: (ControlEvent) -> Void) throws -> ControlExit {
+    /// The connection closing before "end" throws `.closed`; no event within `eventTimeout` seconds
+    /// (0: no limit) throws `.timedOut`.
+    public func run(_ request: ControlRequest, eventTimeout: Double = 0, onEvent: (ControlEvent) -> Void) throws -> ControlExit {
         // The app may have answered and closed already (too many connections: "busy"); what it
         // sent is still there to read, so a failed send is not the end.
         let sent = SocketIO.writeAll(fd, ControlProtocol.line(request))
-        setEventTimeout(sent ? 0 : 2)
+        setEventTimeout(sent ? eventTimeout : 2)
         while let e = try next() {
             onEvent(e)
             if e.type == .end { return ControlExit(rawValue: e.exit ?? 1) ?? .error }

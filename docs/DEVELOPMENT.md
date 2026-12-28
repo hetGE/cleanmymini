@@ -305,6 +305,17 @@ Command line tool (`CommandLineTool` in CleanUI) links `cleanmymini` into the fi
 `…/Contents/Helpers/cleanmymini`, never anything else, and guesses whether the folder is on PATH from
 `/etc/paths`, `/etc/paths.d` and the user's shell startup files.
 
+Since 1.0, with `--json` a failure of the command itself (no result from the app) is also printed on
+standard output, as the result's shape without `result`:
+`{"ok":false,"exitCode":1,"error":{"code":"notRunning","message":"…"}}` (`CLIFormat.jsonError`); the
+message also goes to stderr as before, and exit codes are unchanged. The command's own codes are
+`usage` (exit 2; `--json` anywhere on the line counts, even when the rest does not parse),
+`notRunning`, `launchFailed`, `timedOut` and `connection` (exit 1); errors from the app keep the app's
+codes (`busy`, `notReviewed`, …) inside the usual object with `result`. The read-only commands
+(`status`, `free`, `list`, `last`) wait at most `CLI.answerTimeout` (30 s) for each event of a
+running app (`CLIInvocation.answerTimeout`, `ControlClient.run(_:eventTimeout:)`), then fail with
+`timedOut`; `preview`, `clean` and `stop` follow a run and keep waiting (the hello still has its 5 s).
+
 **Shortcuts** (`Sources/CleanMyMini/Intents.swift`): App Intents `CleanNowIntent`,
 `PreviewCleanIntent`, `GetFreeSpaceIntent`, `GetLastCleanIntent`, a `CleanerEntity` query (cleaners
 that are on and here), a `CleanReport` transient entity (summary, bytes, date) and four App
@@ -522,6 +533,27 @@ the front and made key in all three Show app in modes. Step changes fade only wh
   sizes are fixed; every pane's content sits in a scroll view (About too, since 0.9), so a pane that
   ever outgrows the window scrolls instead of being cut off (`SettingsLayoutTests.testLargerTextScrollsInsteadOfClipping`).
 
+### 1.0
+
+No features. The low-risk items 0.9 left open:
+
+- **Mole whitelist at launch**: see "Mole" below (`MoleLaunchLeftoverTests`).
+- **`--json` errors and read timeouts** of the command: see "Command line and Shortcuts"
+  (`CLITests.testJSONErrorOfTheCommandItself`, `testReadOnlyCommandsDoNotWaitForever`,
+  `SocketTests.testAClientGivesUpOnAnAppThatDoesNotAnswer`).
+- **Log window keys**: after a click on a stage (or Tab to the list), ↑ and ↓ select the stage above
+  or below (`LogWindowContent.stage(movedBy:)`, the list is `.focusable()` with its focus ring off;
+  the selected row's highlight shows where you are).
+- **Welcome**: each step's heading carries an `@AccessibilityFocusState` set 0.25 s after the step
+  appears, so VoiceOver starts the new step at its heading (not checked with VoiceOver running:
+  turning it on would change this Mac's settings).
+
+Left as known limitations (README › Known limitations): the Settings sidebar's empty rows between
+groups for VoiceOver (SwiftUI makes each `Section` of a sidebar `List` a zero-height group row; a
+header hidden from accessibility still makes the row, and 19 pt tall; dropping the sections would
+lose the gaps between groups), fixed text sizes, the untested Intel slice and other Macs, Mole's
+rules mirrored from 1.78, and everything that needs the repository to be public.
+
 ### Status for checking an install
 
 `CleanMyMini.app/Contents/MacOS/CleanMyMini --print-status` prints a report and exits, before any window,
@@ -551,6 +583,19 @@ the app adds `~/.Trash` to `~/.config/mole/whitelist` just before each Mole proc
 exactly that entry right after (Mole has no per-run option for it). Your own lines are never
 changed. If you have no whitelist file, the app creates one for the run with Mole's default entries
 and deletes it afterwards. If the entry cannot be written and verified, Mole is not run.
+
+If the app quit or crashed during a Mole run, its lines stay in the whitelist until they are taken
+out. Before 1.0 that happened only at the next Mole estimate, preview or run; since 1.0 also at launch
+(`ScriptRunner.removeMoleLeftoversAtLaunch`, from `AppEnvironment.cleanUpMoleLeftovers`). It removes
+only what the app can prove is its own: a line under one of its marker comments (`entryComment`,
+`keepComment`), and a file it created that holds nothing else (`createdComment` and Mole's defaults,
+exactly as the installed Mole defines them; if they differ, for example after a Mole update, that file
+is left as it is, holding only Mole's defaults). It waits for the runner's Mole gate (so never during
+the app's own estimate), then leaves the file alone when the user's process list (`ps -U <uid>`)
+cannot be read or shows any Mole process other than `mo --version` / `--help` (an orphaned run of the
+crashed app may still count on its lines). A dry run never touches the real whitelist:
+`--mole-leftovers-home <dir>` runs the same clean-up on `<dir>/.config/mole/whitelist` and prints
+`mole leftovers: none|removed|moleRunning|processesUnknown|notRemoved`.
 
 Power log and the Apple AI model bundles need root. They go through a signed launch daemon
 (`CleanMyMiniDaemon`) that you install from the app's settings.
@@ -739,6 +784,7 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--detect xcode,homebrew,…\|none\|all` | Dry run only: detection finds exactly these tools (`xcode`, `homebrew`, `pnpm`, `npm`, `bun`, `yarn`, `orbstack`, `docker`, `mole`); nothing on the Mac is looked at. `none` is a Mac with no developer tools: only the power log and Apple AI data can run. |
 | `--control-socket <path>\|off` | Dry run only: the control socket listens there (tests: always give one, so a test never talks to another copy); `off`: no channel. A dry run's default is `$TMPDIR/CleanMyMini-dryrun-control/control.sock`, never the real app's. Talk to it with `cleanmymini --socket <path> …` (or `--dry-run` for the default). `control: …` lines on stderr show each request and its exit code. |
 | `--cli-install-dir <dir>` | Dry run only: Settings › General › Command line tool links into that folder (default `$TMPDIR/CleanMyMini-dryrun-bin`), never `/usr/local/bin` or `~/.local/bin`. |
+| `--mole-leftovers-home <dir>` | Dry run only (1.0): at launch, take the lines a crashed run left in `<dir>/.config/mole/whitelist` out, as a real launch does with `~/.config/mole/whitelist`; `mole leftovers: …` on stderr says what was found and done (and which Mole process held it back). Without it a dry run does not look at any whitelist. |
 | `--show-cli-install` | Dry run only: at the `--open-window-after` time, open Settings › General with the command line tool's Install sheet. |
 | `--print-status` | Print the read-only status report and exit (see "Status for checking an install"). Works without `--dry-run`. |
 | `--custom-cleaners <file>\|none` | Dry run only: the user's own cleaners the dry run starts with, all switched on (kept in the dry-run suite): a JSON list of cleaners (ids as given, e.g. `tools/fixtures/custom-cleaners.json`) or a recipe (ids `custom-1`, `custom-2`, …). Their runs and previews are canned; nothing is read or run. |

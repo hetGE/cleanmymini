@@ -156,6 +156,23 @@ final class SocketTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 3)
     }
 
+    func testAClientGivesUpOnAnAppThatDoesNotAnswer() throws {
+        let release = DispatchSemaphore(value: 0)
+        try start { _, _ in
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().async { _ = release.wait(timeout: .now() + 10); c.resume() }
+            }
+            return ControlReply(exit: .ok)
+        }
+        defer { release.signal() }
+        let client = try ControlClient(path: path)
+        let started = Date()
+        XCTAssertThrowsError(try client.run(ControlRequest(cmd: .status), eventTimeout: 0.5) { _ in }) {
+            XCTAssertEqual($0 as? ControlSocketError, .timedOut)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
     func testConcurrentClients() throws {
         try start { request, emit in
             try? await Task.sleep(nanoseconds: 50_000_000)

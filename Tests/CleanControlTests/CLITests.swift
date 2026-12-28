@@ -159,4 +159,26 @@ final class CLITests: XCTestCase {
         XCTAssertEqual((obj["error"] as? [String: Any])?["code"] as? String, "busy")
         XCTAssertEqual((obj["result"] as? [String: Any])?["freeBytes"] as? Int, 1)
     }
+
+    func testJSONErrorOfTheCommandItself() throws {
+        let text = CLIFormat.jsonError(code: "notRunning", message: "CleanMyMini is not running. Open it first.", exit: .error)
+        let obj = try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+        XCTAssertEqual(obj["ok"] as? Bool, false)
+        XCTAssertEqual(obj["exitCode"] as? Int, 1)
+        XCTAssertEqual((obj["error"] as? [String: Any])?["code"] as? String, "notRunning")
+        XCTAssertEqual((obj["error"] as? [String: Any])?["message"] as? String, "CleanMyMini is not running. Open it first.")
+        XCTAssertNil(obj["result"], "no result: the app did not answer")
+        let usage = try JSONSerialization.jsonObject(with: Data(CLIFormat.jsonError(code: "usage", message: "unknown option --x", exit: .usage).utf8)) as! [String: Any]
+        XCTAssertEqual(usage["exitCode"] as? Int, 2)
+    }
+
+    func testReadOnlyCommandsDoNotWaitForever() {
+        for c in ["status", "free", "list", "last"] {
+            XCTAssertEqual(ok(c).answerTimeout, CLI.answerTimeout, c)
+        }
+        for c in ["preview", "clean", "stop"] {
+            XCTAssertEqual(ok(c).answerTimeout, 0, "\(c) follows a run and may take long")
+        }
+        XCTAssertEqual(ok("--help").answerTimeout, 0)
+    }
 }

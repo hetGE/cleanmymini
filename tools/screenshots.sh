@@ -144,11 +144,11 @@ done
 FEED="$WORK/feed/release.json"
 mkdir -p "$WORK/feed"
 cat > "$FEED" <<EOF_FEED
-{"tag_name": "v1.0.0", "name": "CleanMyMini 1.0.0", "draft": false, "prerelease": false,
+{"tag_name": "v1.1.0", "name": "CleanMyMini 1.1.0", "draft": false, "prerelease": false,
  "published_at": "$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ)",
- "body": "## What's new in 1.0.0\n\n- Open to everyone: the download and the source are public.\n- Install with Homebrew.\n- Small fixes and polish.\n\n## Install\n\n1. Download the zip.",
- "assets": [{"name": "CleanMyMini-1.0.0.zip", "size": 8400000, "browser_download_url": "file://$WORK/feed/CleanMyMini-1.0.0.zip"},
-            {"name": "CleanMyMini-1.0.0.zip.sha256", "size": 88, "browser_download_url": "file://$WORK/feed/CleanMyMini-1.0.0.zip.sha256"}]}
+ "body": "## What's new in 1.1.0\n\n- Fixes and polish.\n- Clearer wording in a few places.\n\n## Install\n\n1. Download the zip.",
+ "assets": [{"name": "CleanMyMini-1.1.0.zip", "size": 8400000, "browser_download_url": "file://$WORK/feed/CleanMyMini-1.1.0.zip"},
+            {"name": "CleanMyMini-1.1.0.zip.sha256", "size": 88, "browser_download_url": "file://$WORK/feed/CleanMyMini-1.1.0.zip.sha256"}]}
 EOF_FEED
 shot settings-updates 7 "${COMMON[@]}" --appearance dark --simulate-free-gb 38.2 --update-feed "$FEED" --update-allow-any-location \
     --open-window settings --open-window-after 3 --settings-tab updates

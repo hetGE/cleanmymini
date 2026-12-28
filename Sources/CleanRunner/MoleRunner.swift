@@ -228,6 +228,56 @@ extension ScriptRunner {
         return result
     }
 
+    // MARK: Leftovers at launch
+
+    /// What `removeMoleLeftoversAtLaunch` found and did.
+    public enum MoleLeftovers: Equatable, Sendable {
+        case none                       // no line of the app's in the whitelist (or no whitelist)
+        case removed                    // the app's lines are gone; the user's lines are as they were
+        case moleRunning                // a Mole process runs (perhaps one the app started before it quit): left alone
+        case processesUnknown           // the process list could not be read: left alone
+        case notRemoved                 // the file could not be rewritten: left alone
+    }
+
+    /// Takes out the whitelist lines an earlier run of the app left behind (it quit or crashed during
+    /// a Mole run), so Mole run by hand behaves as the user set it up. Only lines under the app's own
+    /// marker comments go, and only while no Mole process of this user runs: an orphaned run of the
+    /// app's may still count on them. Waits for any estimate, preview or run of this app to finish.
+    /// - Parameter processCommands: this user's process command lines; nil = cannot tell (tests inject it).
+    /// - Parameter moleProcess: told the command line of the Mole process that held the clean-up back.
+    public func removeMoleLeftoversAtLaunch(processCommands: (() async -> [String]?)? = nil,
+                                            moleProcess: ((String) -> Void)? = nil) async -> MoleLeftovers {
+        let exe = moleExecutable()
+        let guardian = MoleTrashGuard(home: home, moleBaseScript: exe.flatMap { MoleLocator.baseScript(forExecutable: $0) })
+        guard guardian.hasLeftovers() else { return .none }
+        await moleGate.acquire()
+        let result: MoleLeftovers
+        if !guardian.hasLeftovers() {
+            result = .none
+        } else if let commands = await (processCommands ?? { await Self.userProcessCommands() })() {
+            if let running = commands.first(where: MoleTrashGuard.isMoleProcess) {
+                moleProcess?(running)
+                result = .moleRunning
+            } else {
+                guardian.removeLeftovers()
+                result = guardian.hasLeftovers() ? .notRemoved : .removed
+            }
+        } else {
+            result = .processesUnknown
+        }
+        await moleGate.release()
+        return result
+    }
+
+    /// `ps -U <uid> -o command=`: the command lines of this user's processes; nil when ps fails.
+    static func userProcessCommands() async -> [String]? {
+        let spec = ChildProcess.Spec(executable: "/bin/ps", arguments: ["-U", String(getuid()), "-o", "command="],
+                                     environment: ["PATH": "/usr/bin:/bin"], currentDirectory: "/", timeout: 10, killGrace: 2)
+        let (exit, lines) = await ChildProcess.capture(spec)
+        guard exit == .exited(0), !lines.isEmpty else { return nil }
+        return lines
+    }
+
     // MARK: Run
 
     /// `mo clean`. Returns the outcome and the bytes Mole says it removed.
