@@ -94,6 +94,10 @@ struct LaunchOptions {
     /// `--welcome-walk N` (dry run only): with the welcome open, press Continue every N s, then Done
     /// once the preview has finished (traces each step).
     var welcomeWalk: Double? = nil
+    /// `--welcome-auto` (dry run only, 1.0): decide at launch whether the welcome opens as a real launch
+    /// does, from the dry run's own defaults (`welcomeDone.v1`); with it, `--welcome-step` and
+    /// `--welcome-walk` no longer force the welcome open (only `--welcome` does).
+    var welcomeAuto = false
     /// `--detect xcode,homebrew|none|all` (dry run only): pretend detection found exactly these tools.
     var detect: [DevTool]? = nil
     /// `--custom-cleaners <file>` (dry run only): the user's own cleaners the dry run starts with,
@@ -366,6 +370,9 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--welcome-walk", in: arguments) {
             if dryRun { if let v = Double(raw), v > 0 { welcomeWalk = v; welcome = true } } else { ignored.append("--welcome-walk") }
+        }
+        if arguments.contains("--welcome-auto") {
+            if dryRun { welcomeAuto = true; welcome = arguments.contains("--welcome") } else { ignored.append("--welcome-auto") }
         }
         if let raw = Self.value(after: "--detect", in: arguments) {
             if dryRun { detect = Self.parseTools(raw) } else { ignored.append("--detect") }

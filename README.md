@@ -153,15 +153,11 @@ gives any cleaner a minimum: in a clean of several, a step that would free less 
 > The OrbStack step keeps volumes and Linux machines by default. If you choose **"Full reset —
 > deletes volumes"** or **"Full reset, always confirm"** in Settings › OrbStack, a clean deletes all
 > containers, images, build cache, **volumes and machines**, local development databases included.
-> Installs updated from 0.1 kept the mode they had, which was the full reset unless it was changed:
-> check Settings › OrbStack, and use Preview to see what is there.
+> Use Preview to see what is there.
 
 ## Status
 
-1.0. The repository and downloads are private for now; see
-[docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md) for the steps to open it. Until then the
-release links below work only for people with access, and the update check and the Homebrew cask
-have nothing to find. What changed along the way is in [CHANGELOG.md](CHANGELOG.md).
+1.0, the first public release. What is in it is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -171,7 +167,11 @@ Download the latest zip from [Releases](https://github.com/hetGE/cleanmymini/rel
 move `CleanMyMini.app` to `/Applications`. Releases are signed with Developer ID and notarised by
 Apple, and the app updates itself from then on ([Updates](#updates)).
 
-A Homebrew cask is coming with the public release.
+Or with Homebrew:
+
+```sh
+brew install --cask hetge/tap/cleanmymini
+```
 
 ### Then
 
@@ -184,7 +184,7 @@ A Homebrew cask is coming with the public release.
 
 ### Requirements
 
-- macOS 14 Sonoma or later, on Apple silicon or Intel (a universal app since 0.9; so far tested on
+- macOS 14 Sonoma or later, on Apple silicon or Intel (a universal app; so far tested on
   Apple silicon only)
 - Optional: Xcode, Homebrew, pnpm, OrbStack, Docker Desktop, Mole; each enables its own cleaner
 
@@ -257,7 +257,7 @@ Total          at least 15.5 GB
 Nothing was deleted.
 
 $ cleanmymini clean --skip-busy
-Talking to CleanMyMini 0.9.0 (build 9, pid 812).
+Talking to CleanMyMini 1.0.0 (build 11, pid 812).
   pnpm store      skipped: in use (pnpm install is running)
 freed 11.7 GB · 49.8 GB free
 ```
@@ -309,8 +309,8 @@ instead, as do copies outside Applications and development builds.
   (the list is in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md)), and so is the root
   helper registering on another Mac.
 - **Intel.** The app is universal, but its Intel half has never run: no Intel Mac has tried it yet.
-- **Updates and Homebrew** start working when the repository is public. Until then the update check
-  quietly finds nothing, and `brew install --cask cleanmymini` does not exist yet.
+- **Homebrew.** The cask lives in hetGE's own tap (`hetge/tap/cleanmymini`), not in Homebrew's main
+  list yet.
 - **Mole.** How the app keeps the Trash and your keep list out of Mole's runs mirrors Mole 1.78's
   whitelist rules. A later Mole that reads its whitelist differently could clean something the app
   meant it to keep; Mole's own changelog is worth a look before updating it.

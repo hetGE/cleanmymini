@@ -19,6 +19,9 @@ folder outside the repository.
       `git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u`.
 - [ ] **Releases already published.** `gh release list --repo <you>/cleanmymini` lists them (0.1.0 to
       1.0.0). They stay; step 2 moves their tags.
+- [ ] **The v0.1.0 to v0.9.0 releases.** Their notes are pre-release text (0.x history, "until the
+      releases are public"): delete them (`gh release delete v0.X.0 --repo <you>/cleanmymini`, keeping
+      or deleting the tags too) or keep them on purpose, before the repository is public.
 
 ## 2. Rewrite the history (before the repository is public)
 
@@ -130,9 +133,8 @@ the welcome and Settings, and the update offer from the previous version (step 5
       (or repository Settings › Code security › Private vulnerability reporting).
 - [ ] Visibility, only after step 2 is pushed and checked:
       `gh repo edit <you>/cleanmymini --visibility public --accept-visibility-change-consequences`
-- [ ] README: the Status section says "1.0. The repository and downloads are private for now…";
-      change it to the public state, and drop "Updates and Homebrew" from Known limitations once
-      steps 5 and 6 work.
+- [ ] README: the Status section and Known limitations already read as public (1.0 build 11); check
+      they are still true once steps 5 and 6 work.
 
 ## 5. Check the update path against the public API
 
@@ -144,8 +146,8 @@ curl -s https://api.github.com/repos/<you>/cleanmymini/releases/latest | grep '"
 ```
 
 Then on a Mac with 0.9.0 (or 0.8.0) installed in `/Applications`: Settings › Updates › Check Now
-offers 1.0; Update downloads, checks and installs it, the app restarts, "What's new" shows the 1.0
-entry, and the root helper still answers (`cleanmymini status`). If 1.0.0 is not released yet, do
+offers 1.0; Update downloads, checks and installs it, the app restarts, the welcome opens (not
+"What's new": from 1.0 build 11 that shows only for updates from 1.0 or later), and the root helper still answers (`cleanmymini status`). If 1.0.0 is not released yet, do
 that first with `tools/release.sh --publish` (it also writes the cask's version and checksum).
 
 ## 6. Homebrew
@@ -161,7 +163,8 @@ that first with `tools/release.sh --publish` (it also writes the cask's version 
       with `brew install --cask ./Casks/c/cleanmymini.rb`, then `brew uninstall --zap --cask cleanmymini`
       and check nothing is left (`~/Library/Application Support/CleanMyMini`, the preferences, the
       `cleanmymini` link, the root helper in Login Items). Then open the pull request.
-- [ ] README: replace "A Homebrew cask is coming with the public release" with the install line.
+- [ ] README: replace "There is no Homebrew cask yet" (Install) and the Homebrew line in Known
+      limitations with the install line.
 
 ## 7. After
 

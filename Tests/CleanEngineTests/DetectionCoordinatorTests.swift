@@ -99,7 +99,7 @@ final class StatusReportTests: XCTestCase {
         XCTAssertTrue(text.contains("Bun             not found"))
         XCTAssertTrue(text.contains("OrbStack        unavailable: OrbStack is not installed"))
         XCTAssertTrue(text.contains("pnpm store      on"))
-        XCTAssertTrue(text.contains("Cleaning reviewed no, welcome not needed (set up before), history 1 clean"))
+        XCTAssertTrue(text.contains("Cleaning reviewed no, welcome not shown yet, history 1 clean"))
         XCTAssertTrue(text.contains("OrbStack mode prune"))
         XCTAssertTrue(text.contains("show in menubar"))
     }

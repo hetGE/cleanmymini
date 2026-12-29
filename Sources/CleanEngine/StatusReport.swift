@@ -73,13 +73,9 @@ public struct StatusReport: Sendable {
 
     static func onOff(_ b: Bool) -> String { b ? "on" : "off" }
 
-    /// "seen", "not needed (set up before)" for an install that existed before the welcome did, or
-    /// "not shown yet" (0.9; was "welcome done no", which read like something was unfinished).
-    static func welcomeState(done: Bool, reviewed: Bool, historyCount: Int, hasSavedSettings: Bool) -> String {
-        if done { return "seen" }
-        if reviewed || historyCount > 0 || hasSavedSettings { return "not needed (set up before)" }
-        return "not shown yet"
-    }
+    /// "seen" once the welcome of 1.0 or later was closed on this Mac, else "not shown yet" (it opens
+    /// at the next launch).
+    static func welcomeState(done: Bool) -> String { done ? "seen" : "not shown yet" }
 
     public func render() -> String {
         var out: [String] = []
@@ -164,7 +160,7 @@ public struct StatusReport: Sendable {
         out.append("  Trash: items older than \(s.trashMinAgeDays) days")
         out.append("  Xcode keeps derived data \(s.xcodeKeepDerivedDays == 0 ? "of no project" : "built in the last \(s.xcodeKeepDerivedDays) days"), Homebrew prune \(s.brewPruneDays == 0 ? "all" : "\(s.brewPruneDays) days"), pnpm keeps the store \(Self.onOff(s.pnpmKeepStore)), Mole keeps \(s.moleKeepPaths.count) extra path\(s.moleKeepPaths.count == 1 ? "" : "s")")
         out.append("  Custom cleaners \(s.customCleaners.count) of \(CustomCleaner.maximumCount)")
-        out.append("  Cleaning reviewed \(s.cleaningReviewed ? "yes" : "no"), welcome \(Self.welcomeState(done: welcomeDone, reviewed: s.cleaningReviewed, historyCount: historyCount, hasSavedSettings: hasSavedSettings)), history \(historyCount) clean\(historyCount == 1 ? "" : "s")")
+        out.append("  Cleaning reviewed \(s.cleaningReviewed ? "yes" : "no"), welcome \(Self.welcomeState(done: welcomeDone)), history \(historyCount) clean\(historyCount == 1 ? "" : "s")")
         if let t = totals, !t.isEmpty, let since = t.since {
             out.append("  Freed \(Self.gb(t.freedBytes)) in \(t.cleans) clean\(t.cleans == 1 ? "" : "s") since \(day(since))")
         }

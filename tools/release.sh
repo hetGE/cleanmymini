@@ -338,8 +338,8 @@ write_notes() {
     fi
     echo "## Install"
     echo
-    echo "CleanMyMini $VERSION (build $BUILD) for macOS 14 or later. A copy of 0.8 or later in Applications"
-    echo "offers this update by itself (Settings › Updates)."
+    echo "CleanMyMini $VERSION (build $BUILD) for macOS 14 or later. A copy already in Applications"
+    echo "offers new releases by itself (Settings › Updates)."
     echo
     if [[ "$NOTARIZE" != 0 ]]; then
         cat <<EOF

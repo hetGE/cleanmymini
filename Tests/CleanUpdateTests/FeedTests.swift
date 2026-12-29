@@ -292,4 +292,36 @@ final class ReleaseNotesTests: XCTestCase {
         let entry = try XCTUnwrap(ReleaseNotes.changelogEntry(text, version: version))
         XCTAssertFalse(ReleaseNotes.items(entry.body).isEmpty)
     }
+
+    /// The bundled CHANGELOG is the first public release's: one 1.0.0 entry, nothing before it.
+    func testTheRepositoryChangelogIsTheFirstPublicRelease() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let text = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
+        let entry = try XCTUnwrap(ReleaseNotes.changelogEntry(text, version: SemanticVersion(1, 0, 0)))
+        XCTAssertFalse(entry.title.isEmpty)
+        let items = ReleaseNotes.items(entry.body)
+        XCTAssertGreaterThanOrEqual(items.count, 3)
+        XCTAssertFalse(items.contains { $0.hasPrefix("**") || $0.hasPrefix("#") }, "only bullets: \(items)")
+        let headings = text.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }
+        XCTAssertEqual(headings.count, 1, "\(headings)")
+        for word in ["0.9", "0.8", "private", "until the releases are public", "rehearsal"] {
+            XCTAssertFalse(text.lowercased().contains(word), word)
+        }
+    }
+
+    func testWhatsNewOpensOnlyForUpdatesAfterTheFirstPublicRelease() {
+        func opens(_ last: String?, _ running: String, welcome: Bool = false) -> Bool {
+            WhatsNewRules.opensAtLaunch(lastLaunched: last.flatMap(SemanticVersion.init), running: SemanticVersion(running)!,
+                                        welcomeOpens: welcome)
+        }
+        XCTAssertFalse(opens(nil, "1.0.0"), "no stored version: a new install, or one from before 0.8")
+        XCTAssertFalse(opens("0.9.0", "1.0.0"), "from 0.x: the welcome instead")
+        XCTAssertFalse(opens("0.1.0", "1.1.0"))
+        XCTAssertFalse(opens("1.0.0", "1.0.0"), "the same version again (1.0.0 build 10 to build 11)")
+        XCTAssertTrue(opens("1.0.0", "1.1.0"))
+        XCTAssertTrue(opens("1.1.0", "1.1.1"))
+        XCTAssertFalse(opens("1.1.0", "1.0.0"), "an older copy")
+        XCTAssertFalse(opens("1.0.0-beta.1", "1.0.0"), "a pre-release of 1.0 is before the public release")
+        XCTAssertFalse(opens("1.0.0", "1.1.0", welcome: true), "never with the welcome")
+    }
 }

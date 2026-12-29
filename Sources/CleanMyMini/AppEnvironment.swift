@@ -365,7 +365,7 @@ final class AppEnvironment {
         if options.iconTour { menuBar.startIconTour() }
         // "Dock only": nothing in the menu bar, so the window opens at launch.
         if !menuBar.hasStatusItem { menuBar.showMainInterface() }
-        setUpWelcome(menuBar: menuBar)
+        let welcomeOpens = setUpWelcome(menuBar: menuBar)
         NSWindow.allowsAutomaticWindowTabbing = false      // no Show Tab Bar items: the windows are single panels
         MainMenuTidy.start()
         if options.dryRun { traceMainMenu() }
@@ -449,6 +449,7 @@ final class AppEnvironment {
         let coordinator = self.coordinator
         updater.appIsBusy = { !coordinator.isIdleForUpdate }
         updater.holdCleaning = { coordinator.holdForUpdate = $0 }
+        updater.welcomeOpensAtLaunch = welcomeOpens       // the welcome and What's new never open together
         updater.start()
     }
 
@@ -592,23 +593,24 @@ final class AppEnvironment {
         options.dryRun ? Self.dryRunDefaults(options) : .standard
     }
 
-    /// Opens the welcome on a fresh install (a dry run: only with --welcome), and records that it
-    /// was seen when it closes, however it was closed.
-    private func setUpWelcome(menuBar: MenuBarController) {
+    /// Opens the welcome once per Mac from 1.0 (a dry run: only with --welcome, or --welcome-auto to
+    /// decide as a real launch does from the dry run's own defaults), and records that it was seen
+    /// when it closes, however it was closed. Returns whether it opens at this launch.
+    @discardableResult
+    private func setUpWelcome(menuBar: MenuBarController) -> Bool {
         let defaults = welcomeDefaults
         menuBar.windows.onWelcomeClosed = { [weak self] in
             defaults.set(true, forKey: WelcomeRules.doneKey)
-            self?.trace("welcome: done (detected \(self?.state.detected?.installed.map(\.rawValue).joined(separator: ",") ?? "-"), cleaners on \(self?.state.settings.enabledCleaners.map(\.rawValue).sorted().joined(separator: ",") ?? "-"), reviewed \(self?.state.settings.cleaningReviewed ?? false))")
+            self?.trace("welcome: done (detected \(self?.state.detected?.installed.map(\.rawValue).joined(separator: ",") ?? "-"), cleaners on \(self?.state.settings.enabledCleaners.map(\.rawValue).sorted().joined(separator: ",") ?? "-"), reviewed \(self?.state.settings.cleaningReviewed ?? false), orbstack \(self?.state.settings.orbMode.rawValue ?? "-"))")
         }
         let shows: Bool
-        if options.dryRun {
+        if options.dryRun && !options.welcomeAuto {
             shows = options.welcome
         } else {
-            shows = WelcomeRules.showsAtLaunch(welcomeDone: defaults.bool(forKey: WelcomeRules.doneKey),
-                                               settings: state.settings, hasHistory: !state.history.isEmpty,
-                                               existingInstall: existingInstall)
+            shows = options.welcome || WelcomeRules.showsAtLaunch(welcomeDone: defaults.bool(forKey: WelcomeRules.doneKey))
         }
-        guard shows else { return }
+        trace("welcome: \(shows ? "opens" : "stays closed") at launch (seen \(defaults.bool(forKey: WelcomeRules.doneKey)), earlier install \(existingInstall), history \(state.history.count), reviewed \(state.settings.cleaningReviewed), cleaners on \(state.settings.enabledCleaners.map(\.rawValue).sorted().joined(separator: ",")), orbstack \(state.settings.orbMode.rawValue))")
+        guard shows else { return false }
         let step = options.welcomeStep.flatMap(WelcomeStep.init(number:)) ?? .welcome
         // After the status item and the Dock icon are in place, so the window can come to the front.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -619,6 +621,7 @@ final class AppEnvironment {
                 self?.walkWelcome(menuBar: menuBar, every: every)
             }
         }
+        return true
     }
 
     /// Dry run (`--welcome-walk N`): Continue every N s; Done once the welcome's preview has finished.

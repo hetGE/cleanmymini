@@ -1,5 +1,4 @@
-# Homebrew cask for CleanMyMini. Not submitted yet: it can only work once the repository and its
-# releases are public (see docs/RELEASE-CHECKLIST.md). `tools/release.sh` rewrites `version` and
+# Homebrew cask for CleanMyMini, published in the hetGE/homebrew-tap repository. `tools/release.sh` rewrites `version` and
 # `sha256` below from the zip it builds, so this file always matches the latest notarised release.
 cask "cleanmymini" do
   version "1.0.0"

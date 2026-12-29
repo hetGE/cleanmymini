@@ -61,3 +61,18 @@ public enum ReleaseNotes {
         return items
     }
 }
+
+/// When "What's new" opens by itself (1.0 build 11).
+public enum WhatsNewRules {
+    /// The first public release: updates from builds before it show the welcome, not What's new.
+    public static let firstPublic = SemanticVersion(1, 0, 0)
+
+    /// Only at the first launch of a real update after the public release: the version launched
+    /// before is 1.0.0 or later and lower than the running one. Never from a 0.x version, without a
+    /// stored version, or at a launch that opens the welcome.
+    public static func opensAtLaunch(lastLaunched last: SemanticVersion?, running: SemanticVersion,
+                                     welcomeOpens: Bool) -> Bool {
+        guard !welcomeOpens, let last else { return false }
+        return last >= firstPublic && last < running
+    }
+}

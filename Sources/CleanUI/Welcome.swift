@@ -3,7 +3,7 @@ import AppKit
 import CleanCore
 
 // The first-run welcome: four short steps (welcome, found on this Mac, permissions, preview),
-// each skippable. Shown once on a fresh install and from Settings › General › Welcome.
+// each skippable. Shown once per Mac (from 1.0) and from Settings › General › Welcome.
 
 /// The steps, in order.
 public enum WelcomeStep: Int, CaseIterable, Sendable {
@@ -27,19 +27,17 @@ public final class WelcomeModel {
 }
 
 public enum WelcomeRules {
-    /// User defaults key: the welcome was closed once (done or skipped). Dry runs keep it in their suite.
-    public static let doneKey = "welcomeDone"
+    /// User defaults key: the welcome of 1.0 or later was closed once on this Mac (Done, Skip or its
+    /// close button). Dry runs keep it in their suite.
+    public static let doneKey = "welcomeDone.v1"
+    /// The key builds before 1.0.0 (11) wrote. Read only as a sign of an earlier install (the
+    /// updater's first-launch check); it no longer keeps the welcome closed.
+    public static let legacyDoneKey = "welcomeDone"
 
-    /// The welcome opens by itself only on a fresh install: never shown or skipped before, no
-    /// clean in the history, and no preview seen (an install from 0.1 or 0.2 that has cleaned or
-    /// previewed is set up already).
-    /// `existingInstall`: settings or a launched version were stored before this launch (0.9): an
-    /// install updated from an earlier version that never cleaned or previewed is not shown the
-    /// welcome unasked either (Settings › General › Welcome still opens it).
-    public static func showsAtLaunch(welcomeDone: Bool, settings: CleanCore.Settings, hasHistory: Bool,
-                                     existingInstall: Bool = false) -> Bool {
-        !welcomeDone && !settings.cleaningReviewed && !hasHistory && !existingInstall
-    }
+    /// The welcome opens by itself once on every Mac that has not closed it in a 1.0 or later build,
+    /// whatever was set up before (history, a preview seen, an earlier version). Opening it changes
+    /// nothing: only the switches pressed in it do. Settings › General › Welcome opens it again.
+    public static func showsAtLaunch(welcomeDone: Bool) -> Bool { !welcomeDone }
 }
 
 // MARK: - Window content

@@ -70,6 +70,8 @@ final class Updater: UpdateActions {
     var appIsBusy: () -> Bool = { false }
     /// Holds (true) or releases (false) every clean and preview while the bundle is swapped (0.9).
     var holdCleaning: (Bool) -> Void = { _ in }
+    /// The welcome opens at this launch (set before `start()`): What's new then stays closed.
+    var welcomeOpensAtLaunch = false
 
     init(state: AppState, options: LaunchOptions, defaults: UserDefaults, notifier: Notifying, trace: @escaping (String) -> Void) {
         self.state = state
@@ -463,11 +465,16 @@ final class Updater: UpdateActions {
         }
         let last = defaults.string(forKey: Self.lastLaunchedKey).flatMap(SemanticVersion.init)
         defaults.set(running.description, forKey: Self.lastLaunchedKey)
-        let existingInstall = last != nil || !state.history.isEmpty || defaults.bool(forKey: WelcomeRules.doneKey)
+        let existingInstall = last != nil || !state.history.isEmpty
+            || defaults.bool(forKey: WelcomeRules.legacyDoneKey) || defaults.bool(forKey: WelcomeRules.doneKey)
         let updated = last.map { $0 < running } ?? existingInstall
-        trace("update: last launched \(last?.description ?? "never"), now \(running)\(updated ? " (first launch of this version)" : "")")
+        // From 1.0 the welcome greets every Mac once; What's new is for updates after 1.0 only.
+        let opens = WhatsNewRules.opensAtLaunch(lastLaunched: last, running: running, welcomeOpens: welcomeOpensAtLaunch)
+            && state.whatsNew != nil
+        let forced = options.whatsNew && !welcomeOpensAtLaunch
+        trace("update: last launched \(last?.description ?? "never"), now \(running)\(updated ? " (first launch of this version)" : ""); what's new \(opens || forced ? "opens" : "stays closed")\(welcomeOpensAtLaunch ? " (welcome opens)" : "")")
         if updated { onFirstLaunchOfNewVersion() }
-        if (updated && state.whatsNew != nil) || options.whatsNew {
+        if opens || forced {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.showWhatsNewWindow() }
         }
     }

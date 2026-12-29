@@ -6,16 +6,22 @@ import CleanCore
 
 @MainActor
 final class WelcomeTests: XCTestCase {
-    func testShowsAtLaunchOnlyOnAFreshInstall() {
-        let fresh = Settings()
-        XCTAssertTrue(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: fresh, hasHistory: false))
-        XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: true, settings: fresh, hasHistory: false), "seen or skipped once")
-        XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: fresh, hasHistory: true), "an install that has cleaned")
-        XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: fresh, hasHistory: false, existingInstall: true),
-                       "an install from an earlier version that never cleaned (0.9)")
-        var reviewed = Settings()
-        reviewed.cleaningReviewed = true
-        XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: false, settings: reviewed, hasHistory: false), "a preview was seen")
+    func testShowsAtLaunchOncePerMacFromOnePointZero() {
+        XCTAssertTrue(WelcomeRules.showsAtLaunch(welcomeDone: false), "not closed in a 1.0 build yet")
+        XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: true), "seen or skipped once")
+        XCTAssertEqual(WelcomeRules.doneKey, "welcomeDone.v1")
+        XCTAssertNotEqual(WelcomeRules.doneKey, WelcomeRules.legacyDoneKey, "the key of builds before 1.0 (11) does not keep it closed")
+    }
+
+    /// An install with history, a preview seen and the old key set still gets the welcome once.
+    func testOldSignalsDoNotKeepItClosed() throws {
+        let name = "WelcomeTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: WelcomeRules.legacyDoneKey)
+        XCTAssertTrue(WelcomeRules.showsAtLaunch(welcomeDone: defaults.bool(forKey: WelcomeRules.doneKey)))
+        defaults.set(true, forKey: WelcomeRules.doneKey)
+        XCTAssertFalse(WelcomeRules.showsAtLaunch(welcomeDone: defaults.bool(forKey: WelcomeRules.doneKey)))
     }
 
     func testStepsAndNumbers() {

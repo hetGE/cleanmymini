@@ -399,9 +399,12 @@ with Release Page. A dry run installs only from a test feed (`--update-feed`) in
 `/Applications` and `~/Applications` (with `--update-allow-any-location`); anything else is refused.
 
 **After an update**: `CleanMyMini.lastLaunchedVersion` (defaults) older than the running version, or
-missing on an install with history or a finished welcome, opens "What's new" once (the running
-version's entry of `Contents/Resources/CHANGELOG.md`, which build-app.sh copies in; also Settings ›
-Updates › What's new), and `PermissionCenter.recheckAfterUpdate()` checks the root helper: one that is
+missing on an install with history or a finished welcome, is a first launch of a new version.
+"What's new" (the running version's entry of `Contents/Resources/CHANGELOG.md`, which build-app.sh
+copies in; also Settings › Updates › What's new) opens by itself only when the stored version is
+1.0.0 or later and lower than the running one (`WhatsNewRules.opensAtLaunch`), never at a launch
+that opens the welcome: updating from 0.x, or with no stored version, shows the welcome instead (1.0
+build 11). On every first launch of a new version `PermissionCenter.recheckAfterUpdate()` checks the root helper: one that is
 older, or registered but not answering, is re-registered once (the daemon exits by itself when its
 binary changes, and launchd starts the new one at the same path); one waiting for approval shows in
 Permissions as before.
@@ -519,8 +522,8 @@ the front and made key in all three Show app in modes. Step changes fade only wh
   archive cannot unpack to more than it announces. The relaunch waits until the app is idle; a failed
   swap-back keeps the staging folder.
 - **Welcome.** Shown at launch only to a fresh install: also not when settings or a launched version
-  were stored before this launch (`WelcomeRules.showsAtLaunch(existingInstall:)`). `--print-status`
-  says `welcome seen`, `not needed (set up before)` or `not shown yet`.
+  were stored before this launch. (Replaced in 1.0 build 11: the welcome opens once on every Mac
+  until `welcomeDone.v1` is set, and `--print-status` says `welcome seen` or `not shown yet`.)
 - **Panel.** It never gets taller than the screen under the menu bar: `MenuBarController.fitPanelToScreen`
   gives the rows `PopoverUIState.rowsRoom`, and compact rows scroll when they need more. Return no
   longer presses Clean all now (the panel is key when it opens).
@@ -778,7 +781,8 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--data-dir <absolute dir>` | Dry run only (0.9): a fresh install in a folder of its own: settings in `<dir>/defaults.plist` (a defaults suite of its own, not `com.hetge.CleanMyMini.dryrun`) and history, totals and trend in `<dir>`. A new folder is a truly fresh install; `--print-status --dry-run --data-dir <dir>` reads it. |
 | `--no-stall-monitor` | Dry run only (0.9): no 50 ms main-thread probe (the `main thread: worst stall` lines), to measure idle CPU and wake-ups as a release build has them. |
 | `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |
-| `--welcome` | Dry run only: open the welcome about 1 s after launch, as on a fresh install (a dry run never opens it by itself). Closing it sets `welcomeDone` in the dry-run suite. |
+| `--welcome` | Dry run only: open the welcome about 1 s after launch (a dry run never opens it by itself, unless `--welcome-auto`). Closing it sets `welcomeDone.v1` in the dry-run suite. |
+| `--welcome-auto` | Dry run only (1.0 build 11): decide at launch whether the welcome opens as a real launch does: once per Mac, until `welcomeDone.v1` is set in the dry run's defaults (the older `welcomeDone`, history and a preview seen do not keep it closed). With it, `--welcome-step` and `--welcome-walk` no longer force the welcome open. A `welcome: opens\|stays closed at launch (…)` line says what was decided; What's new never opens at a launch that opens the welcome. Use with `--data-dir` to stage an earlier install (e.g. `defaults write <dir>/defaults CleanMyMini.lastLaunchedVersion 0.9.0`). |
 | `--welcome-step N` | Dry run only: open the welcome on step N (1 welcome, 2 found on this Mac, 3 permissions, 4 preview: starts the preview). Implies `--welcome`. |
 | `--welcome-walk N` | Dry run only: with the welcome open, press Continue every N s and Done once its preview has finished; `welcome walk:` lines report the step, whether the window is key, detection and unavailable cleaners. Implies `--welcome`. |
 | `--detect xcode,homebrew,…\|none\|all` | Dry run only: detection finds exactly these tools (`xcode`, `homebrew`, `pnpm`, `npm`, `bun`, `yarn`, `orbstack`, `docker`, `mole`); nothing on the Mac is looked at. `none` is a Mac with no developer tools: only the power log and Apple AI data can run. |
