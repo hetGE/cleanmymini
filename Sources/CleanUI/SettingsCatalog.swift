@@ -111,7 +111,7 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // Automatic cleaning
     case autoCleanEnabled, firstPreview, cooldownHours, snoozeMinutes, schedule, scheduleWhen
     // Cleaners
-    case cleanerPowerlog, cleanerAppleAI, cleanerTrash, cleanerMole, trashMinAge, newCleaners
+    case cleanerPowerlog, cleanerAppleAI, cleanerSystemLeftovers, cleanerTrash, cleanerMole, trashMinAge, newCleaners
     // Developer tools
     case cleanerXcode, cleanerHomebrew, cleanerPnpm, cleanerOrbstack, cleanerDocker
     /// A cleaner this version has no row of its own for (the user's own cleaners are listed in `customCleaners`).
@@ -119,7 +119,7 @@ public enum SettingID: String, CaseIterable, Hashable, Sendable, Identifiable {
     // Your cleaners
     case customCleaners, customRules
     // Cleaner options
-    case xcodeKeepDerived, brewPruneAge, pnpmKeepStore, minimums
+    case xcodeKeepDerived, brewPruneAge, pnpmKeepStore, leftoversStaleAfter, leftoversLogStore, minimums
     // Apple AI
     case appleAIModelBundles
     // OrbStack
@@ -250,6 +250,9 @@ public enum SettingsCatalog {
             return cleanerEntry(.powerlog, ["energy", "battery", "powerlog", "database", "root"])
         case .cleanerAppleAI:
             return cleanerEntry(.appleAI, ["siri", "apple intelligence", "models", "biome", "caches"])
+        case .cleanerSystemLeftovers:
+            return cleanerEntry(.systemLeftovers, ["temporary", "temp", "tmp", "logs", "log", "diagnostic", "crash reports",
+                                                   "caches", "stale", "old", "leftovers", "system", "root", "finder", "nsird"])
         case .cleanerXcode:
             return cleanerEntry(.xcode, ["derived data", "deriveddata", "simulators", "simctl", "device support",
                                          "developer", "build", "ios", "swift", "archives"])
@@ -285,6 +288,14 @@ public enum SettingsCatalog {
         case .pnpmKeepStore:
             return e(.options, "pnpm: keep the package store", "Only prune what no project uses and clear the caches.",
                      ["pnpm", "store", "keep", "cache only", "packages", "prune"])
+        case .leftoversStaleAfter:
+            return e(.options, "Items are stale after", "",
+                     ["system leftovers", "stale", "age", "old", "older than", "days", "day", "week", "month", "temporary",
+                      "logs", "diagnostic", "caches", "leftovers"])
+        case .leftoversLogStore:
+            return e(.options, "Also trim the system log archives",
+                     "Older entries in Console and log show go away; macOS also trims these itself.",
+                     ["log", "logs", "unified log", "console", "log show", "tracev3", "diagnostics", "archives", "system leftovers"])
         case .minimums:
             return e(.options, "Skip small steps", "In a clean of several cleaners, skip one whose estimate is under its minimum.",
                      ["minimum", "minimums", "skip", "small", "less than", "threshold", "estimate", "mb", "gb", "worth"])
@@ -325,7 +336,7 @@ public enum SettingsCatalog {
             return e(.permissions, "Launch at login approval", Texts.permissionWhy(.launchAtLogin),
                      ["login items", "startup"])
         case .turnOffRootHelper:
-            return e(.permissions, "Turn off root helper", "Power log and AI model bundles are skipped while it is off.",
+            return e(.permissions, "Turn off root helper", "Power log, AI model bundles and system folders are skipped while it is off.",
                      ["remove", "uninstall", "disable", "daemon", "administrator"], fallback: .permRootHelper)
         case .checkPermissions:
             return e(.permissions, "Check again", "", ["refresh", "recheck", "permissions"])

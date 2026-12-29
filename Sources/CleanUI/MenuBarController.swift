@@ -90,6 +90,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         hosting.sizingOptions = .preferredContentSize
         windows.beforeShow = { [weak self] in self?.closePopover() }
         windows.showPanel = { [weak self] in self?.showMainInterfaceFromWindow() }
+        windows.dockWindowsChanged = { [weak self] open in self?.dockWindowsChanged(open) }
         windows.trace = trace
         windows.observePreviews()
 
@@ -148,10 +149,11 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
         // The window the user is working in (Settings, when the change comes from its picker).
         let front = app.keyWindow ?? app.orderedWindows.first { $0.isVisible && !($0 is NSPanel) }
-        let policyChanges = app.activationPolicy() != presentation.activationPolicy
+        let policy = DockDecision.activationPolicy(visibility, openWindows: openDockWindows)
+        let policyChanges = app.activationPolicy() != policy
         if presentation.showsStatusItem { installStatusItem() } else { removeStatusItem() }
         if policyChanges {
-            app.setActivationPolicy(presentation.activationPolicy)
+            app.setActivationPolicy(policy)
         }
         // The Dock tile shows `applicationIconImage`; set it again once the app is regular.
         lastAppIcon = nil
@@ -164,6 +166,24 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         DispatchQueue.main.async { [weak self] in self?.refront(front) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refront(front) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.refront(front) }
+    }
+
+    /// The welcome, Settings and Cleaning log windows that are open (`DockDecision`).
+    private var openDockWindows: Set<String> = []
+
+    /// A window that brings the Dock icon opened or closed: show or hide the Dock icon. Hiding it
+    /// never re-fronts anything (the app may lose focus, as any app does when its last window closes).
+    func dockWindowsChanged(_ open: Set<String>) {
+        openDockWindows = open
+        guard let app = NSApp, let visibility = appliedVisibility else { return }
+        let policy = DockDecision.activationPolicy(visibility, openWindows: open)
+        guard app.activationPolicy() != policy else { return }
+        app.setActivationPolicy(policy)
+        if policy == .regular {
+            lastAppIcon = nil
+            applyAppIcon()
+        }
+        trace?("visibility: dock \(policy == .regular) (open windows: \(open.sorted().joined(separator: ",")))")
     }
 
     private func refront(_ window: NSWindow) {
@@ -596,6 +616,15 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     private var welcomeModel = WelcomeModel()
     /// Called when the welcome window closes (Done, Skip or its close button).
     public var onWelcomeClosed: (() -> Void)?
+    /// The welcome, Settings and Cleaning log windows that are open (1.1: they bring the Dock icon).
+    private var openDockWindows: Set<Kind> = []
+    var dockWindowsChanged: ((Set<String>) -> Void)?
+
+    private func dockWindowOpened(_ kind: Kind) {
+        guard DockDecision.windowKinds.contains(kind.rawValue), !openDockWindows.contains(kind) else { return }
+        openDockWindows.insert(kind)
+        dockWindowsChanged?(Set(openDockWindows.map(\.rawValue)))
+    }
     /// The app's updater, handed to the panels and Settings (0.8).
     public var updates: (any UpdateActions)?
 
@@ -732,6 +761,8 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             trace?("window: main reused \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow)")
             return
         }
+        // Before activating, so the app is already in the Dock when the window comes forward.
+        dockWindowOpened(kind)
         if window.contentViewController == nil {
             let frame = window.frame
             window.contentViewController = makeContent(kind)
@@ -926,6 +957,14 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         if window === windows[.welcome] {
             trace?("window: welcome closed on step \(welcomeModel.step.rawValue + 1)")
             onWelcomeClosed?()
+        }
+        if let kind = windows.first(where: { $0.value === window })?.key, openDockWindows.remove(kind) != nil {
+            // On the next turn: a window opened right after this one closed keeps the Dock icon
+            // without it disappearing and coming back.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.dockWindowsChanged?(Set(self.openDockWindows.map(\.rawValue)))
+            }
         }
         // Drop the SwiftUI content (stops its tasks); the window itself is kept for reuse.
         DispatchQueue.main.async { window.contentViewController = nil }

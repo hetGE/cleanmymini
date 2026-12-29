@@ -29,13 +29,13 @@ final class CustomCleanersUITests: XCTestCase {
 
     func testThePanelScrollsInsteadOfGrowingWithManyCleaners() {
         let few = stateWithCustoms(2)
-        XCTAssertEqual(Texts.visibleCleaners(few.unavailable).count, 11)
+        XCTAssertEqual(Texts.visibleCleaners(few.unavailable).count, 12)
         let fewHeight = popoverHeight(few)
         let many = stateWithCustoms(CustomCleaner.maximumCount)
-        XCTAssertEqual(Texts.visibleCleaners(many.unavailable).count, 29)
+        XCTAssertEqual(Texts.visibleCleaners(many.unavailable).count, 30)
         let manyHeight = popoverHeight(many)
         XCTAssertLessThanOrEqual(manyHeight, 600, "the list scrolls beyond \(PopoverView.maxRows) rows")
-        XCTAssertLessThanOrEqual(manyHeight - fewHeight, 3 * 27 + 2, "at most three more rows' worth than 11 cleaners")
+        XCTAssertLessThanOrEqual(manyHeight - fewHeight, 3 * 27 + 2, "at most three more rows' worth than 12 cleaners")
         let cleaning = stateWithCustoms(CustomCleaner.maximumCount)
         cleaning.phase = .cleaning(.manual, current: "custom-hf")
         for id in CleanerID.allCases { cleaning.steps[id] = .pending }
@@ -45,7 +45,7 @@ final class CustomCleanersUITests: XCTestCase {
 
     /// 0.9: on a short screen the rows scroll, so the question's buttons stay on screen.
     func testThePanelNeverGetsTallerThanTheScreen() {
-        let asking = stateWithCustoms(5)                       // 14 rows: no scrolling by count
+        let asking = stateWithCustoms(4)                       // 14 rows: no scrolling by count
         var report = ActivityReport()
         report.busy = [.pnpm, .orbstack, .docker]
         report.reasons = [.pnpm: "pnpm install is running", .orbstack: "2 containers are running", .docker: "1 container is running"]

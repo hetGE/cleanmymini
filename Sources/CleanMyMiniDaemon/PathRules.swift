@@ -1,3 +1,4 @@
+import CleanSweep
 import Darwin
 import Foundation
 
@@ -68,21 +69,30 @@ enum PathRules {
     /// while the graft holds it. These bundles are therefore never touched.
     static let secureAssetMarkers = [".AssetData", "SecureAssetData"]
 
+    /// Whether System Integrity Protection guards the file system on this Mac (asked once).
+    static let sipProtects: Bool = SystemIntegrity.filesystemProtected() ?? true
+
     /// Why `item` cannot be removed, or nil when nothing read-only says it is protected.
     /// Never changes anything. The `access` test only means something when run as root
     /// (the daemon); for any other user it fails with EACCES, which is ignored here.
-    static func protectionReason(_ item: String) -> String? {
-        for marker in secureAssetMarkers where lstatMode(item + "/" + marker) != nil {
-            return "secure model image mounted read-only by macOS"
-        }
+    /// With SIP on, `/System/Library/AssetsV2` carries the `restricted` flag and root gets EPERM:
+    /// that is reported as System Integrity Protection, not as a generic refusal (1.1).
+    static func protection(_ item: String, sipProtects: Bool = PathRules.sipProtects) -> ProtectionReason? {
+        let marker = secureAssetMarkers.contains { lstatMode(item + "/" + $0) != nil }
         let parent = (item as NSString).deletingLastPathComponent
-        for path in [parent, item] where access(path, W_OK) != 0 {
-            let e = errno
-            if e == EROFS { return "read-only file system" }
-            if e == EPERM { return "operation not permitted (protected by macOS)" }
+        var accessError: Int32 = 0
+        var flags: UInt32 = 0
+        for path in [parent, item] {
+            flags |= SystemIntegrity.flags(path)
+            if accessError == 0, access(path, W_OK) != 0 {
+                let e = errno
+                if e == EROFS || e == EPERM { accessError = e }
+            }
         }
-        return nil
+        return ProtectionReason.decide(accessError: accessError, flags: flags, secureMarker: marker, sipProtects: sipProtects)
     }
+
+    static func protectionReason(_ item: String) -> String? { protection(item)?.text }
 
     /// Safety rule from clean-appleai.sh plus a containment check: an item is
     /// kept only when it is a real directory (not a symlink), its resolved

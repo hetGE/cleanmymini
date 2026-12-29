@@ -19,7 +19,7 @@ final class CustomCleanerEngineTests: XCTestCase {
 
     func testCustomCleanersRunAfterTheBuiltInsAndBeforeMole() {
         CleanerRegistry.install([gradle, cargo])
-        XCTAssertEqual(CleanerID.allCases, [.powerlog, .appleAI, .xcode, .homebrew, .pnpm, .orbstack, .docker, .trash,
+        XCTAssertEqual(CleanerID.allCases, [.powerlog, .appleAI, .systemLeftovers, .xcode, .homebrew, .pnpm, .orbstack, .docker, .trash,
                                             "custom-gradle", "custom-cargo", .mole])
         XCTAssertEqual(CleanerID.allCases.sorted(), CleanerID.allCases)
         XCTAssertEqual(CleanerID("custom-gradle").title, "Gradle cache")
@@ -91,7 +91,7 @@ final class CustomCleanerEngineTests: XCTestCase {
         XCTAssertEqual(s.moleKeepPaths, [])
         XCTAssertEqual(s.trashMinAgeDays, 45)
         XCTAssertEqual(s.enabledCleaners, [.powerlog, .appleAI, .pnpm, .mole, .xcode, .homebrew])
-        XCTAssertTrue(s.newCleanersNotice.isEmpty)
+        XCTAssertEqual(s.newCleanersNotice, [.systemLeftovers], "only 1.1's cleaner is new to it")
     }
 
     func testCustomCleanersAndOptionsRoundTrip() throws {

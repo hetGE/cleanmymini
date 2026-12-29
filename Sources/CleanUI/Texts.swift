@@ -325,6 +325,7 @@ public enum Texts {
         case .orbstack: return state.settings.orbMode == .prune ? "Unused images" : "Full reset"
         case .docker: return "Unused images, build cache"
         case .trash: return "Older than \(state.settings.trashMinAgeDays) days, opt-in"
+        case .systemLeftovers: return "Stale temp files, logs, reports"
         case .mole: return "App and browser caches"
         default: return id.subtitle
         }
@@ -518,9 +519,9 @@ extension Texts {
     public static func permissionWhy(_ id: PermissionID) -> String {
         switch id {
         case .rootHelper:
-            "Runs the two cleaners that need administrator rights. Nothing else can use it."
+            "Runs the parts of cleaners that need administrator rights. Nothing else can use it."
         case .helperFullDisk:
-            "Lets the root helper read the power log and the AI model bundles, which macOS keeps private."
+            "Lets the root helper read the power log, the AI model bundles and system logs, which macOS keeps private."
         case .appFullDisk:
             "Lets CleanMyMini clear the Apple Intelligence data in ~/Library/Biome and old items in the Trash, which macOS keeps private."
         case .notifications:
@@ -1012,6 +1013,20 @@ extension Texts {
         default: return "\(ids.count) cleaners"
         }
     }
+
+    /// "1 day", "1 week", "1 month" (System leftovers' age).
+    public static func staleAfterTitle(_ days: Int) -> String {
+        switch days {
+        case 1: "1 day"
+        case 7: "1 week"
+        case 30: "1 month"
+        default: "\(days) days"
+        }
+    }
+
+    /// Settings › Apple AI Data, when this Mac's System Integrity Protection guards the bundles.
+    public static let appleAIBundlesProtectedNote =
+        "macOS protects these on this Mac (System Integrity Protection); only your own history and caches are cleaned."
 
     /// The extra helper text of an option row: what the option does right now.
     @MainActor

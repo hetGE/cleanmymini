@@ -157,6 +157,22 @@ public enum AppVisibility: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
+/// Whether the app shows in the Dock right now (1.1). While the welcome, Settings or the Cleaning
+/// log is open, the Dock icon is shown whatever "Show app in" says, so the user can always get back
+/// to that window; when the last of them closes, the chosen visibility applies again. Pure.
+public enum DockDecision {
+    /// The windows that bring the Dock icon with them.
+    public static let windowKinds: Set<String> = ["welcome", "settings", "log"]
+
+    public static func showsDockIcon(_ visibility: AppVisibility, openWindows: Set<String>) -> Bool {
+        visibility.presentation.showsDockIcon || !openWindows.isDisjoint(with: windowKinds)
+    }
+
+    public static func activationPolicy(_ visibility: AppVisibility, openWindows: Set<String>) -> NSApplication.ActivationPolicy {
+        showsDockIcon(visibility, openWindows: openWindows) ? .regular : .accessory
+    }
+}
+
 /// The app's UI preferences, kept in user defaults outside CleanCore's Settings:
 /// - `iconDevice`: the Mac the icons draw (auto, mini, studio, macbook, imac),
 /// - `iconStyle`: the app icon's light or dark version (auto, light, dark),

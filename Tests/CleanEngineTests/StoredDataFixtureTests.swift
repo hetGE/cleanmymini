@@ -71,6 +71,8 @@ final class StoredDataFixtureTests: XCTestCase {
             s.scheduleLastSlot = t0.addingTimeInterval(-3600)
         }
         s.checkForUpdates = v.minor < 8
+        // 1.1: System leftovers is new to every earlier version: off, and announced once.
+        s.newCleanersNotice.insert(.systemLeftovers)
         return s
     }
 
@@ -130,6 +132,34 @@ final class StoredDataFixtureTests: XCTestCase {
             XCTAssertEqual(UserDefaultsSettingsStore(defaults: d).load(), expected, "fallback, \(v.rawValue)")
         }
     }
+
+    /// 1.0 (build 11) wrote the same keys as 0.8. Its blob gets System leftovers off and announced,
+    /// the default age (7 days) and the log archives kept; a stored age other than 1, 7 or 30 reads as 7.
+    func testSettingsOf10GetSystemLeftoversOffWithDefaults() throws {
+        let s = try JSONDecoder().decode(Settings.self, from: Data(Self.settings10.utf8))
+        XCTAssertFalse(s.enabledCleaners.contains(.systemLeftovers))
+        XCTAssertTrue(s.newCleanersNotice.contains(.systemLeftovers))
+        XCTAssertEqual(s.systemLeftoversStaleDays, 7)
+        XCTAssertFalse(s.systemLeftoversIncludeLogStore)
+        XCTAssertTrue(s.enabledCleaners.isSuperset(of: [.powerlog, .appleAI, .xcode, .trash]), "1.0's own choices stay")
+        // A new install has it on.
+        XCTAssertTrue(Settings().enabledCleaners.contains(.systemLeftovers))
+        XCTAssertTrue(Settings().newCleanersNotice.isEmpty)
+        // 1.1's own values round-trip; odd ones fall back.
+        var mine = s
+        mine.systemLeftoversStaleDays = 1
+        mine.systemLeftoversIncludeLogStore = true
+        let again = try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(mine))
+        XCTAssertEqual(again.systemLeftoversStaleDays, 1)
+        XCTAssertTrue(again.systemLeftoversIncludeLogStore)
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(Self.settings10.utf8)) as? [String: Any])
+        obj["systemLeftoversStaleDays"] = 14
+        let odd = try JSONDecoder().decode(Settings.self, from: JSONSerialization.data(withJSONObject: obj))
+        XCTAssertEqual(odd.systemLeftoversStaleDays, 7)
+    }
+
+    /// A settings blob as 1.0.0 (build 11) saved it: no System leftovers keys, nine known cleaners.
+    static let settings10 = #"{"appleAIIncludeModelBundles":true,"autoCleanEnabled":true,"brewPruneDays":0,"checkForUpdates":true,"cleaningReviewed":true,"cooldownHours":6,"customCleaners":[],"enabledCleaners":["powerlog","appleAI","xcode","homebrew","pnpm","orbstack","docker","trash","mole"],"knownCleaners":["powerlog","appleAI","xcode","homebrew","pnpm","orbstack","docker","trash","mole"],"launchAtLogin":true,"minimumBytes":{},"moleKeepPaths":[],"moleLeaveTrash":true,"newCleanersNotice":[],"orbMode":"prune","pnpmKeepStore":false,"schedule":{"dayOfMonth":1,"hour":3,"kind":"off","minute":0,"weekday":1},"snoozeMinutes":30,"thresholdGB":5,"trashMinAgeDays":30,"warnGB":10,"xcodeKeepDerivedDays":0}"#
 
     // MARK: History and logs
 

@@ -698,7 +698,8 @@ struct AppleAIPane: View {
                 Text("Model bundles")
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    FormFooter("Bundles are removed by the root helper. User caches in ~/Library are always cleared.")
+                    FormFooter(state.appleAIBundlesProtected ? Texts.appleAIBundlesProtectedNote
+                               : "Bundles are removed by the root helper. User caches in ~/Library are always cleared.")
                     CleanerOffFooter(state: state, cleaner: .appleAI, navigation: navigation)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

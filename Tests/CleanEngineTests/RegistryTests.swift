@@ -5,7 +5,7 @@ import CleanCore
 /// The cleaner registry (0.4): order, defaults, one owner per pile, and stored data from older versions.
 final class RegistryTests: XCTestCase {
     func testOrderIsStableAndMoleRunsLast() {
-        XCTAssertEqual(CleanerID.allCases, [.powerlog, .appleAI, .xcode, .homebrew, .pnpm, .orbstack, .docker, .trash, .mole])
+        XCTAssertEqual(CleanerID.allCases, [.powerlog, .appleAI, .systemLeftovers, .xcode, .homebrew, .pnpm, .orbstack, .docker, .trash, .mole])
         // The five cleaners of 0.3 keep their relative order.
         XCTAssertEqual(CleanerID.allCases.filter([.powerlog, .appleAI, .pnpm, .orbstack, .mole].contains),
                        [.powerlog, .appleAI, .pnpm, .orbstack, .mole])
@@ -22,8 +22,8 @@ final class RegistryTests: XCTestCase {
             XCTAssertFalse(d.piles.isEmpty, "\(d.id) declares no pile")
             XCTAssertEqual(Set(d.piles.map(\.id)).count, d.piles.count, "\(d.id): pile ids repeat")
         }
-        // Only the power log and Apple AI go through the root helper.
-        XCTAssertEqual(Set(CleanerRegistry.builtIn.filter(\.runsAsRoot).map(\.id)), [.powerlog, .appleAI])
+        // Only the power log, Apple AI and System leftovers (1.1) go through the root helper.
+        XCTAssertEqual(Set(CleanerRegistry.builtIn.filter(\.runsAsRoot).map(\.id)), [.powerlog, .appleAI, .systemLeftovers])
         for id in [CleanerID.xcode, .homebrew, .docker, .trash] {
             XCTAssertFalse(id.needsRoot)
             XCTAssertNotEqual(id.descriptor?.busy, nil)
@@ -125,7 +125,7 @@ final class RegistryTests: XCTestCase {
     func testSettingsFrom03KeepTheNewCleanersOffAndAnnounceThem() throws {
         let s = try JSONDecoder().decode(Settings.self, from: Data(Self.v03Blob.utf8))
         XCTAssertEqual(s.enabledCleaners, [.powerlog, .appleAI, .pnpm, .mole])
-        XCTAssertEqual(s.newCleanersNotice, [.xcode, .homebrew, .docker, .trash])
+        XCTAssertEqual(s.newCleanersNotice, [.xcode, .homebrew, .docker, .trash, .systemLeftovers])
         XCTAssertEqual(s.knownCleaners, Set(CleanerID.allCases))
         XCTAssertEqual(s.orbMode, .prune)
         XCTAssertTrue(s.cleaningReviewed)
@@ -146,7 +146,7 @@ final class RegistryTests: XCTestCase {
                      #"{"enabledCleaners":["powerlog","appleAI","pnpm","orbstack"]}"#] {
             let s = try JSONDecoder().decode(Settings.self, from: Data(blob.utf8))
             XCTAssertTrue(s.enabledCleaners.isDisjoint(with: [.xcode, .homebrew, .docker, .trash]), blob)
-            XCTAssertEqual(s.newCleanersNotice, Set<CleanerID>([.xcode, .homebrew, .docker, .trash]), blob)
+            XCTAssertEqual(s.newCleanersNotice, Set<CleanerID>([.xcode, .homebrew, .docker, .trash, .systemLeftovers]), blob)
             XCTAssertTrue(s.enabledCleaners.contains(.mole), blob)
             XCTAssertEqual(s.trashMinAgeDays, 30)
         }
@@ -161,7 +161,7 @@ final class RegistryTests: XCTestCase {
         d.set(Data(blob.utf8), forKey: UserDefaultsSettingsStore.defaultKey)
         let s = UserDefaultsSettingsStore(defaults: d).load()
         XCTAssertEqual(s.enabledCleaners, [.powerlog, .appleAI, .pnpm, .mole])
-        XCTAssertEqual(s.newCleanersNotice, [.xcode, .homebrew, .docker, .trash])
+        XCTAssertEqual(s.newCleanersNotice, [.xcode, .homebrew, .docker, .trash, .systemLeftovers])
     }
 
     @MainActor
@@ -171,7 +171,7 @@ final class RegistryTests: XCTestCase {
         store.saved.value = false
         let s = Coordinator.migrated(Settings(), store: store, hasHistory: true)
         XCTAssertTrue(s.enabledCleaners.isDisjoint(with: [.xcode, .homebrew, .docker, .trash]))
-        XCTAssertEqual(s.newCleanersNotice, [.xcode, .homebrew, .docker, .trash])
+        XCTAssertEqual(s.newCleanersNotice, [.xcode, .homebrew, .docker, .trash, .systemLeftovers])
         // A fresh install (no history) keeps the new-install defaults.
         let fresh = Coordinator.migrated(Settings(), store: MemorySettingsStore(), hasHistory: false)
         XCTAssertEqual(fresh, Settings())

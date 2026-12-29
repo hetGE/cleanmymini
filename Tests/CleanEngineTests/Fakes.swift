@@ -62,6 +62,7 @@ final class FakeRunner: CleanerRunning, @unchecked Sendable {
     static let originalWorld: [CleanerID: String] = [
         .mole: "Mole is not installed", .xcode: "Xcode is not installed", .homebrew: "Homebrew is not installed",
         .docker: "Docker Desktop is not installed", .trash: "not used by these tests",
+        .systemLeftovers: "not used by these tests",
     ]
     let disk: FakeDisk
     /// Called on the main actor while the cleaner "runs".

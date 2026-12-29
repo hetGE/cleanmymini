@@ -879,6 +879,7 @@ public final class Coordinator: AppActions {
     /// The new tools' estimates ask the tool itself (brew cleanup --dry-run, xcrun simctl list, docker system df).
     public static let estimateMinIntervalPerCleaner: [CleanerID: Double] = [
         .mole: 30 * 60, .homebrew: 30 * 60, .xcode: 10 * 60, .docker: 10 * 60, .trash: 10 * 60,
+        .systemLeftovers: 10 * 60,
     ]
     /// A custom folder is walked to measure it (sizes and dates of everything inside).
     public static let customEstimateInterval: Double = 10 * 60
@@ -957,6 +958,11 @@ public final class Coordinator: AppActions {
             for c in Set(state.settings.customCleaners.map(\.id)) {
                 if s.custom(c) != state.settings.custom(c) { state.estimates[c] = nil; lastEstimated[c] = nil }
             }
+        }
+        // A changed age or log archive switch changes what System leftovers would remove.
+        if s.systemLeftoversStaleDays != state.settings.systemLeftoversStaleDays
+            || s.systemLeftoversIncludeLogStore != state.settings.systemLeftoversIncludeLogStore {
+            lastEstimated[.systemLeftovers] = nil
         }
         state.settings = s
         updateScheduleNext()

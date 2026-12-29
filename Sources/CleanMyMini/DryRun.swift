@@ -44,6 +44,9 @@ struct DryRunRunner: CleanerRunning {
     static let holdSeconds: Double = 60
     /// `--simulate-estimates`: fixed estimates (bytes) for these cleaners.
     var estimates: [CleanerID: Int64] = [:]
+    /// `--preview-real systemLeftovers`: that cleaner's Preview is the real, read-only listing
+    /// (`ScriptRunner.preview` → `UserTempSweep.scan` and the helper's dryRun; never `remove`).
+    var realPreview: Set<CleanerID> = []
     /// `--detect`: detection is faked, so the real runner is not asked whether Mole is installed.
     var fakeDetection = false
     /// Whether Mole counts as installed in this dry run (it takes the piles it also removes).
@@ -133,6 +136,7 @@ struct DryRunRunner: CleanerRunning {
     static let previewCannedBytes: [CleanerID: Int64] = [
         .powerlog: 2_040_109_465, .appleAI: 4_939_212_390, .pnpm: 3_758_096_384, .orbstack: 7_194_070_221, .mole: moleCannedBytes,
         .xcode: 9_448_928_051, .homebrew: 1_288_490_188, .docker: 4_724_464_025, .trash: 1_503_238_553,
+        .systemLeftovers: 4_210_000_000,
     ]
 
     /// The preview never touches the system in dry run: canned listings shaped like the real ones,
@@ -142,6 +146,10 @@ struct DryRunRunner: CleanerRunning {
         if leftToMole(cleaner, settings) {
             onOutput(ScriptRunner.moleHandlesLineForDryRun(cleaner, settings: settings))
             return PreviewResult(cleaner: cleaner, outcome: .success, bytes: 0, seconds: Date().timeIntervalSince(start), leftToMole: true)
+        }
+        if realPreview.contains(cleaner) {
+            onOutput("[dry run] real read-only listing (--preview-real)")
+            return await real.preview(cleaner, settings: settings, onOutput: onOutput)
         }
         let custom = settings.custom(cleaner)
         let bytes = estimates[cleaner] ?? Self.previewCannedBytes[cleaner] ?? (custom != nil ? Self.customCannedBytes : 0)
@@ -295,6 +303,20 @@ struct DryRunRunner: CleanerRunning {
                     "Would remove 12 items, oldest first:",
                     "     1.1 GB  trashed 2026-10-02  Old project.zip", "   220.4 MB  trashed 2026-11-14  Screen Recording.mov",
                     "Kept: 4 newer items (310 MB).", "Would free: about \(size(bytes)) (\(kb) KB)"]
+        case .systemLeftovers:
+            let days = settings.systemLeftoversStaleDays
+            return ["==> System leftovers: items neither changed nor created in the last \(days == 1 ? "1 day" : "\(days) days") (list only) [dry run: canned]",
+                    "Finder’s temporary copies: 3 items, \(size(bytes * 7 / 10)); kept 2: 1 in use, 1 not stale yet.",
+                    "     2.9 GB  NSIRD_Finder_4kQmZt", "   640.0 MB  NSIRD_Finder_b81TfQ", "    88.0 MB  NSIRD_screencaptureui_Xc2p1a",
+                    "Your temporary folder: 14 items, \(size(bytes * 2 / 10)); kept 31: 12 in use, 8 belongs to a running app, 6 lock file or socket, 5 not stale yet.",
+                    "   410.0 MB  playwright-transform-cache-501", "   120.0 MB  three-paths-8C8AWy",
+                    "Deleted simulators’ temporary folders: 2 items, 24 MB.",
+                    "System folders (root helper, list only):",
+                    "  Diagnostic reports (/Library/Logs/DiagnosticReports): 38 files, 52 MB; 9 not stale yet.",
+                    "  System logs (/private/var/log): 11 files, 18 MB; 4 not stale yet.",
+                    "  Temporary system cache files (/Library/Caches): 0 files, 0 MB.",
+                    "  Core dumps (/cores): not on this Mac.",
+                    "Would free: about \(size(bytes)) (\(kb) KB)"]
         default:
             return ["[dry run] no canned listing for \(cleaner.rawValue)", "Would free: about 0 MB (0 KB)"]
         }
@@ -422,6 +444,11 @@ struct DryRunRunner: CleanerRunning {
             l = ["==> clean_docker.sh --yes", "==> docker system prune -af (unused images, stopped containers, unused networks, build cache)",
                  "[dry run] would remove 6 images (3.1 GB)", "==> docker builder prune -af", "[dry run] would remove build cache (1.6 GB)",
                  "Volumes were kept."]
+        case .systemLeftovers:
+            l = ["==> System leftovers: removing stale items",
+                 "[dry run] Finder’s temporary copies: would remove 3 items (3.6 GB); 1 in use, kept",
+                 "[dry run] Your temporary folder: would remove 14 items (530 MB); 12 in use, 6 lock file or socket, kept",
+                 "[dry run] System folders: would remove 49 files (70 MB)"]
         case .trash:
             l = ["==> Trash: removing items trashed more than \(settings.trashMinAgeDays) days ago",
                  "[dry run] would remove Old project.zip (1.1 GB)", "[dry run] would remove Screen Recording.mov (220 MB)",

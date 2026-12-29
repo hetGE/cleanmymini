@@ -293,7 +293,8 @@ final class ReleaseNotesTests: XCTestCase {
         XCTAssertFalse(ReleaseNotes.items(entry.body).isEmpty)
     }
 
-    /// The bundled CHANGELOG is the first public release's: one 1.0.0 entry, nothing before it.
+    /// The bundled CHANGELOG starts at the first public release: its last entry is 1.0.0, nothing
+    /// before it, and every later entry (1.1 on) is newest first.
     func testTheRepositoryChangelogIsTheFirstPublicRelease() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let text = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
@@ -303,7 +304,10 @@ final class ReleaseNotesTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(items.count, 3)
         XCTAssertFalse(items.contains { $0.hasPrefix("**") || $0.hasPrefix("#") }, "only bullets: \(items)")
         let headings = text.components(separatedBy: "\n").filter { $0.hasPrefix("## ") }
-        XCTAssertEqual(headings.count, 1, "\(headings)")
+        XCTAssertTrue(headings.last?.hasPrefix("## 1.0.0 ") == true, "\(headings)")
+        let versions = headings.compactMap { $0.dropFirst(3).split(separator: " ").first.flatMap { SemanticVersion(String($0)) } }
+        XCTAssertEqual(versions.count, headings.count, "\(headings)")
+        XCTAssertEqual(versions, versions.sorted(by: >), "newest first")
         for word in ["0.9", "0.8", "private", "until the releases are public", "rehearsal"] {
             XCTAssertFalse(text.lowercased().contains(word), word)
         }

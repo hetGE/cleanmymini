@@ -2,8 +2,8 @@
 
 A macOS menu bar app (no Dock icon by default; see Settings > General > Show app in) that watches free disk space. When free space stays
 under the threshold (5 GB by default) for two readings, it runs its cleaners in order:
-power log, Apple AI data, Xcode, Homebrew, pnpm store, OrbStack, Docker Desktop, Trash, the user's own
-cleaners, and last Mole (each only when its tool is installed; the Trash is opt-in). If a cleaner looks busy (running
+power log, Apple AI data, System leftovers (1.1), Xcode, Homebrew, pnpm store, OrbStack, Docker Desktop,
+Trash, the user's own cleaners, and last Mole (each only when its tool is installed; the Trash is opt-in). If a cleaner looks busy (running
 containers or a docker command for OrbStack and Docker Desktop, a pnpm install, a brew command, an
 Xcode or Swift build for Xcode, or for Mole any build: xcodebuild, swift-build, cargo, a
 pnpm/npm/yarn install or build, a Next/Vite dev server…, possibly started by an agent), it asks first
@@ -430,12 +430,14 @@ A preview is kept in memory only: never in the history, never replacing a cleane
 | Homebrew | `clean_brew.sh --dry-run` (`brew cleanup --prune=all --dry-run`) | about |
 | Docker Desktop | `clean_docker.sh [--skip build-cache] --dry-run` (`docker system df` at Docker Desktop's socket, only while it runs) | about |
 | Trash | the Trash step's listing (oldest first, with dates and sizes) | about |
+| System leftovers | `UserTempSweep.scan` (read-only) per user place, plus the root helper's `cleanSystemLeftovers(dryRun: true)` per system folder | about |
 | Your folder cleaners | the sweeper's listing (largest first), after the rules | about |
 | Your commands | the command, "cannot be previewed"; or the user's preview command | unknown (or that command's `Would free:`) |
 
 The scripts' `--dry-run` never starts, stops or quits anything and runs while a tool is busy (the busy
 reason is noted in the log). Each ends with one line `Would free: about|at least|up to <size> (<n> KB)`,
-which the app parses. The root helper's verbs and allow-list are unchanged (protocol version 3).
+which the app parses. 1.1 added the root helper's `cleanSystemLeftovers` verb (protocol version 4);
+its paths are compiled into the helper, like the others.
 
 First clean: `Settings.cleaningReviewed` is false on a new install. Until a preview has finished (with
 at least one cleaner) or the user clicks Allow now (Settings › Automatic Cleaning), "Clean all now",
@@ -557,6 +559,113 @@ header hidden from accessibility still makes the row, and 19 pt tall; dropping t
 lose the gaps between groups), fixed text sizes, the untested Intel slice and other Macs, Mole's
 rules mirrored from 1.78, and everything that needs the repository to be public.
 
+### System leftovers (1.1)
+
+Stale temporary, diagnostic, log and cache items (`CleanerID.systemLeftovers`, kind
+`.systemLeftovers`, group System, after Apple AI). On for new installs; an install from 1.0 or earlier
+gets it off and announced ("New: System leftovers cleaner…"), as 0.4's cleaners were. Its logic is the
+`CleanSweep` library (Foundation and Darwin only), which both the app and the root helper link, so the
+tests (`CleanSweepTests`) run every rule as the user against fixture folders.
+
+**Stale.** `Settings.systemLeftoversStaleDays` is 1, 7 (default) or 30 (Settings › Cleaner Options;
+any other stored value reads as 7). An item is stale only when its modification time, birth time AND
+status change time (ctime) are all older (`StaleRule`; never the access time). The ctime is what keeps
+a fresh copy with old dates (tar, unzip, `cp -p`, ditto, `rsync -t`; APFS moves the birth time back with
+an older modification time) from counting as stale. A folder goes as a whole only when every entry in
+it is stale (newest time in the tree). If a top-level entry of a place changed (ctime) more than a day
+after "now", the clock went back: nothing is listed or removed and the log says "This Mac's clock looks
+wrong" (`ClockCheck`; there is no reliable build date to compare with, so that half is not done). Everything works
+from folders opened component by component with `O_NOFOLLOW` (`SafeFS.openDirectory`: a link anywhere
+in a base path refuses the place), entries are looked at with `fstatat(AT_SYMLINK_NOFOLLOW)`, other
+volumes (`st_dev`) are never entered, and each place has a time budget (preview 10 s, estimate 8 s, run
+20 s for the user places; helper 4 s per folder in a dry run, 20 s in a run).
+
+**User part** (`UserTempSweep`, in the app, as the user; the base folders must be owned as expected):
+U1 `<temp>/TemporaryItems/NSIRD_*` folders, whole; U2 other top-level entries of `<temp>` (the
+`DARWIN_USER_TEMP_DIR`, never `C`/`X`, `/private/tmp` or `~/Library`), except links, sockets, FIFOs,
+device nodes, lock files (`*.lock`, `.lock`, `*.lck`, `*.pid`), folders holding a socket or FIFO,
+SQLite files and their side files (`*-wal`, `*-shm`, `*-journal`, the database next to one, `*.sqlite`,
+`*.db`), names starting with `com.apple.`, names containing a running process's executable name or an
+app's bundle identifier (names under four letters only as a whole word), the app's own folders, and
+anything not the user's; U3 `/private/var/tmp/com.apple.CoreSimulator.SimDevice.<UUID>` folders of the
+user whose UUID no device set knows (`simctl list devices -j` from Xcode's own `simctl`, never `xcrun`,
+plus the folders of the default, XCTest and Previews device sets; skipped when `simctl` is missing; a
+dead simulator's folder always holds its `syslogsock`, so sockets inside are allowed there only).
+Anything a process has open is skipped: one `lsof -n -P -w -F pn` pass with `LANG=C` (`OpenFiles.lsof`;
+it also sees memory-mapped files and working folders; about 0.2 s here), filtered to the two folders.
+lsof escapes names (`\xNN` for non-ASCII bytes, `\n`, `\t`, `\\`, `^X`); `OpenFiles.decode` undoes them and
+drops only an exact trailing " (deleted)". When an open path cannot be read back for sure (an unknown
+escape, a `^` that may be literal, bytes that are not UTF-8) or does not map exactly onto an entry of
+its folder, every entry whose name has non-ASCII or control characters, `\`, `^` or " (" is kept
+("could not check whether it is in use"). `-F n0` was tried: it changes the field ends, not the
+escaping, so it does not help. If that check
+fails or times out (15 s), the user part removes nothing and the log says "could not check what is in
+use". `scan` only reads; `remove` deletes fd-relative. Right before the first unlink of a folder the whole
+tree is walked again (same device and inode, fully readable, no sockets or FIFOs, every entry still
+stale); otherwise nothing in it is touched. Removal does not start unless the time left covers the
+tree (2 ms per entry, at least 1 s). Should something still stop it halfway (an entry turning fresh
+after that re-check, an error, the time limit), the log says "partly removed" and counts what went.
+The folder is not renamed to a private name first: a stop halfway would then leave a remnant under a
+name the user never chose. Files with other hard links free nothing and are counted as 0 bytes.
+
+**Root part** (`SystemSweep`, called by the helper's `cleanSystemLeftovers(staleDays:includeLogStore:dryRun:)`;
+the helper refuses any age but 1, 7 or 30 with exit code 2 and supplies the root `/` itself). Only
+regular files with one link (a hard-linked file is kept), never folders; never `*.plist`, `*.sqlite*`,
+`*.db` (also `*.db.*`), `*-wal`, `*-shm`, `*-journal` or `logd*`. Names compare case-insensitively. Base folders must not be links and must be owned by a system account (uid < 500):
+
+| Place | Files | Depth |
+|---|---|---|
+| `/Library/Logs/DiagnosticReports` | any | 2 |
+| `/Library/Logs` (not DiagnosticReports) | `*.log`, `*.log.<n>`, `*.log.gz`, `*.<n>.gz`, `*.<n>.bz2`; never `install.log*`, `wtmp*`, `utmpx*`, `lastlog*` | 3 |
+| `/private/var/log` | the same and `*.asl`, `*.asl.gz` | 3 |
+| `/Library/Caches` | `*.cache`, `*.tmp`, `*.log` | 5 |
+| `/private/var/db/reportmemoryexception/MemoryLimitViolations` | any, at least 30 days old | 2 |
+| `/cores` | `core.*` | 1 |
+| `/private/var/db/diagnostics/{Special,Signpost,HighVolume}`, only with "Also trim the system log archives" | `*.tracev3` | 1 |
+
+Never `Persist`, `timesync` or `/private/var/db/uuidtext`. The reply is a JSON `SystemSweepReport`: per
+folder files and bytes, kept (not stale), skipped (links, special files, other volumes), denied
+(EACCES), protected (EPERM, SIP, read-only, locked: counted per reason, never an error, not in the
+figure; a dry run as root asks `access(W_OK)` of each folder) and whether the budget ran out. Without
+the helper the user part still runs and the log says "System folders: need the root helper". The
+Cleaning log has one line per place.
+
+**Mole.** Mole's own system section runs only when a sudo session happens to be cached (the app runs it
+without a terminal), so there is no hand-over: the two never own the same pile in practice.
+
+**Updating from 1.0.0.** The helper's protocol is 4. After the bundle swap the old daemon notices its
+binary changed and exits within 5 s, and launchd starts the new one at the same path on the next
+request. If an old one still answers, it says "3": `XPCRootClient.status` reports it unreachable,
+`SystemPermissionChecker` marks it "older version", and `PermissionCenter.publish` re-registers it once
+(also when it does not answer at all on the first launch of the new version, `recheckAfterUpdate`).
+
+### Apple AI model bundles and SIP (1.1)
+
+With System Integrity Protection on, `/System/Library/AssetsV2` carries the `restricted` flag and even
+root gets EPERM. `ProtectionReason.decide` (CleanSweep; tested in both states) names the reason:
+SIP (restricted and SIP on), a secure model image, a read-only file system, a lock flag, or another
+refusal. The helper lists protected bundles as one line per reason with a count and caps per-path lines
+at 40; its summary names the real reasons ("99 left alone: 95 protected by System Integrity Protection,
+4 secure model images mounted read-only by macOS."). The app asks `SystemIntegrity.modelBundlesRemovable()`
+first (`csr_check(CSR_ALLOW_UNRESTRICTED_FS)`, falling back to `csrutil status`, plus the restricted flag
+of AssetsV2): when they are protected, the estimate, preview, welcome figure and minimums leave them out
+without asking the helper, a clean says so in one line, and Settings › Apple AI Data shows a note. The
+power log step treats EPERM the same way ("Left alone: … protected by macOS"), never as an error.
+
+### The Dock icon while a window is open (1.1)
+
+While the welcome, Settings or the Cleaning log is open, the app is in the Dock even in "Menu bar only"
+(`DockDecision`, pure, `DockDecisionTests`), so the user can always get back to the window; when the
+last of them closes (`AppWindows.windowWillClose`, decided on the next turn so one window closing while
+another opens does not flicker), the chosen visibility applies again. Nothing is re-fronted then.
+
+### Test hygiene (1.1)
+
+`Fixtures.tempDir` (CleanUpdateTests) and `makeTempDir` (CleanRunnerTests) register each folder with a
+test observer (`TempFolders`) that removes it when the test ends (permissions restored first);
+`CleanSweepTests` fixtures use `addTeardownBlock`. A full `swift test` leaves no `CleanUpdateTests-*`,
+`CleanRunnerTests-*` or `CleanSweepTests-*` folder behind.
+
 ### Status for checking an install
 
 `CleanMyMini.app/Contents/MacOS/CleanMyMini --print-status` prints a report and exits, before any window,
@@ -625,7 +734,9 @@ in a sandbox (temporary HOME, fake `orbctl`/`docker`/`pnpm` that answer only rea
 `CLEANMYMINI_REAL_PREVIEW=1 swift test --filter RealPreviewTests` runs the real previews of pnpm,
 OrbStack (both modes) and Mole on this Mac; they only read. `--filter RealNewPreviewTests` does the
 same for Xcode, Homebrew, Docker Desktop and the Trash (with Mole treated as off, so every pile is
-listed). The new scripts' destructive paths are tested only in a sandbox (`NewEmbeddedScriptTests`):
+listed). `CLEANMYMINI_REAL_SCAN=<report file> swift test --filter RealTempScanTests` lists what System
+leftovers' user part would remove from this Mac's temporary folder at 1, 7 and 30 days (`scan` only).
+The new scripts' destructive paths are tested only in a sandbox (`NewEmbeddedScriptTests`):
 a temporary HOME with fake `xcrun`, `brew`, `docker` and `pgrep` that record every call that would
 change something.
 
@@ -872,6 +983,8 @@ whatever is behind it). Two dry-run-only flags exist for it:
 | Flag | Effect |
 |---|---|
 | `--simulate-estimates powerlog=1.5,appleAI=2.3,xcode=9.4,pnpm=3.8,orbstack=7.2` | Dry run only: these cleaners show that estimate (GB, decimal) instead of measuring this Mac; with `--simulate-free-gb` the free space rises by it after the step. |
+| `--preview-real systemLeftovers` | Dry run only (1.1): that cleaner's Preview is its real, read-only listing (`ScriptRunner.preview` → `UserTempSweep.scan`, and the root helper's dry run when it is enabled) instead of canned lines. Only System leftovers accepts it. |
+| `--apple-ai-protected` | Dry run only (1.1): act as on a Mac whose System Integrity Protection guards Apple AI's model bundles (the note in Settings › Apple AI Data). The runner still asks this Mac. |
 | `--dry-run-hold appleAI` | Dry run only: that cleaner pauses 60 s after its first output line (a step in progress). |
 
 `--appearance` also sets the popover's appearance (NSPopover otherwise follows the menu bar), and

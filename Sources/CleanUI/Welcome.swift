@@ -561,7 +561,7 @@ extension Texts {
 
     public static let welcomePermissionsTitle = "Permissions"
     public static let welcomePermissionsText =
-        "The root helper cleans the power log and AI model bundles; Full Disk Access lets it reach them. Choose Later to skip any of these: they stay in Settings › Permissions."
+        "The root helper cleans the power log, AI model bundles and old system logs; Full Disk Access lets it reach them. Choose Later to skip any of these: they stay in Settings › Permissions."
 
     public static let welcomePreviewTitle = "What could you free?"
     public static let welcomePreviewText = "A preview of every cleaner that is on. It only looks."

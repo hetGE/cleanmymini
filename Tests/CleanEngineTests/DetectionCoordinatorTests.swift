@@ -36,7 +36,7 @@ final class DetectionCoordinatorTests: XCTestCase {
         XCTAssertEqual(state.unavailable, [.pnpm: "pnpm is not installed", .orbstack: "OrbStack is not installed",
                                            .mole: "Mole is not installed", .xcode: "Xcode is not installed",
                                            .homebrew: "Homebrew is not installed", .docker: "Docker Desktop is not installed"])
-        XCTAssertEqual(Set(runner.estimateCalls.value), [.powerlog, .appleAI], "unavailable cleaners are never estimated")
+        XCTAssertEqual(Set(runner.estimateCalls.value), [.powerlog, .appleAI, .systemLeftovers], "unavailable cleaners are never estimated")
     }
 
     func testInstalledToolsKeepTheirCleaners() async {
@@ -59,8 +59,8 @@ final class DetectionCoordinatorTests: XCTestCase {
         let (c, state, runner) = makeCoordinator(Detected())
         c.preview(nil)
         await c.waitForActions()
-        XCTAssertEqual(state.preview?.cleaners, [.powerlog, .appleAI])
-        XCTAssertEqual(runner.previewCalls.value, [.powerlog, .appleAI])
+        XCTAssertEqual(state.preview?.cleaners, [.powerlog, .appleAI, .systemLeftovers])
+        XCTAssertEqual(runner.previewCalls.value, [.powerlog, .appleAI, .systemLeftovers])
     }
 }
 

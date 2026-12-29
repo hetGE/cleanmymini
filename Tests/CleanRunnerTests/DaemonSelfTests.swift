@@ -149,7 +149,7 @@ final class DaemonSelfTests: XCTestCase {
         // Only the power log database's own paths count; a same-named file in /tmp, or launchd, never.
         XCTAssertTrue(lines.contains("HOLDERS 121,122"), "\(lines)")
         XCTAssertTrue(lines.contains(
-            "SUMMARY Removed 14 bundles (585.4 MB). 4 left alone: protected by macOS (Read-only file system)."), "\(lines)")
+            "SUMMARY Removed 14 bundles (585.4 MB). 4 left alone: 3 protected by System Integrity Protection, 1 secure model images mounted read-only by macOS."), "\(lines)")
     }
 
     func testPowerlogRegularFileThreshold() async throws {

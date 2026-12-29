@@ -41,8 +41,8 @@ enum SelfTest {
         }
         let lsof = "p120\nn/tmp/CurrentBackgroundProcessingDB.BGSQL\np121\nn\(PathRules.powerlogDB)\np122\nn/var/db/powerlog/Library/PerfPowerTelemetry/BackgroundProcessing/CurrentBackgroundProcessingDB.BGSQL-wal\np1\nn\(PathRules.powerlogDB)\n"
         print("HOLDERS " + PathRules.powerlogHolders(lsofFields: lsof, ownPID: 999).sorted().map(String.init).joined(separator: ","))
-        print("SUMMARY " + AppleAIAssetsTask.summary(removedCount: 14, removedBytes: 585_441_280, protectedCount: 4,
-                                                    protectedReasons: ["Read-only file system"], failedCount: 0, failedReasons: []))
+        print("SUMMARY " + AppleAIAssetsTask.summary(removedCount: 14, removedBytes: 585_441_280,
+                                                    protected: [.sip: 3, .secureImage: 1], failedCount: 0, failedReasons: []))
         let reply = AppleAIAssetsTask.run(dryRun: true, root: root)
         print("ASSETS_EXIT \(reply.exitCode)")
         print("ASSETS_BYTES \(reply.bytes)")

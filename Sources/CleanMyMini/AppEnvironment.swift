@@ -7,6 +7,7 @@ import CleanCore
 import CleanControl
 import CleanEngine
 import CleanRunner
+import CleanSweep
 import CleanUI
 
 /// Current threshold, readable from any thread (the notifier's wording).
@@ -144,6 +145,9 @@ final class AppEnvironment {
             ? FakeBusyProbe(busy: options.probeBusy, processNames: options.probeProcesses)
             : SystemActivityProbe()
 
+        // Apple AI's model bundles on a Mac whose System Integrity Protection guards them (1.1).
+        state.appleAIBundlesProtected = !SystemIntegrity.modelBundlesRemovable() || (dryRun && options.appleAIProtected)
+
         // Runner
         let scripts = Bundle.main.resourceURL!.appendingPathComponent("scripts", isDirectory: true)
         let realRunner = ScriptRunner(scriptsDirectory: scripts, rootClient: XPCRootClient())
@@ -151,7 +155,7 @@ final class AppEnvironment {
             ? DryRunRunner(real: realRunner, disk: simulated, currentEstimate: { state.estimates[$0] },
                            fastLines: options.dryRunLogLines, failing: options.dryRunFail,
                            unavailable: options.dryRunUnavailable, hold: options.dryRunHold, estimates: options.simulatedEstimates,
-                           fakeDetection: options.detect != nil,
+                           realPreview: options.previewReal, fakeDetection: options.detect != nil,
                            moleInstalled: !options.dryRunUnavailable.contains(.mole)
                                && (options.detect.map { $0.contains(.mole) } ?? (realRunner.moleExecutable() != nil)))
             : realRunner

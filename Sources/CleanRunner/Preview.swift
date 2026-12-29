@@ -17,7 +17,7 @@ extension ScriptRunner {
         case .script:
             guard let run = userScriptArguments(cleaner, settings: settings, moleActive: moleActive) else { return nil }
             return run.filter { $0 != "--yes" && $0 != "--force" } + ["--dry-run"]
-        case .rootHelper, .mole, .trash, .customFolder, .customCommand:
+        case .rootHelper, .mole, .trash, .systemLeftovers, .customFolder, .customCommand:
             return nil
         }
     }
@@ -61,6 +61,8 @@ extension ScriptRunner {
                     result = await previewMole(settings: settings, onOutput: onOutput)
                 case .trash:
                     result = previewTrash(settings: settings, onOutput: onOutput)
+                case .systemLeftovers:
+                    result = await previewSystemLeftovers(settings: settings, onOutput: onOutput)
                 case .customFolder, .customCommand:
                     if let custom = settings.custom(cleaner) {
                         result = kind == .customFolder
@@ -121,6 +123,11 @@ extension ScriptRunner {
         let user = await previewUserScript(.appleAI, settings: settings, timeout: configuration.previewTimeout, onOutput: onOutput)
         guard settings.appleAIIncludeModelBundles else {
             onOutput("System model bundles are kept: their setting is off (Settings › Apple AI Data).")
+            return user
+        }
+        guard configuration.modelBundlesRemovable() else {
+            onOutput("")
+            onOutput(Self.bundlesProtectedLine)
             return user
         }
         onOutput("")
@@ -257,6 +264,8 @@ extension ScriptRunner {
             }
             return CleanerScript(cleaner: cleaner, summary: summary,
                                  command: "\(name) \(args.joined(separator: " "))", fileName: name, text: text(name))
+        case .systemLeftovers:
+            return systemLeftoversScript(settings)
         case .trash:
             let days = settings.trashMinAgeDays
             let lines = [

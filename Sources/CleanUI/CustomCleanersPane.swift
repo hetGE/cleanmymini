@@ -667,7 +667,21 @@ struct CleanerOptionsPane: View {
             } header: {
                 Text("Developer tools")
             } footer: {
-                FormFooter("Each option changes the tool’s own command; Script… in Developer Tools shows it. Mole’s options are under Mole.")
+                FormFooter("Each option changes the tool’s own command (Script… shows it). Mole’s are under Mole.")
+            }
+            Section {
+                optionRow(.leftoversStaleAfter, tool: .systemLeftovers) {
+                    Picker(SettingsCatalog[.leftoversStaleAfter].title,
+                           selection: settingBinding(state, actions, \.systemLeftoversStaleDays)) {
+                        ForEach(Settings.allowedStaleDays, id: \.self) { Text(Texts.staleAfterTitle($0)).tag($0) }
+                    }
+                }
+                optionRow(.leftoversLogStore, tool: .systemLeftovers) {
+                    Toggle(SettingsCatalog[.leftoversLogStore].title, isOn: settingBinding(state, actions, \.systemLeftoversIncludeLogStore))
+                        .toggleStyle(.switch)
+                }
+            } header: {
+                Text("System leftovers")
             }
             Section {
                 SettingRow(.minimums) {

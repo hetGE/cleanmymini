@@ -27,6 +27,10 @@ final class FakeRootClient: RootClient, @unchecked Sendable {
     }
     func checkAccess() async -> Result<RootAccess, RootClientError> { record("checkAccess"); return accessReply }
     func daemonVersion() async -> Result<String, RootClientError> { record("version"); return versionReply }
+    var leftoversReply: Result<RootReply, RootClientError> = .success(RootReply(exitCode: 0, output: "{}", bytes: 0))
+    func cleanSystemLeftovers(staleDays: Int, includeLogStore: Bool, dryRun: Bool) async -> Result<RootReply, RootClientError> {
+        record("leftovers days=\(staleDays) logStore=\(includeLogStore) dryRun=\(dryRun)"); return leftoversReply
+    }
 }
 
 final class Collector: @unchecked Sendable {
@@ -37,9 +41,44 @@ final class Collector: @unchecked Sendable {
     var timed: [(Date, String)] { lock.lock(); defer { lock.unlock() }; return items }
 }
 
+/// Removes the folders `makeTempDir` made when the test that made them ends (1.1).
+final class TempFolders: NSObject, XCTestObservation, @unchecked Sendable {
+    static let shared = TempFolders()
+    private let lock = NSLock()
+    private var folders: [URL] = []
+    private var registered = false
+
+    func track(_ url: URL) {
+        lock.lock()
+        folders.append(url)
+        let register = !registered
+        registered = true
+        lock.unlock()
+        guard register else { return }
+        if Thread.isMainThread { XCTestObservationCenter.shared.addTestObserver(self) }
+        else { DispatchQueue.main.sync { XCTestObservationCenter.shared.addTestObserver(self) } }
+    }
+
+    func testCaseDidFinish(_ testCase: XCTestCase) { removeAll() }
+    func testBundleDidFinish(_ testBundle: Bundle) { removeAll() }
+
+    func removeAll() {
+        lock.lock(); let list = folders; folders = []; lock.unlock()
+        let fm = FileManager.default
+        for url in list where (try? fm.removeItem(at: url)) == nil && fm.fileExists(atPath: url.path) {
+            chmod(url.path, 0o755)
+            if let e = fm.enumerator(atPath: url.path) {
+                for case let rel as String in e { chmod(url.appendingPathComponent(rel).path, 0o755) }
+            }
+            try? fm.removeItem(at: url)
+        }
+    }
+}
+
 func makeTempDir() throws -> URL {
     let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("CleanRunnerTests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    TempFolders.shared.track(base)
     // Resolve /var -> /private/var so "redirected path" checks see real paths.
     return URL(fileURLWithPath: realpath(base.path, nil).map { p in defer { free(p) }; return String(cString: p) }!)
 }

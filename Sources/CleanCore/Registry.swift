@@ -32,6 +32,9 @@ public enum CleanerKind: Equatable, Sendable {
     case script(String)
     /// Built into the app, run as the user (the Trash).
     case trash
+    /// Built into the app (the user's temporary folder, as the user) plus the root helper's
+    /// fixed system folders (System leftovers, 1.1).
+    case systemLeftovers
     /// The third-party Mole CLI.
     case mole
     /// A user-defined "Empty a folder" cleaner, run natively in the app as the user.
@@ -150,7 +153,7 @@ public struct CleanerDescriptor: Sendable, Identifiable {
     public var scriptName: String? {
         switch kind {
         case .script(let s), .scriptAndRootHelper(let s): s
-        case .rootHelper, .trash, .mole, .customFolder, .customCommand: nil
+        case .rootHelper, .trash, .systemLeftovers, .mole, .customFolder, .customCommand: nil
         }
     }
 
@@ -193,6 +196,18 @@ public enum CleanerRegistry {
                                 claims: ["~/Library/Caches/com.apple.siri.*", "~/Library/Biome"]),
                     CleanerPile("bundles", "Model bundles", claims: ["/System/Library/AssetsV2"])],
             onForExistingInstalls: true),
+        CleanerDescriptor(
+            id: .systemLeftovers, title: "System leftovers",
+            subtitle: "Stale temporary, diagnostic, log and cache items",
+            symbol: "archivebox", group: .system, runsAsRoot: true, kind: .systemLeftovers,
+            piles: [
+                CleanerPile("user-temp", "Stale items in your temporary folder",
+                            claims: ["$TMPDIR (stale items)", "/private/var/tmp/com.apple.CoreSimulator.SimDevice.*"]),
+                CleanerPile("system", "Stale system logs, reports and cache files",
+                            claims: ["/Library/Logs", "/private/var/log", "/Library/Caches (*.cache, *.tmp, *.log)",
+                                     "/private/var/db/reportmemoryexception",
+                                     "/cores", "/private/var/db/diagnostics (Special, Signpost, HighVolume)"]),
+            ]),
         CleanerDescriptor(
             id: .xcode, title: "Xcode", subtitle: "Derived data, old simulators and device support",
             symbol: "hammer", group: .developer, requiredTool: .xcode, kind: .script("clean_xcode.sh"),

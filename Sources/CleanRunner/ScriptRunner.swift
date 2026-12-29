@@ -1,4 +1,5 @@
 import CleanCore
+import CleanSweep
 import Darwin
 import Foundation
 
@@ -20,6 +21,11 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         public var previewTimeout: TimeInterval = 180
         /// The Trash cleaner's folder. nil = `~/.Trash` of `homeDirectory`.
         public var trashDirectory: String? = nil
+        /// System leftovers' user part (tests inject fixture folders). nil = this Mac's.
+        public var userTempEnvironment: UserTempSweep.Environment? = nil
+        /// Whether Apple AI's system model bundles can be removed on this Mac (false when System
+        /// Integrity Protection guards them). Asked before the helper is; tests inject both states.
+        public var modelBundlesRemovable: @Sendable () -> Bool = { SystemIntegrity.modelBundlesRemovable() }
         public init() {}
     }
 
@@ -92,7 +98,7 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
     static func userScriptArguments(_ cleaner: CleanerID, settings: Settings, moleActive: Bool = false) -> [String]? {
         guard let d = cleaner.descriptor else { return nil }
         switch d.kind {
-        case .rootHelper, .trash, .mole, .customFolder, .customCommand:
+        case .rootHelper, .trash, .systemLeftovers, .mole, .customFolder, .customCommand:
             return nil
         case .scriptAndRootHelper:
             // The model bundles are the root helper's: the user part never lists them (0.9).
@@ -167,6 +173,8 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
             return await runCustomCommand(custom, onOutput: onOutput)
         case .trash:
             return await runTrash(settings: settings, onOutput: onOutput)
+        case .systemLeftovers:
+            return await runSystemLeftovers(settings: settings, onOutput: onOutput)
         case .script:
             return await runUserScript(cleaner, settings: settings, onOutput: onOutput)
         case .scriptAndRootHelper:
@@ -175,6 +183,10 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
             let userPart = await runUserScript(cleaner, settings: settings, onOutput: onOutput)
             if userPart == .failed("script missing") { return userPart }
             guard settings.appleAIIncludeModelBundles else { return userPart }
+            guard configuration.modelBundlesRemovable() else {
+                onOutput(Self.bundlesProtectedLine)
+                return userPart
+            }
             let systemPart: CleanerOutcome
             switch await root.status() {
             case .notRegistered, .requiresApproval:
@@ -210,6 +222,10 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : names[0]
         return "Xcode is open, so Mole skips \(list) in this clean; this step removes \(taken.count == 1 ? "it" : "them") instead and Mole is told to keep \(taken.count == 1 ? "it" : "them") (one owner per pile)."
     }
+
+    /// Apple AI on a Mac whose System Integrity Protection guards the model bundles (1.1).
+    public static let bundlesProtectedLine =
+        "System model bundles: macOS protects them on this Mac (System Integrity Protection), so a clean leaves them alone and they are not counted."
 
     /// The outcome reason of a step that leaves everything to Mole.
     public static let moleHandlesThis = "Mole handles this"
@@ -291,7 +307,7 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
         case .appleAI:
             let user = await duKilobytes(AppleAIUserPaths.collect(home: home).selected, deadline: deadline).map { $0 * 1024 }
             var system: Int64? = nil
-            if settings.appleAIIncludeModelBundles, await root.status() == .enabled,
+            if settings.appleAIIncludeModelBundles, configuration.modelBundlesRemovable(), await root.status() == .enabled,
                case .success(let r) = await root.cleanAppleAIAssets(dryRun: true) {
                 system = r.bytes
             }
@@ -301,6 +317,8 @@ public final class ScriptRunner: CleanerRunning, @unchecked Sendable {
             guard await root.status() == .enabled,
                   case .success(let r) = await root.cleanPowerlog(dryRun: true, force: false) else { return nil }
             return r.bytes
+        case .systemLeftovers:
+            return await estimateSystemLeftovers(settings: settings)
         case .trash:
             return try? TrashSweeper(trash: trashDirectory, minAgeDays: settings.trashMinAgeDays).scan().oldBytes
         default:

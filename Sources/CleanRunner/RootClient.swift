@@ -1,5 +1,6 @@
 import CleanCore
 import CleanRootProtocol
+import CleanSweep
 import Foundation
 import ServiceManagement
 
@@ -45,6 +46,16 @@ public protocol RootClient: Sendable {
     func checkAccess() async -> Result<RootAccess, RootClientError>
     /// The protocol version the running daemon reports.
     func daemonVersion() async -> Result<String, RootClientError>
+    /// System leftovers (1.1): the helper's fixed system folders. `output` is the JSON report
+    /// (`SystemSweepReport`), `bytes` what went (or would go). Only the age, the log store switch
+    /// and dryRun are sent.
+    func cleanSystemLeftovers(staleDays: Int, includeLogStore: Bool, dryRun: Bool) async -> Result<RootReply, RootClientError>
+}
+
+extension RootClient {
+    public func cleanSystemLeftovers(staleDays: Int, includeLogStore: Bool, dryRun: Bool) async -> Result<RootReply, RootClientError> {
+        .failure(.connection("not supported"))
+    }
 }
 
 /// Registers / unregisters the root daemon with launchd through SMAppService.
@@ -99,6 +110,14 @@ public struct XPCRootClient: RootClient {
         await call(timeout: dryRun ? dryRunTimeout : realRunTimeout) { proxy, done in
             proxy.cleanAppleAIAssets(dryRun: dryRun) { code, output, bytes in
                 done(.success(RootReply(exitCode: code, output: output, bytes: bytes)))
+            }
+        }
+    }
+
+    public func cleanSystemLeftovers(staleDays: Int, includeLogStore: Bool, dryRun: Bool) async -> Result<RootReply, RootClientError> {
+        await call(timeout: dryRun ? 60 : realRunTimeout) { proxy, done in
+            proxy.cleanSystemLeftovers(staleDays: staleDays, includeLogStore: includeLogStore, dryRun: dryRun) { code, json in
+                done(.success(RootReply(exitCode: code, output: json, bytes: SystemSweepReport.decode(json)?.bytes ?? 0)))
             }
         }
     }

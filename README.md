@@ -121,12 +121,13 @@ Reduce Motion on, it shows still pictures instead of animations.
 
 ## What it cleans
 
-Cleaners run in this order. Every step except the first two runs as you.
+Cleaners run in this order. Only the root helper parts of the first three run as root; everything else runs as you.
 
 | Step | What is removed | Needs |
 |---|---|---|
 | Power log | macOS power log databases | Root helper |
-| Apple AI data | Apple Intelligence caches and, optionally, downloaded model bundles | Root helper for model bundles |
+| Apple AI data | Apple Intelligence caches and, optionally, downloaded model bundles. The bundles can only be removed where macOS allows it: not on a Mac with System Integrity Protection on (the usual case), where they are left alone and not counted | Root helper for model bundles |
+| System leftovers | Items neither changed nor created in the last 1 day, 1 week (default) or 1 month: Finder's temporary copies and other stale items in your temporary folder (never anything in use, lock files, sockets or databases), temporary folders of deleted simulators; with the root helper also old crash and diagnostic reports, rotated system logs, `*.cache`/`*.tmp`/`*.log` files in `/Library/Caches` and core dumps (never databases or files with other hard links). Optionally old system log archives. Only files, never folders, in system places | Root helper for the system folders |
 | Xcode | Derived data (optionally keeping recent projects'), unavailable simulators, device support except the two newest OS versions (and any used in the last 90 days), simulator caches while no simulator runs. Never archives | Xcode |
 | Homebrew | Old versions and cached downloads (`brew cleanup --prune=all`, or `--prune=N`); installed versions stay | Homebrew |
 | pnpm store | The package store and pnpm's caches (packages download again when needed), or only `pnpm store prune` and the caches | pnpm |
@@ -200,10 +201,12 @@ tools/build-app.sh --install    # builds, signs and copies to /Applications/Clea
 
 ## Permissions
 
-The power log and the Apple AI model bundles belong to the system, so those two steps go through a
-small signed launch daemon (`CleanMyMiniDaemon`) that the app registers with macOS. It accepts
-requests only from this app, only for a fixed list of paths, never runs anything you add, and can be
-turned off in Settings › Permissions. Everything else runs as you. The Trash cleaner needs Full Disk
+The power log, the Apple AI model bundles and the system folders of System leftovers belong to the
+system, so those parts go through a small signed launch daemon (`CleanMyMiniDaemon`) that the app
+registers with macOS. It accepts requests only from this app, only for a fixed list of paths (the app
+sends System leftovers only the age, 1, 7 or 30 days, and the log archive switch), never runs anything
+you add, and can be turned off in Settings › Permissions. Without it, System leftovers still cleans
+your temporary folder and says the system folders need the helper. Everything else runs as you. The Trash cleaner needs Full Disk
 Access for the app, because macOS keeps the Trash private.
 
 ## Your own cleaners
@@ -314,6 +317,13 @@ instead, as do copies outside Applications and development builds.
 - **Mole.** How the app keeps the Trash and your keep list out of Mole's runs mirrors Mole 1.78's
   whitelist rules. A later Mole that reads its whitelist differently could clean something the app
   meant it to keep; Mole's own changelog is worth a look before updating it.
+- **System Integrity Protection.** On a Mac with SIP on (the usual case), macOS does not let anyone,
+  the root helper included, remove Apple AI's system model bundles. They are left alone, reported as
+  protected and not counted. Files macOS protects in the System leftovers folders are counted the
+  same way. Only the user's own Apple AI history and caches are cleaned there.
+- **System leftovers.** It is tested on this Mac's own folders with the user part read-only and the
+  system folders on test copies; the root helper's part has not removed real system files yet. The
+  "in use" check sees only the processes your user can see (`lsof`).
 - **Larger text.** The panel and windows use fixed text sizes: macOS's larger text setting does not
   reach apps like this one. A Settings pane that outgrows its window scrolls instead of being cut off.
 - **VoiceOver** reads an empty row between the groups of the Settings sidebar (a quirk of the macOS

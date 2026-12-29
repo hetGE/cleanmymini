@@ -123,6 +123,19 @@ mini with macOS 27 only.
 | An Intel Mac (the build is universal since 0.9) | 14 | it opens without Rosetta; the root helper registers; Homebrew in `/usr/local`; the Apple AI cleaner shows nothing to do |
 | A second user account on any Mac | any | two users at once: each has its own control socket and settings; the root helper serves the app of either |
 
+1.1 additions, on a Mac with System Integrity Protection ON (this development Mac has it off):
+
+- Apple AI data: Settings › Apple AI Data shows the "macOS protects these on this Mac" note; the
+  preview shows one line for the model bundles and the estimate leaves them out; a real clean's log
+  ends with one line per reason, never one line per bundle.
+- The root helper re-registers by itself after updating from 1.0.0 (protocol 3 → 4): Settings ›
+  Permissions shows the helper as on within a minute, without turning it off and on.
+- System leftovers: a preview lists every system folder with counts (root helper on), the first real
+  clean's log shows what each folder freed and what macOS protected; `log show` and Console still
+  work afterwards; with "Also trim the system log archives" on, only older entries are gone.
+- The Dock icon appears while the welcome, Settings or the Cleaning log is open in Menu bar only
+  mode, and goes when the last of them closes.
+
 On each: `cleanmymini status` before and after, the Cleaning log of every step, VoiceOver through
 the welcome and Settings, and the update offer from the previous version (step 5).
 

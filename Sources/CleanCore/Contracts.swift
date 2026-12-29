@@ -50,6 +50,8 @@ public struct CleanerID: RawRepresentable, Hashable, Codable, Sendable, Identifi
     public static let orbstack = CleanerID("orbstack")
     public static let docker = CleanerID("docker")
     public static let trash = CleanerID("trash")
+    /// 1.1: stale temporary, diagnostic, log and cache items (user part in the app, system part in the root helper).
+    public static let systemLeftovers = CleanerID("systemLeftovers")
     public static let mole = CleanerID("mole")
 
     /// Every registered cleaner, in run order (the registry's order).
@@ -148,6 +150,15 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Ask GitHub once a day whether a newer version is out. On by default.
     public var checkForUpdates: Bool = true
 
+    // 1.1
+    /// System leftovers: an item is stale when it was changed and created more than this many
+    /// days ago. Only 1, 7 or 30 (`allowedStaleDays`); anything else reads as 7.
+    public var systemLeftoversStaleDays: Int = 7
+    /// System leftovers: also remove old archives of the unified log (Special, Signpost,
+    /// HighVolume `.tracev3` files). Off by default.
+    public var systemLeftoversIncludeLogStore: Bool = false
+    public static let allowedStaleDays = [1, 7, 30]
+
     /// Not shown: what this version could not read in the stored blob, written back unchanged on
     /// every save so a later version's settings survive a trip back to this one. Keys this
     /// version does not know, and custom cleaners it cannot read (written after the others).
@@ -161,7 +172,7 @@ public struct Settings: Codable, Equatable, Sendable {
              appleAIIncludeModelBundles, stopAtTargetGB, launchAtLogin, autoCleanEnabled,
              moleLeaveTrash, knownCleaners, cleaningReviewed, trashMinAgeDays, newCleanersNotice,
              customCleaners, minimumBytes, xcodeKeepDerivedDays, brewPruneDays, pnpmKeepStore, moleKeepPaths,
-             schedule, scheduleLastSlot, checkForUpdates
+             schedule, scheduleLastSlot, checkForUpdates, systemLeftoversStaleDays, systemLeftoversIncludeLogStore
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -192,6 +203,8 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(schedule, forKey: .schedule)
         try c.encodeIfPresent(scheduleLastSlot, forKey: .scheduleLastSlot)
         try c.encode(checkForUpdates, forKey: .checkForUpdates)
+        try c.encode(systemLeftoversStaleDays, forKey: .systemLeftoversStaleDays)
+        try c.encode(systemLeftoversIncludeLogStore, forKey: .systemLeftoversIncludeLogStore)
         if !unknownKeys.isEmpty {
             var extra = encoder.container(keyedBy: AnyCodingKey.self)
             for (k, v) in unknownKeys where CodingKeys(stringValue: k) == nil { try extra.encode(v, forKey: AnyCodingKey(k)) }
@@ -246,6 +259,11 @@ public struct Settings: Codable, Equatable, Sendable {
         scheduleLastSlot = try? c.decodeIfPresent(Date.self, forKey: .scheduleLastSlot)
         // 0.8
         checkForUpdates = (try? c.decodeIfPresent(Bool.self, forKey: .checkForUpdates)) ?? d.checkForUpdates
+        // 1.1
+        let stale = (try? c.decodeIfPresent(Int.self, forKey: .systemLeftoversStaleDays)) ?? d.systemLeftoversStaleDays
+        systemLeftoversStaleDays = Self.allowedStaleDays.contains(stale) ? stale : d.systemLeftoversStaleDays
+        systemLeftoversIncludeLogStore = (try? c.decodeIfPresent(Bool.self, forKey: .systemLeftoversIncludeLogStore))
+            ?? d.systemLeftoversIncludeLogStore
         let enabled = try Self.cleanerSet(c, .enabledCleaners) ?? d.enabledCleaners
         // Saved before `knownCleaners` existed: it knew the original four.
         let known = try Self.cleanerSet(c, .knownCleaners) ?? CleanerID.original

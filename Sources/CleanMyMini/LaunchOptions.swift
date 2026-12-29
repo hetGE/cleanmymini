@@ -68,6 +68,12 @@ struct LaunchOptions {
     /// `--dry-run-hold appleAI` (dry run only): that cleaner pauses 60 s after its first output line
     /// (screenshots of a step in progress).
     var dryRunHold: CleanerID? = nil
+    /// `--preview-real systemLeftovers` (dry run only, 1.1): that cleaner's Preview is its real,
+    /// read-only listing instead of canned lines (only System leftovers supports it).
+    var previewReal: Set<CleanerID> = []
+    /// `--apple-ai-protected` (dry run only, 1.1): act as on a Mac whose System Integrity Protection
+    /// guards Apple AI's model bundles (Settings › Apple AI Data shows its note).
+    var appleAIProtected = false
     /// `--cleaners defaults|all|none|xcode,trash,…` (dry run only): the switched-on cleaners the dry
     /// run starts with (kept in the dry-run suite). `defaults` is a new install's set.
     var cleaners: Set<CleanerID>? = nil
@@ -267,6 +273,14 @@ struct LaunchOptions {
         }
         if let raw = Self.value(after: "--open-log", in: arguments) {
             if dryRun { openLog = CleanerID(known: raw) } else { ignored.append("--open-log") }
+        }
+        if arguments.contains("--apple-ai-protected") {
+            if dryRun { appleAIProtected = true } else { ignored.append("--apple-ai-protected") }
+        }
+        if let raw = Self.value(after: "--preview-real", in: arguments) {
+            if dryRun {
+                previewReal = Set(raw.split(separator: ",").compactMap { CleanerID(known: String($0)) }.filter { $0 == .systemLeftovers })
+            } else { ignored.append("--preview-real") }
         }
         if let raw = Self.value(after: "--dry-run-hold", in: arguments) {
             if dryRun { dryRunHold = CleanerID(known: raw) } else { ignored.append("--dry-run-hold") }

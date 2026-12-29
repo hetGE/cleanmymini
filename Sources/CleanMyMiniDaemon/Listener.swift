@@ -56,7 +56,7 @@ final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
     }
 }
 
-/// Vends the two fixed cleaning verbs (one operation at a time) plus read-only checks.
+/// Vends the three fixed cleaning verbs (one operation at a time) plus read-only checks.
 final class RootService: NSObject, CleanRootXPC {
     static let shared = RootService()
     private let queue = DispatchQueue(label: "com.hetge.CleanMyMini.daemon.work")
@@ -76,6 +76,15 @@ final class RootService: NSObject, CleanRootXPC {
             let r = AppleAIAssetsTask.run(dryRun: dryRun)
             log.info("cleanAppleAIAssets exit=\(r.exitCode) bytes=\(r.bytes)")
             reply(r.exitCode, r.output, r.bytes)
+        }
+    }
+
+    func cleanSystemLeftovers(staleDays: Int, includeLogStore: Bool, dryRun: Bool, reply: @escaping (Int32, String) -> Void) {
+        queue.async {
+            log.info("cleanSystemLeftovers staleDays=\(staleDays) logStore=\(includeLogStore) dryRun=\(dryRun)")
+            let r = SystemLeftoversTask.run(staleDays: staleDays, includeLogStore: includeLogStore, dryRun: dryRun)
+            log.info("cleanSystemLeftovers exit=\(r.exitCode)")
+            reply(r.exitCode, r.output)
         }
     }
 

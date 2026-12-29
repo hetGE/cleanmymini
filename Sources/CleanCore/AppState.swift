@@ -61,6 +61,9 @@ public final class AppState {
     public var update: UpdateStatus = UpdateStatus()
     /// The running version's CHANGELOG entry, for the "What's new" window; nil when unknown.
     public var whatsNew: WhatsNew? = nil
+    /// System Integrity Protection guards Apple AI's system model bundles on this Mac (1.1): even
+    /// the root helper cannot remove them, so they are never counted or listed as removable.
+    public var appleAIBundlesProtected: Bool = false
     /// The engine's clock (a dry run can move it); the interface reads "now" from it.
     @ObservationIgnored public var now: @Sendable () -> Date = { Date() }
     public init() {}

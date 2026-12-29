@@ -48,8 +48,16 @@ identifier. GitHub sees your IP address, as it does for any web request
 Only when you click **Update** does the app download that release's zip and checksum from GitHub's
 release downloads. Nothing else in the app uses the network.
 
+## What System leftovers looks at
+
+To find stale items in your temporary folder, the app reads the names, sizes and dates of what is
+there (and in `/private/var/tmp` for simulators' folders), lists the files running processes have
+open (one `lsof` pass), the names of running processes and apps, and the simulators Xcode knows
+(`simctl list devices`). This is used only to decide what is safe to remove, at that moment, and is
+not stored. The preview and the Cleaning log show names from your temporary folder only.
+
 ## The tools it runs
 
 The cleaners run tools that are already on your Mac (Mole, Homebrew, Docker, OrbStack, pnpm, Xcode's
-`simctl`) and commands you write yourself. Homebrew is run with automatic updates turned off. What
+`simctl`), `lsof` (System leftovers) and commands you write yourself. Homebrew is run with automatic updates turned off. What
 those tools do on their own is up to them; see their own privacy notes.

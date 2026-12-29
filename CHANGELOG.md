@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.1.0 (build 12) — System leftovers
+
+- New cleaner, System leftovers: stale temporary, diagnostic, log and cache items. It clears old
+  copies Finder leaves in your temporary folder (often several GB), other stale items there, and
+  the temporary folders of simulators that no longer exist.
+- With the root helper it also clears old crash and diagnostic reports, rotated system logs,
+  temporary cache files and core dumps from the system folders a normal clean cannot reach.
+- An item counts as stale only when it was neither changed nor created in the time you choose:
+  1 day, 1 week (the default) or 1 month (Settings › Cleaner Options). Anything in use, lock
+  files, sockets and databases are left alone, and the preview lists every place first.
+- Optionally trims old archives of the system log as well (off by default).
+- Clearer report and honest estimate when macOS protects Apple AI model bundles: one line per
+  reason, and bundles that cannot be removed on this Mac are no longer counted.
+
 ## 1.0.0 (build 11) — First release
 
 - A menu bar app that watches free space and, when it runs low, clears caches and leftovers you can

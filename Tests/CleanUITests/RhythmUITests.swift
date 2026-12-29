@@ -100,7 +100,7 @@ final class RhythmUITests: XCTestCase {
         let withTrend = PreviewFixtures.monitoringWithTrend()
         withTrend.unavailable = [:]
         withTrend.detected = .everything
-        XCTAssertEqual(Texts.visibleCleaners(withTrend.unavailable).count, 9)
+        XCTAssertEqual(Texts.visibleCleaners(withTrend.unavailable).count, 10)
         let h0 = popoverHeight(plain), h1 = popoverHeight(withTrend)
         print("popover height: \(h0) without the trend, \(h1) with it")
         XCTAssertLessThanOrEqual(h1 - h0, 76)

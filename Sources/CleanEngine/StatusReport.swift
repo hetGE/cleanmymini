@@ -158,6 +158,7 @@ public struct StatusReport: Sendable {
         out.append("  Automatic cleaning \(Self.onOff(s.autoCleanEnabled)), launch at login \(Self.onOff(s.launchAtLogin)), check for updates \(Self.onOff(s.checkForUpdates))")
         out.append("  OrbStack mode \(s.orbMode.rawValue), Apple AI model bundles \(Self.onOff(s.appleAIIncludeModelBundles)), Mole leaves the Trash \(Self.onOff(s.moleLeaveTrash))")
         out.append("  Trash: items older than \(s.trashMinAgeDays) days")
+        out.append("  System leftovers: stale after \(s.systemLeftoversStaleDays) day\(s.systemLeftoversStaleDays == 1 ? "" : "s"), system log archives \(s.systemLeftoversIncludeLogStore ? "trimmed" : "kept")")
         out.append("  Xcode keeps derived data \(s.xcodeKeepDerivedDays == 0 ? "of no project" : "built in the last \(s.xcodeKeepDerivedDays) days"), Homebrew prune \(s.brewPruneDays == 0 ? "all" : "\(s.brewPruneDays) days"), pnpm keeps the store \(Self.onOff(s.pnpmKeepStore)), Mole keeps \(s.moleKeepPaths.count) extra path\(s.moleKeepPaths.count == 1 ? "" : "s")")
         out.append("  Custom cleaners \(s.customCleaners.count) of \(CustomCleaner.maximumCount)")
         out.append("  Cleaning reviewed \(s.cleaningReviewed ? "yes" : "no"), welcome \(Self.welcomeState(done: welcomeDone)), history \(historyCount) clean\(historyCount == 1 ? "" : "s")")

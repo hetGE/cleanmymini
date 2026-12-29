@@ -123,12 +123,60 @@ enum ZipWriter {
     }
 }
 
+/// Removes every temporary folder a test made when that test ends (1.1: they were left behind,
+/// several GB across runs). Registered once, as a test observer, the first time a folder is made.
+final class TempFolders: NSObject, XCTestObservation, @unchecked Sendable {
+    static let shared = TempFolders()
+    private let lock = NSLock()
+    private var folders: [URL] = []
+    private var registered = false
+
+    func track(_ url: URL) {
+        lock.lock()
+        folders.append(url)
+        let register = !registered
+        registered = true
+        lock.unlock()
+        if register {
+            if Thread.isMainThread {
+                XCTestObservationCenter.shared.addTestObserver(self)
+            } else {
+                DispatchQueue.main.sync { XCTestObservationCenter.shared.addTestObserver(self) }
+            }
+        }
+    }
+
+    func testCaseDidFinish(_ testCase: XCTestCase) { removeAll() }
+    func testBundleDidFinish(_ testBundle: Bundle) { removeAll() }
+
+    func removeAll() {
+        lock.lock()
+        let list = folders
+        folders = []
+        lock.unlock()
+        for url in list { Self.remove(url) }
+    }
+
+    /// Removes a folder even when a test left parts of it read-only.
+    static func remove(_ url: URL) {
+        let fm = FileManager.default
+        guard (try? fm.removeItem(at: url)) == nil, fm.fileExists(atPath: url.path) else { return }
+        chmod(url.path, 0o755)
+        if let e = fm.enumerator(atPath: url.path) {
+            for case let rel as String in e { chmod(url.appendingPathComponent(rel).path, 0o755) }
+        }
+        try? fm.removeItem(at: url)
+    }
+}
+
 /// Temporary folders and the real release files of the repository.
 enum Fixtures {
+    /// A new folder in the temporary folder, removed when the current test ends (`TempFolders`).
     static func tempDir(_ name: String = "t") throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("CleanUpdateTests-\(name)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        TempFolders.shared.track(url)
         return url.resolvingSymlinksInPath()
     }
 
