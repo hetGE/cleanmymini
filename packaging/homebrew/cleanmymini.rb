@@ -2,7 +2,7 @@
 # `sha256` below from the zip it builds, so this file always matches the latest notarised release.
 cask "cleanmymini" do
   version "1.0.0"
-  sha256 "a0cd9d4b9dc343b72d8591b6202ef0a6177ee2beeda558188130aaea8f071bf2"
+  sha256 "02fa1d3a02baabf31c3773e31a66dc88e8d72555a463f428c0750e5003259b99"
 
   url "https://github.com/hetGE/cleanmymini/releases/download/v#{version}/CleanMyMini-#{version}.zip"
   name "CleanMyMini"
