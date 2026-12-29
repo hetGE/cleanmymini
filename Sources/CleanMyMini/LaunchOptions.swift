@@ -156,6 +156,10 @@ struct LaunchOptions {
     var updateCheckNow = false
     /// `--update-step-delay N` (dry run only): wait N seconds after each step of an update (screenshots).
     var updateStepDelay: Double? = nil
+    /// `--update-offer X.Y.Z` (dry run only, 1.1.1): stage an offer of that version without a feed.
+    var updateOffer: String? = nil
+    /// `--update-fail verify|network` (dry run only, 1.1.1): Update fails at once that way.
+    var updateFail: String? = nil
     /// `--whats-new` (dry run only): open the "What's new" window about a second after launch.
     var whatsNew = false
     /// `--print-status`: print a read-only status report and exit (works without `--dry-run`).
@@ -417,6 +421,12 @@ struct LaunchOptions {
         }
         if arguments.contains("--update-check-now") {
             if dryRun { updateCheckNow = true } else { ignored.append("--update-check-now") }
+        }
+        if let raw = Self.value(after: "--update-offer", in: arguments) {
+            if dryRun { updateOffer = raw } else { ignored.append("--update-offer") }
+        }
+        if let raw = Self.value(after: "--update-fail", in: arguments) {
+            if dryRun { updateFail = raw == "verify" ? "verify" : "network" } else { ignored.append("--update-fail") }
         }
         if let raw = Self.value(after: "--update-step-delay", in: arguments) {
             if dryRun { updateStepDelay = Double(raw).map { min(max(0, $0), 60) } } else { ignored.append("--update-step-delay") }

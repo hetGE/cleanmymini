@@ -296,8 +296,13 @@ in Spotlight and Siri ("Clean my Mac with CleanMyMini"). They follow the same ru
 
 At launch and once a day (Settings › Updates; on by default, and Check Now), the app asks GitHub for
 the latest release of this repository: one request with the app's name and version, nothing about you
-or your Mac. A newer version shows a calm line in the panel and its notes in Settings › Updates:
-Update, Later or Skip This Version. Nothing installs without a click, and never during a clean.
+or your Mac. A newer version opens a window of its own with its notes: Update, Later or Skip This
+Version. It comes up when the update is found and again at each launch while it is waiting (never
+during a clean or a preview, and never over the welcome or What's new); closing it only puts it
+away until the next launch. Meanwhile a small dot on the menu bar icon and a line at the top of the
+panel (Update, Later, Details…) say an update is waiting, as do one notification per version and
+Settings › Updates. Later hides all of it for a day; Skip This Version for good. Nothing installs
+without a click, and never during a clean.
 
 Update downloads the release from GitHub, checks its size and checksum, unpacks it safely, and
 installs it only if it is this app, newer, signed with the developer's Developer ID and notarised by

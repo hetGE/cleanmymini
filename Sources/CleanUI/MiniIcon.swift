@@ -523,20 +523,45 @@ public enum MiniIconRenderer {
         }
     }
 
-    public static func image(_ frame: MiniIconFrame, device: MacKind = .mini, appearance: NSAppearance) -> NSImage {
+    /// - Parameter updateMarker: draw the small update dot at the top right corner (1.1.1).
+    public static func image(_ frame: MiniIconFrame, device: MacKind = .mini, appearance: NSAppearance,
+                             updateMarker: Bool = false) -> NSImage {
         let items = MiniIconDrawing.items(for: frame, device: device)
         let template = !MiniIconDrawing.hasColour(items)
-        return image(items, palette: template ? .template : .resolved(for: appearance), template: template)
+        return image(items, palette: template ? .template : .resolved(for: appearance), template: template,
+                     updateMarker: updateMarker)
     }
 
-    public static func image(_ items: [MiniIconDrawing.Item], palette: Palette, template: Bool) -> NSImage {
+    public static func image(_ items: [MiniIconDrawing.Item], palette: Palette, template: Bool,
+                             updateMarker: Bool = false) -> NSImage {
         let image = NSImage(size: MiniIconDrawing.size, flipped: true) { _ in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
             paint(items, in: cg, palette: palette)
+            if updateMarker { paintUpdateMarker(in: cg, palette: palette) }
             return true
         }
         image.isTemplate = template
         return image
+    }
+
+    /// The update dot: centre and radius in the 22×18 canvas, and the clear ring around it that
+    /// keeps it apart from the drawing under it.
+    public static let markerCenter = CGPoint(x: 19.9, y: 2.1)
+    public static let markerRadius: CGFloat = 2.0
+    public static let markerGap: CGFloat = 0.9
+
+    /// A dot in the ink colour (template: only its alpha counts, so it follows the menu bar's
+    /// light or dark text like the rest of the icon), cut out of whatever is drawn beneath.
+    static func paintUpdateMarker(in cg: CGContext, palette: Palette) {
+        let c = markerCenter, r = markerRadius, outer = r + markerGap
+        cg.saveGState()
+        cg.setBlendMode(.clear)
+        cg.fillEllipse(in: CGRect(x: c.x - outer, y: c.y - outer, width: 2 * outer, height: 2 * outer))
+        cg.restoreGState()
+        cg.saveGState()
+        cg.setFillColor(palette.ink)
+        cg.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        cg.restoreGState()
     }
 
     /// Paints in the 22×18 canvas, y down (the caller sets up the flip).

@@ -55,6 +55,9 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var lastIconAppearance: NSAppearance.Name?
     /// `--icon-tour`: the icon and title follow a scripted tour instead of the app's state.
     private var tour: MiniIconTour?
+    /// The small update marker at the icon's corner (1.1.1), and the one drawn last.
+    private var updateMarker = false
+    private var lastIconMarker = false
 
     /// - Parameter trace: if given, every popover size change is reported (dry run diagnostics).
     /// - Parameter preferences: the UI preferences; shared with the Settings window.
@@ -121,6 +124,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             }
         }
         observeVisibility()
+        observeUpdateMarker()
         updateStatusItem()
         observeIconPreferences()
         if let app = NSApp {
@@ -334,6 +338,23 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         }
     }
 
+    /// The update marker follows `UpdateStatus.showsMenuBarMarker`, apart from the animated icon's
+    /// inputs, so the tour and the animator are untouched.
+    private func observeUpdateMarker() {
+        let marker = withObservationTracking {
+            state.update.showsMenuBarMarker(now: state.now())
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.observeUpdateMarker() } }
+        }
+        guard marker != updateMarker else { return }
+        updateMarker = marker
+        trace?("icon: update marker \(marker ? "shown" : "hidden")")
+        applyContent()
+    }
+
+    /// Whether the menu bar icon shows the update marker (dry-run diagnostics).
+    public var showsUpdateMarker: Bool { updateMarker }
+
     /// Mirrors what `MenuBarLabel` shows: the Mac icon (animated) and the free-space text.
     private func updateStatusItem() {
         let content = withObservationTracking {
@@ -376,7 +397,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private func applyContent() {
         guard let button = statusItem?.button, let content = currentContent else { return }
         if button.title != content.title { button.title = content.title }
-        button.setAccessibilityLabel(content.accessibilityLabel)
+        button.setAccessibilityLabel(MenuBarLabel.accessibilityLabel(content, updateMarker: updateMarker))
         renderIcon()
     }
 
@@ -399,12 +420,14 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         let appearance = button.effectiveAppearance
         let frame = icon.frame
         let device = preferences.device
+        let marker = updateMarker
         guard frame != lastIconFrame || appearance.name != lastIconAppearance || device != lastIconDevice
-                || button.image == nil else { return }
+                || marker != lastIconMarker || button.image == nil else { return }
         lastIconFrame = frame
         lastIconAppearance = appearance.name
         lastIconDevice = device
-        button.image = MiniIconRenderer.image(frame, device: device, appearance: appearance)
+        lastIconMarker = marker
+        button.image = MiniIconRenderer.image(frame, device: device, appearance: appearance, updateMarker: marker)
     }
 
     /// A ~30 fps timer only while something moves; otherwise at most one wake-up for the next
@@ -576,6 +599,9 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         case welcome
         /// "What's new" after an update (0.8; also from Settings › Updates).
         case whatsNew
+        /// "Update available" (1.1.1): opens by itself while an offer stands; also from the
+        /// panel, Settings › Updates and the notification.
+        case update
 
         var title: String {
             switch self {
@@ -584,6 +610,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             case .log: Texts.logWindowTitle
             case .welcome: Texts.welcomeWindowTitle
             case .whatsNew: "What’s New"
+            case .update: "Update Available"
             }
         }
     }
@@ -616,7 +643,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     private var welcomeModel = WelcomeModel()
     /// Called when the welcome window closes (Done, Skip or its close button).
     public var onWelcomeClosed: (() -> Void)?
-    /// The welcome, Settings and Cleaning log windows that are open (1.1: they bring the Dock icon).
+    /// The welcome, Settings, Cleaning log and update windows that are open (1.1: they bring the Dock icon).
     private var openDockWindows: Set<Kind> = []
     var dockWindowsChanged: ((Set<String>) -> Void)?
 
@@ -678,6 +705,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         switch kind {
         case .welcome: showWelcome()
         case .whatsNew: present(.whatsNew)
+        case .update: showUpdate(byItself: false)
         case .log: showLog(LogWindowRequest())
         case .permissions: showSettings(.permissions)
         case .settings: present(.settings)
@@ -699,6 +727,16 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         permissions.refreshPermissions()
         present(.welcome)
     }
+
+    /// Opens the "Update available" window. `byItself`: not asked for (an offer was found, or a
+    /// launch while one stands): the app comes forward only if macOS lets it (cooperative
+    /// activation), so typing in another app keeps its focus; the window still shows on top.
+    public func showUpdate(byItself: Bool = false) {
+        present(.update, byItself: byItself)
+    }
+
+    /// Called when the update window closes (any way).
+    public var onUpdateWindowClosed: (() -> Void)?
 
     /// Dry run (`--welcome-walk`): the welcome's Continue, and its Done.
     public func advanceWelcome() { welcomeModel.next() }
@@ -749,7 +787,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     /// The Settings window, when it exists (dry-run diagnostics).
     public var settingsWindow: NSWindow? { windows[.settings] }
 
-    private func present(_ kind: Kind) {
+    private func present(_ kind: Kind, byItself: Bool = false) {
         beforeShow?()
         let reused = windows[kind] != nil
         let window = windows[kind] ?? makeWindow(kind)
@@ -772,9 +810,20 @@ public final class AppWindows: NSObject, NSWindowDelegate {
                 window.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        trace?("window: \(kind.rawValue) \(reused ? "reused" : "created") \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow)")
+        if byItself, NSApp.isActive, let key = NSApp.keyWindow, key !== window, key.isVisible {
+            // Someone is working in another of the app's windows: show it, keep their focus.
+            window.orderFront(nil)
+        } else if byItself {
+            // macOS decides whether the app may become active (it does not take focus from an
+            // app being typed in); the window comes to the top either way.
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
+        trace?("window: \(kind.rawValue) \(reused ? "reused" : "created")\(byItself ? " by itself" : "") \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow) active \(NSApp.isActive)")
     }
 
     public func isVisible(_ kind: Kind) -> Bool { windows[kind]?.isVisible ?? false }
@@ -785,6 +834,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         if kind == .main { return makeMainWindow() }
         if kind == .welcome { return makeWelcomeWindow() }
         if kind == .whatsNew { return makeWhatsNewWindow() }
+        if kind == .update { return makeUpdateWindow() }
         let window = NSWindow(contentViewController: makeContent(kind))
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.title = kind.title
@@ -887,6 +937,19 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         return window
     }
 
+    private func makeUpdateWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: UpdateWindowView.windowSize),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.title = Kind.update.title
+        window.isReleasedWhenClosed = false
+        window.identifier = NSUserInterfaceItemIdentifier(Kind.update.rawValue)
+        window.delegate = self
+        window.contentViewController = makeContent(.update)
+        window.setContentSize(UpdateWindowView.windowSize)
+        window.center()
+        return window
+    }
+
     private func makeLogWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.logDefaultSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -941,6 +1004,13 @@ public final class AppWindows: NSObject, NSWindowDelegate {
                 close: { [weak self] in self?.windows[.whatsNew]?.performClose(nil) }))
             controller.sizingOptions = []
             return controller
+        case .update:
+            let controller = NSHostingController(rootView: UpdateWindowView(
+                state: state, updates: updates,
+                icon: preferences.appIcon(appearanceIsDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua),
+                close: { [weak self] in self?.windows[.update]?.performClose(nil) }))
+            controller.sizingOptions = []
+            return controller
         case .log:
             let controller = NSHostingController(rootView: LogWindowView(
                 state: state, model: logModel, actions: actions, toolInfo: toolInfo,
@@ -957,6 +1027,10 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         if window === windows[.welcome] {
             trace?("window: welcome closed on step \(welcomeModel.step.rawValue + 1)")
             onWelcomeClosed?()
+        }
+        if window === windows[.update] {
+            trace?("window: update closed")
+            onUpdateWindowClosed?()
         }
         if let kind = windows.first(where: { $0.value === window })?.key, openDockWindows.remove(kind) != nil {
             // On the next turn: a window opened right after this one closed keeps the Dock icon

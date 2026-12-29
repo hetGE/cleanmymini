@@ -200,6 +200,11 @@ public struct PopoverView: View {
     // MARK: Monitoring
 
     @ViewBuilder private var monitoringBody: some View {
+        // First, so it is the first thing under the free space (1.1.1: it used to come after the
+        // other notes, in their small print).
+        if state.update.showsInPanel(now: state.now()) {
+            UpdatePanelLine(status: state.update, updates: updates, busy: state.previewInProgress)
+        }
         if let notice = Texts.permissionNotice(state.permissions,
                                                appleAIOn: state.settings.enabledCleaners.contains(.appleAI),
                                                trashOn: state.settings.enabledCleaners.contains(.trash) && state.unavailable[.trash] == nil) {
@@ -215,9 +220,6 @@ public struct PopoverView: View {
         if !state.settings.cleaningReviewed {
             Notice(systemImage: "eye", tint: .blue,
                    text: state.settings.autoCleanEnabled ? Texts.firstPreviewNotice : Texts.firstPreviewNoticeManual) { EmptyView() }
-        }
-        if state.update.showsInPanel(now: state.now()) {
-            UpdatePanelLine(status: state.update, updates: updates, openUpdates: { openSettingsPane(.updates) })
         }
         let newCleaners = Texts.newCleanersToMention(state)
         if !newCleaners.isEmpty {

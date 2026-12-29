@@ -174,6 +174,12 @@ final class AppEnvironment {
         weak var weakCoordinator: Coordinator?
         let notifier = UserNotifier(onAnswer: { answer in weakCoordinator?.answer(answer) },
                                     onOpen: { AppEnvironment.shared.menuBar?.showMainInterface() },
+                                    onOpenUpdate: {
+                                        // The update window while the offer is there; otherwise the panel.
+                                        if !AppEnvironment.shared.updater.notificationClicked() {
+                                            AppEnvironment.shared.menuBar?.showMainInterface()
+                                        }
+                                    },
                                     thresholdGB: { threshold.get() })
 
         // Root daemon registration
@@ -454,6 +460,18 @@ final class AppEnvironment {
         updater.appIsBusy = { !coordinator.isIdleForUpdate }
         updater.holdCleaning = { coordinator.holdForUpdate = $0 }
         updater.welcomeOpensAtLaunch = welcomeOpens       // the welcome and What's new never open together
+        let updater = self.updater
+        updater.showUpdateWindowHandler = { byItself in menuBar.windows.showUpdate(byItself: byItself) }
+        updater.isWelcomeOpen = { menuBar.windows.isVisible(.welcome) }
+        updater.isWhatsNewOpen = { menuBar.windows.isVisible(.whatsNew) }
+        updater.isPanelOpen = { menuBar.isPopoverShown }
+        updater.isUpdateWindowOpen = { menuBar.windows.isVisible(.update) }
+        menuBar.windows.onUpdateWindowClosed = { updater.updateWindowDidClose() }
+        let welcomeClosed = menuBar.windows.onWelcomeClosed
+        menuBar.windows.onWelcomeClosed = {
+            welcomeClosed?()
+            updater.welcomeDidClose()
+        }
         updater.start()
     }
 

@@ -84,6 +84,22 @@ final class RenderSnapshots: XCTestCase {
         try write(strip.padding(6).background(Color(white: 0.15)).environment(\.colorScheme, .dark),
                   to: url.appendingPathComponent("menubar-dark.png"))
 
+        // 1.1.1: the same labels with the update marker, for every Mac.
+        let marked: [(String, AppState)] = labels.map { name, s in
+            s.update = PreviewFixtures.sampleUpdate()
+            return (name, s)
+        }
+        let markedStrip = VStack(alignment: .leading, spacing: 8) {
+            ForEach(MacKind.allCases, id: \.self) { device in
+                HStack(spacing: 18) {
+                    ForEach(marked, id: \.0) { _, s in MenuBarLabel(state: s, device: device) }
+                }
+            }
+        }
+        try write(markedStrip.padding(6).background(Color(white: 0.9)).environment(\.colorScheme, .light),
+                  to: url.appendingPathComponent("menubar-update-light.png"))
+        try write(markedStrip.padding(6).background(Color(white: 0.15)).environment(\.colorScheme, .dark),
+                  to: url.appendingPathComponent("menubar-update-dark.png"))
     }
 
     private func write<V: View>(_ view: V, to file: URL) throws {

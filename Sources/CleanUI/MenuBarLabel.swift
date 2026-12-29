@@ -51,15 +51,21 @@ struct MenuBarLabel: View {
         }
     }
 
+    /// The status item's text for VoiceOver, with "Update available" while the marker shows (1.1.1).
+    static func accessibilityLabel(_ content: Content, updateMarker: Bool) -> String {
+        updateMarker ? "\(content.accessibilityLabel). \(UpdateTexts.markerAccessibility)" : content.accessibilityLabel
+    }
+
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let content = Content(state: state)
         let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
         HStack(spacing: 4) {
-            Image(nsImage: MiniIconRenderer.image(MiniIconAnimator.still(content.icon), device: device, appearance: appearance))
+            Image(nsImage: MiniIconRenderer.image(MiniIconAnimator.still(content.icon), device: device, appearance: appearance,
+                                                  updateMarker: state.update.showsMenuBarMarker(now: state.now())))
             Text(content.title).monospacedDigit().fixedSize()
         }
-        .accessibilityLabel(content.accessibilityLabel)
+        .accessibilityLabel(Self.accessibilityLabel(content, updateMarker: state.update.showsMenuBarMarker(now: state.now())))
     }
 }

@@ -72,6 +72,20 @@ final class Updater: UpdateActions {
     var holdCleaning: (Bool) -> Void = { _ in }
     /// The welcome opens at this launch (set before `start()`): What's new then stays closed.
     var welcomeOpensAtLaunch = false
+    /// Opens the "Update available" window (1.1.1); `true`: by itself (set by the app).
+    var showUpdateWindowHandler: (_ byItself: Bool) -> Void = { _ in }
+    /// Which windows are open right now (set by the app): the update window waits for the first three.
+    var isWelcomeOpen: () -> Bool = { false }
+    var isWhatsNewOpen: () -> Bool = { false }
+    var isPanelOpen: () -> Bool = { false }
+    var isUpdateWindowOpen: () -> Bool = { false }
+    /// The welcome of this launch has closed (it may still be about to open before that).
+    private var welcomeClosed = false
+    /// What's new is about to open at this launch.
+    private var whatsNewPending = false
+    /// The version the update window opened for at this launch (by itself or by hand).
+    private var windowShownFor: String?
+    private var windowWaitTimer: Timer?
 
     init(state: AppState, options: LaunchOptions, defaults: UserDefaults, notifier: Notifying, trace: @escaping (String) -> Void) {
         self.state = state
@@ -111,6 +125,7 @@ final class Updater: UpdateActions {
     func start() {
         state.update.currentVersion = running.description
         state.update.lastChecked = record.lastChecked
+        stageOffer()
         // An offer kept from an earlier launch, unless this copy is already that new.
         if let offer = record.offer, let v = SemanticVersion(offer.version), running < v {
             if offer.zipName.isEmpty { offerRefusal = "This release can only be downloaded from its page." }
@@ -130,6 +145,9 @@ final class Updater: UpdateActions {
         RunLoop.main.add(t, forMode: .common)
         timer = t
         DispatchQueue.main.asyncAfter(deadline: .now() + (options.dryRun ? 1 : 10)) { [weak self] in self?.tick(atLaunch: true) }
+        // An offer kept from an earlier launch: the update window, once the launch has settled
+        // (after What's new or the welcome has had its turn).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.considerWindow("launch") }
         if options.updateCheckNow {
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter) { [weak self] in self?.checkForUpdates() }
         }
@@ -153,7 +171,15 @@ final class Updater: UpdateActions {
 
     private func tick(atLaunch: Bool) {
         postPendingNotification()
+        // A Later that has run out: the marker and the panel line come back.
+        if let until = record.laterUntil, until <= Date() {
+            record.laterUntil = nil
+            state.update.laterUntil = nil
+            save()
+        }
         guard state.settings.checkForUpdates, !checking, !state.update.isInstalling else { return }
+        // A staged offer (dry run) is not replaced by what a feed says.
+        if options.dryRun, options.updateOffer != nil { return }
         let now = Date()
         var due = CheckSchedule.next(lastAttempt: record.lastAttempt, failures: record.failures,
                                      rateLimitedUntil: record.rateLimitedUntil, now: now)
@@ -212,6 +238,7 @@ final class Updater: UpdateActions {
                 state.update.check = .available
                 trace("update: \(offer.version) is available (\(offer.zipName), \(offer.zipSize) bytes)")
                 postPendingNotification()
+                considerWindow("offer found")
                 scheduleAutoInstall()
             case .pageOnly(let version, let page, let reason):
                 // Offered, but only as the release page.
@@ -224,6 +251,7 @@ final class Updater: UpdateActions {
                 state.update.check = .available
                 trace("update: \(version) is available, release page only: \(reason)")
                 postPendingNotification()
+                considerWindow("offer found")
             case .upToDate(let latest):
                 record.offer = nil
                 state.update.offer = nil
@@ -311,6 +339,102 @@ final class Updater: UpdateActions {
 
     func showWhatsNew() { showWhatsNewWindow() }
 
+    /// Asked for (panel, Settings, the notification): opens even after it was closed.
+    func showUpdateWindow() {
+        if let offer = record.offer { windowShownFor = offer.version }
+        showUpdateWindowHandler(false)
+    }
+
+    /// The notification was clicked: the update window while there is an offer.
+    func notificationClicked() -> Bool {
+        guard record.offer != nil, state.update.offer != nil else { return false }
+        trace("update: notification clicked; opening the update window")
+        showUpdateWindow()
+        return true
+    }
+
+    // MARK: The update window by itself
+
+    /// The welcome of this launch closed: the update window may follow.
+    func welcomeDidClose() {
+        welcomeClosed = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.considerWindow("welcome closed") }
+    }
+
+    /// The update window closed. Its close button counts as "not now" for this launch only
+    /// (`UpdateWindowRules.closeButton`): nothing is stored, the marker and the panel line stay.
+    func updateWindowDidClose() {
+        trace("update: window closed\(state.update.offerStands(now: Date()) ? "; offer stands (marker stays, opens again at next launch)" : "")")
+    }
+
+    private var windowSituation: UpdateWindowRules.Situation {
+        UpdateWindowRules.Situation(
+            status: state.update, shownThisLaunch: windowShownFor, busy: isBusy,
+            welcomeOpen: isWelcomeOpen() || (welcomeOpensAtLaunch && !welcomeClosed),
+            whatsNewOpen: isWhatsNewOpen() || whatsNewPending,
+            panelOpen: isPanelOpen(), windowOpen: isUpdateWindowOpen())
+    }
+
+    /// Opens the update window by itself when `UpdateWindowRules` says so; asks again every 2 s
+    /// while it says wait.
+    private func considerWindow(_ reason: String) {
+        let situation = windowSituation
+        let decision = UpdateWindowRules.decide(situation, now: Date())
+        switch decision {
+        case .open:
+            windowWaitTimer?.invalidate(); windowWaitTimer = nil
+            guard let offer = record.offer else { return }
+            windowShownFor = offer.version
+            trace("update: opening the update window for \(offer.version) by itself (\(reason))")
+            showUpdateWindowHandler(true)
+        case .wait:
+            guard windowWaitTimer == nil else { return }
+            var why: [String] = []
+            if situation.busy { why.append("busy") }
+            if situation.welcomeOpen { why.append("welcome") }
+            if situation.whatsNewOpen { why.append("what's new") }
+            if situation.panelOpen { why.append("panel open") }
+            trace("update: update window waits (\(why.joined(separator: ", ")))")
+            let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if UpdateWindowRules.decide(self.windowSituation, now: Date()) != .wait {
+                        self.windowWaitTimer?.invalidate(); self.windowWaitTimer = nil
+                        self.considerWindow("\(reason), after waiting")
+                    }
+                }
+            }
+            t.tolerance = 0.5
+            RunLoop.main.add(t, forMode: .common)
+            windowWaitTimer = t
+        case .no:
+            windowWaitTimer?.invalidate(); windowWaitTimer = nil
+        }
+    }
+
+    // MARK: Dry run staging
+
+    /// `--update-offer X.Y.Z` (dry run only): an offer as if a check had found it, without asking
+    /// any feed. Its notes are that version's entry of the bundled CHANGELOG, or sample notes.
+    private func stageOffer() {
+        guard options.dryRun, let raw = options.updateOffer else { return }
+        guard let version = SemanticVersion(raw) else { trace("update: --update-offer \(raw) is not a version"); return }
+        if !(running < version) { trace("update: --update-offer \(raw) is not newer than \(running); add --update-current-version") }
+        var notes = "- Sample note: a newer version is on offer.\n- Sample note: it changes a few things."
+        if let url = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md"),
+           let text = try? String(contentsOf: url, encoding: .utf8),
+           let entry = ReleaseNotes.changelogEntry(text, version: version) {
+            notes = entry.body
+        }
+        let page = URL(string: "https://github.com/hetGE/cleanmymini/releases/tag/v\(version)")!
+        let zip = URL(string: "https://github.com/hetGE/cleanmymini/releases/download/v\(version)/CleanMyMini-\(version).zip")!
+        record.offer = ReleaseOffer(version: version.description, title: "CleanMyMini \(version)", notes: notes, pageURL: page,
+                                    publishedAt: Date(), zipName: "CleanMyMini-\(version).zip", zipURL: zip, zipSize: 5_000_000,
+                                    checksumURL: zip.appendingPathExtension("sha256"), checksumSize: 90)
+        trace("update: staged offer \(version) (--update-offer)")
+        scheduleAutoInstall()
+    }
+
     private var isBusy: Bool {
         switch state.phase {
         case .cleaning, .asking: return true
@@ -323,6 +447,13 @@ final class Updater: UpdateActions {
         if isBusy {
             state.update.install = .failed("Update once CleanMyMini has finished cleaning or previewing.", notVerified: false)
             trace("update: refused while cleaning, previewing or asking")
+            return
+        }
+        if options.dryRun, let fail = options.updateFail {
+            let verify = fail == "verify"
+            state.update.install = .failed(verify ? "The app is not signed by the developer (-67050)." : "The connection was lost.",
+                                           notVerified: verify)
+            trace("update: --update-fail \(fail): failing at once")
             return
         }
         if options.dryRun {
@@ -430,6 +561,9 @@ final class Updater: UpdateActions {
                 if let i = args.firstIndex(of: flag) { args.removeSubrange(i...min(i + 1, args.count - 1)) }
             }
             args.removeAll { $0 == "--whats-new" || $0 == "--update-check-now" }
+            for flag in ["--update-offer", "--update-fail"] {
+                if let i = args.firstIndex(of: flag) { args.removeSubrange(i...min(i + 1, args.count - 1)) }
+            }
             command = Relauncher.directCommand(app: appURL, arguments: args)
         } else {
             command = Relauncher.openCommand(app: appURL)
@@ -475,7 +609,11 @@ final class Updater: UpdateActions {
         trace("update: last launched \(last?.description ?? "never"), now \(running)\(updated ? " (first launch of this version)" : ""); what's new \(opens || forced ? "opens" : "stays closed")\(welcomeOpensAtLaunch ? " (welcome opens)" : "")")
         if updated { onFirstLaunchOfNewVersion() }
         if opens || forced {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.showWhatsNewWindow() }
+            whatsNewPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.showWhatsNewWindow()
+                self?.whatsNewPending = false
+            }
         }
     }
 

@@ -162,7 +162,7 @@ public enum AppVisibility: String, CaseIterable, Sendable, Identifiable {
 /// to that window; when the last of them closes, the chosen visibility applies again. Pure.
 public enum DockDecision {
     /// The windows that bring the Dock icon with them.
-    public static let windowKinds: Set<String> = ["welcome", "settings", "log"]
+    public static let windowKinds: Set<String> = ["welcome", "settings", "log", "update"]
 
     public static func showsDockIcon(_ visibility: AppVisibility, openWindows: Set<String>) -> Bool {
         visibility.presentation.showsDockIcon || !openWindows.isDisjoint(with: windowKinds)

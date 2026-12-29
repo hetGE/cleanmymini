@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1 (build 13) — Updates you can see
+
+- A newer version now opens its own window, with its notes and Update, Later and Skip This Version.
+  It comes up once when the update is found and again at each launch until you update, skip it or
+  choose Later, and never during a clean or a preview.
+- A small dot on the menu bar icon says an update is waiting; it goes away once you update, skip it
+  or choose Later.
+- The update line is now at the top of the panel, with buttons to update, put it off or see the
+  details, and clicking the update notification opens the update window.
+
 ## 1.1.0 (build 12) — System leftovers
 
 - New cleaner, System leftovers: stale temporary, diagnostic, log and cache items. It clears old

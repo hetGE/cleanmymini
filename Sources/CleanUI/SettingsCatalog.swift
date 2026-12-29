@@ -352,7 +352,8 @@ public enum SettingsCatalog {
                                                  "upgrade", "new version"])
         case .updateOffer:
             return e(.updates, "New version", "", ["update", "install", "download", "later", "skip", "release notes",
-                                                   "release page", "new version", "upgrade"], fallback: .updateStatus)
+                                                   "release page", "new version", "upgrade", "show", "update window",
+                                                   "update available"], fallback: .updateStatus)
         case .whatsNew:
             return e(.updates, "What’s new", "The changes in this version.", ["whats new", "what's new", "changes", "changelog",
                                                                               "release notes", "new", "version"])

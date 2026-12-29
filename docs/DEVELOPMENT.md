@@ -354,10 +354,11 @@ pre-releases are ignored).
 **Offer** (`ReleaseFeed.verdict`): the release must have the assets `CleanMyMini-<version>.zip` and
 `CleanMyMini-<version>.zip.sha256`, both `https://github.com/hetGE/cleanmymini/releases/download/…`
 (no credentials, no `..`), the zip at most 64 MB and the checksum file at most 1 KB; otherwise it is
-offered with its release page only. The panel shows "CleanMyMini 0.9 is available." with Update… (opens
-Settings › Updates) and ✕ (Later: hidden for 24 h); Settings shows the first three notes (the body up to
-`## Install`) with Update, Release Page, Later and Skip This Version. One notification per version
-(`notifiedVersion`), none for a skipped one, posted only while no clean, question or preview is open.
+offered with its release page only. Settings shows the first three notes (the body up to `## Install`)
+with Update, Release Page, Show… (the update window), Later and Skip This Version. One notification per
+version (`notifiedVersion`), none for a skipped one, posted only while no clean, question or preview is
+open; clicking it opens the update window (`UserNotifier.clickTarget`; other notifications open the
+panel). See "The update window" (1.1.1) for the window, the panel line and the menu bar marker.
 
 **Install** (`UpdatePipeline`, `ZipArchive`, `CodeVerifier`, `BundleSwap`, `Relauncher`), refused
 (release page instead) while cleaning, asking or previewing, and for a copy that `InstallPlace.refusal`
@@ -408,6 +409,44 @@ build 11). On every first launch of a new version `PermissionCenter.recheckAfter
 older, or registered but not answering, is re-registered once (the daemon exits by itself when its
 binary changes, and launchd starts the new one at the same path); one waiting for approval shows in
 Permissions as before.
+
+### The update window (1.1.1)
+
+1.0 offered an update only through one notification, a small line in the panel and Settings ›
+Updates, which was easy to miss. Now, while an offer *stands* (`UpdateStatus.offerStands`: not
+skipped, no Later in force):
+
+- **Window** (`AppWindows.Kind.update`, `UpdateWindowView` in `UpdatesPane.swift`): app icon, "CleanMyMini
+  1.2 is available", "You have 1.1.", the notes in the same ticked, scrolling list as What's new
+  (`ReleaseNoteList`), a small "Release page" link and Skip This Version, Later (also Esc, as in other
+  apps' update dialogs) and Update
+  (default). Update, Later and Skip are the same `UpdateActions` as Settings › Updates (Later and Skip
+  also close the window). While installing it shows the same progress and failure texts as Settings
+  (`UpdateInstallStatus`), with Hide; when this copy cannot replace itself (outside Applications, a
+  development build) or the download was refused by the checks (`UpdateStatus.releasePageOnly`), the
+  default button is Release Page instead of Update.
+- **By itself** (`UpdateWindowRules.decide`, pure, `UpdateWindowTests`): when an offer is first found
+  and 2.5 s into every launch while one is stored; at most once per launch for a version (opening it by
+  hand counts); never for a skipped or put-off offer or during an update. It *waits* (asked again every
+  2 s) while a clean, question or preview runs, while the welcome is open or still to open at this launch,
+  while What's new is open or about to open, and while the panel is open. Opened by itself it uses
+  cooperative activation (`NSApp.activate()`, then `orderFrontRegardless`): macOS decides whether the app
+  becomes active, so typing in another app keeps the keyboard, and the window is on top either way;
+  while another of the app's windows is key (Settings, say) it only comes to the front, not key.
+  Opened by hand it activates as the other windows do. It brings the Dock icon in "Menu bar only" like the
+  welcome, Settings and the log (`DockDecision.windowKinds`).
+- **Close button** (title bar, or ⌘W): "not now" for this launch only
+  (`UpdateWindowRules.closeButton`): nothing is stored, the window does not come back by itself until
+  the next launch, and the marker and the panel line stay.
+- **Menu bar marker** (`UpdateStatus.showsMenuBarMarker`, drawn by `MiniIconRenderer.paintUpdateMarker`):
+  a 5 pt dot at the icon's top right corner, cut out of the drawing under it by a clear ring, in the ink
+  colour, so template icons stay template (light and dark menu bars) and colour states use the label
+  colour. It is drawn on every frame of every Mac and state, apart from the animator's inputs.
+  VoiceOver: "… free. Update available". Skip, Later and an installed update take it away; a Later that
+  has run out is cleared on the updater's next 15-minute tick, and the marker returns.
+- **Panel line**: first in the panel (it used to come after the permission, error and first-preview
+  notes, in caption size): a tinted, outlined box with the title in semibold, "You have 1.1." and
+  Details… (the window), Later and Update (Release Page where one click is not possible).
 
 ### Preview and the first clean
 
@@ -654,7 +693,7 @@ power log step treats EPERM the same way ("Left alone: … protected by macOS"),
 
 ### The Dock icon while a window is open (1.1)
 
-While the welcome, Settings or the Cleaning log is open, the app is in the Dock even in "Menu bar only"
+While the welcome, Settings, the Cleaning log or (1.1.1) the update window is open, the app is in the Dock even in "Menu bar only"
 (`DockDecision`, pure, `DockDecisionTests`), so the user can always get back to the window; when the
 last of them closes (`AppWindows.windowWillClose`, decided on the next turn so one window closing while
 another opens does not flicker), the chosen visibility applies again. Nothing is re-fronted then.
@@ -917,6 +956,8 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--update-check-now` | Dry run only: press Check Now at the `--open-window-after` time (shows "Could not check" states). |
 | `--update-step-delay N` | Dry run only: wait N s after the download is verified, before installing (screenshots of the progress). |
 | `--whats-new` | Dry run only: open the "What's new" window about a second after launch. |
+| `--update-offer X.Y.Z` | Dry run only (1.1.1): stage an offer of that version as if a check had found it (notes: that version's entry of the bundled CHANGELOG, else two sample lines); no feed is asked at this launch. Use with `--update-current-version` lower than it. The update window opens by itself 2.5 s after launch, the marker and the panel line show. A development build outside Applications shows the release-page-only state; add `--update-allow-any-location` for the Update button. `--open-window update` opens the window by hand. |
+| `--update-fail verify\|network` | Dry run only (1.1.1): Update fails at once, as refused by the checks (`verify`) or as a network failure, so the failed states can be seen (with `--update-auto-install N`). |
 
 In dry run, popover sizes and window openings are printed to stderr (`popover: …`, `window: …`), as are
 the app icon file (`app icon: …`), visibility changes (`visibility: …`), Dock clicks (`reopen: …`), the

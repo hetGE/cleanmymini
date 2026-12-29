@@ -52,7 +52,20 @@ public enum UpdateTexts {
 
     public static func whatsNewTitle(_ w: WhatsNew) -> String { "What’s new in CleanMyMini \(short(w.version))" }
 
+    /// The update window's title (1.1.1).
+    public static func windowTitle(_ offer: UpdateOfferInfo) -> String { "CleanMyMini \(offer.shortVersion) is available" }
+    /// "You have 1.0."
+    public static func youHave(_ status: UpdateStatus) -> String { "You have \(short(status.currentVersion))." }
+    /// This copy cannot replace itself, or the release can only be downloaded from its page.
+    public static func releasePageOnly(_ why: String) -> String { "\(why) Download it from the release page." }
+    /// The menu bar item's accessibility text while an offer stands.
+    public static let markerAccessibility = "Update available"
+
     public static let releasePageButton = "Release Page"
+    public static let releasePageLink = "Release page"
+    public static let showButton = "Show…"
+    public static let detailsButton = "Details…"
+    public static let hideButton = "Hide"
     public static let updateButton = "Update"
     public static let laterButton = "Later"
     public static let skipButton = "Skip This Version"

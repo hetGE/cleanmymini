@@ -7,6 +7,7 @@ import CleanCore
 /// CLEANUI_ICON_SHEET is set to the PNG path, e.g.
 /// `CLEANUI_ICON_SHEET=/tmp/icon/contact.png swift test --filter MiniIconContactSheet`.
 /// CLEANUI_ICON_DEVICES picks the Macs: `all`, or a list such as `studio,imac` (default `mini`).
+/// CLEANUI_ICON_MARKER=1 draws the update marker on every frame (1.1.1).
 /// The Mac mini's sheet keeps the given name; the others get `-<kind>` before the extension
 /// (contact-studio.png), and their single frames a `<kind>-` prefix.
 ///
@@ -123,9 +124,12 @@ final class MiniIconContactSheet: XCTestCase {
     static let lightBar = NSColor(srgbRed: 0xe6 / 255.0, green: 0xe3 / 255.0, blue: 0xde / 255.0, alpha: 1)
     static let darkBar = NSColor(srgbRed: 0x2b / 255.0, green: 0x2c / 255.0, blue: 0x30 / 255.0, alpha: 1)
 
+    /// `CLEANUI_ICON_MARKER=1`: every frame with the update marker (1.1.1).
+    static let updateMarker = ProcessInfo.processInfo.environment["CLEANUI_ICON_MARKER"] != nil
+
     /// The icon as the menu bar shows it on `appearance`: template frames tinted with the ink.
     static func draw(_ frame: MiniIconFrame, device: MacKind = .mini, in rect: NSRect, appearance: NSAppearance) {
-        let image = MiniIconRenderer.image(frame, device: device, appearance: appearance)
+        let image = MiniIconRenderer.image(frame, device: device, appearance: appearance, updateMarker: updateMarker)
         guard let cg = NSGraphicsContext.current?.cgContext else { return }
         cg.saveGState()
         cg.beginTransparencyLayer(auxiliaryInfo: nil)

@@ -10,6 +10,13 @@ import CleanCore
 public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDelegate, @unchecked Sendable {
     public static let questionCategory = "CLEAN_QUESTION"
     public static let questionID = "clean-question"
+    public static let updateID = "update"
+
+    /// What a click on a notification itself opens (1.1.1). Pure; tested.
+    public enum ClickTarget: Equatable { case updateWindow, mainInterface }
+    public static func clickTarget(identifier: String) -> ClickTarget {
+        identifier == updateID ? .updateWindow : .mainInterface
+    }
     static let actionIDs: [UserAnswer: String] = [
         .cleanEverything: "CLEAN_EVERYTHING",
         .skipBusy: "SKIP_BUSY",
@@ -23,6 +30,7 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
 
     private let onAnswer: @MainActor (UserAnswer) -> Void
     private let onOpen: @MainActor () -> Void
+    private let onOpenUpdate: @MainActor () -> Void
     private let thresholdGB: @Sendable () -> Double
     private let log = Logger(subsystem: AppIdentity.bundleID, category: "notifications")
     private let lock = NSLock()
@@ -33,12 +41,16 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
     ///   - onAnswer: called on the main actor when the user picks an action on the question.
     ///   - onOpen: called on the main actor when the user clicks a notification itself (opens the
     ///     popover, or the main window when there is no menu bar item).
+    ///   - onOpenUpdate: called instead of `onOpen` for the "update available" notification (1.1.1:
+    ///     opens the update window).
     ///   - thresholdGB: current threshold, used in the notification wording.
     public init(onAnswer: @escaping @MainActor (UserAnswer) -> Void,
                 onOpen: @escaping @MainActor () -> Void = {},
+                onOpenUpdate: (@MainActor () -> Void)? = nil,
                 thresholdGB: @escaping @Sendable () -> Double = { Settings().thresholdGB }) {
         self.onAnswer = onAnswer
         self.onOpen = onOpen
+        self.onOpenUpdate = onOpenUpdate ?? onOpen
         self.thresholdGB = thresholdGB
         self.center = Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
         super.init()
@@ -87,7 +99,7 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
         case .cleaningFinished:
             identifier = "cleaning"   // replaces "started"
         case .updateAvailable:
-            identifier = "update"
+            identifier = Self.updateID
         }
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { [log] error in
             if let error { log.error("Notification failed: \(error.localizedDescription, privacy: .public)") }
@@ -130,8 +142,8 @@ public final class UserNotifier: NSObject, Notifying, UNUserNotificationCenterDe
         }
         // Clicking the banner itself shows the app (the question stays open there).
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            let onOpen = self.onOpen
-            Task { @MainActor in onOpen() }
+            let open = Self.clickTarget(identifier: response.notification.request.identifier) == .updateWindow ? onOpenUpdate : onOpen
+            Task { @MainActor in open() }
         }
         completionHandler()
     }
