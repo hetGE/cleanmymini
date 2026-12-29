@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.2 (build 14) — Windows that come forward
+
+- Settings, the cleaning log, Review and the other windows now always come to the front when you
+  open them, also right after a clean or after opening and closing another window, from a
+  minimised window, from another Space or over an app in full screen.
+- After an update, CleanMyMini now visibly comes back: What's New opens in front of your other
+  windows, and the app is started again if the first try did not take.
+
 ## 1.1.1 (build 13) — Updates you can see
 
 - A newer version now opens its own window, with its notes and Update, Later and Skip This Version.

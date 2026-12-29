@@ -471,7 +471,9 @@ final class SwapAndRelaunchTests: XCTestCase {
         sleeper.arguments = ["1"]
         try sleeper.run()
         let started = Date()
-        try Relauncher.spawn(waitingFor: sleeper.processIdentifier, command: ["/usr/bin/touch", marker.path])
+        // `touch` is not left running, so the relauncher tries again: one try here.
+        try Relauncher.spawn(waitingFor: sleeper.processIdentifier, expecting: "/usr/bin/touch", retryAfter: 0.1, tries: 1,
+                             command: ["/usr/bin/touch", marker.path])
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "ran before the process exited")
         sleeper.waitUntilExit()
@@ -479,7 +481,50 @@ final class SwapAndRelaunchTests: XCTestCase {
         while !FileManager.default.fileExists(atPath: marker.path) && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
         XCTAssertGreaterThan(Date().timeIntervalSince(started), 0.9)
-        XCTAssertEqual(Relauncher.arguments(waitingFor: 42, command: ["/usr/bin/open", "/Applications/CleanMyMini.app"]).suffix(3),
-                       ["42", "/usr/bin/open", "/Applications/CleanMyMini.app"])
+    }
+
+    func testRelauncherArguments() {
+        let app = URL(fileURLWithPath: "/Applications/CleanMyMini.app")
+        XCTAssertEqual(Relauncher.executablePath(app: app), "/Applications/CleanMyMini.app/Contents/MacOS/CleanMyMini")
+        XCTAssertEqual(Relauncher.arguments(waitingFor: 42, expecting: Relauncher.executablePath(app: app),
+                                            command: Relauncher.openCommand(app: app)).suffix(6),
+                       ["42", "/Applications/CleanMyMini.app/Contents/MacOS/CleanMyMini", "2.0", "3",
+                        "/usr/bin/open", "/Applications/CleanMyMini.app"])
+        XCTAssertEqual(Relauncher.retryAfter, 2)
+        XCTAssertEqual(Relauncher.tries, 3)
+        XCTAssertEqual(Relauncher.arguments(waitingFor: 1, expecting: "/x", tries: 0, command: ["/x"])[7], "1", "at least one try")
+    }
+
+    /// A command that does not leave the app running is run again, `tries` times in all.
+    func testRelauncherTriesAgainWhileTheAppIsNotRunning() throws {
+        let dir = try Fixtures.tempDir("relaunch-retry")
+        let count = dir.appendingPathComponent("count")
+        let launcher = dir.appendingPathComponent("launch.sh")
+        try "#!/bin/sh\necho try >> '\(count.path)'\n".write(to: launcher, atomically: true, encoding: .utf8)
+        chmod(launcher.path, 0o755)
+        let pid = try Relauncher.spawn(waitingFor: 999_999, expecting: dir.appendingPathComponent("NotRunning").path,
+                                       retryAfter: 0.2, tries: 3, command: [launcher.path])
+        var status: Int32 = 0
+        waitpid(pid, &status, 0)
+        let lines = (try? String(contentsOf: count, encoding: .utf8))?.split(separator: "\n") ?? []
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertEqual((status >> 8) & 0xff, 1, "gives up after the last try")
+    }
+
+    /// Once the app's executable runs, the relauncher stops.
+    func testRelauncherStopsOnceTheAppRuns() throws {
+        let dir = try Fixtures.tempDir("relaunch-once")
+        let count = dir.appendingPathComponent("count")
+        let fakeApp = dir.appendingPathComponent("FakeApp")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: fakeApp)
+        let launcher = dir.appendingPathComponent("launch.sh")
+        try "#!/bin/sh\necho try >> '\(count.path)'\nexec '\(fakeApp.path)' 3\n".write(to: launcher, atomically: true, encoding: .utf8)
+        chmod(launcher.path, 0o755)
+        let pid = try Relauncher.spawn(waitingFor: 999_999, expecting: fakeApp.path, retryAfter: 0.5, tries: 3, command: [launcher.path])
+        var status: Int32 = 0
+        waitpid(pid, &status, 0)
+        let lines = (try? String(contentsOf: count, encoding: .utf8))?.split(separator: "\n") ?? []
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual((status >> 8) & 0xff, 0)
     }
 }

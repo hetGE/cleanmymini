@@ -295,6 +295,7 @@ final class AppEnvironment {
             if let w = options.welcomeWalk { msg += " Welcome walk every \(w) s." }
             if let d = options.detect { msg += " Detection faked: \(d.isEmpty ? "none" : d.map(\.rawValue).joined(separator: ","))." }
             if options.settingsCheck { msg += " Settings self-check." }
+            if let w = options.windowCycleCheck { msg += " Window cycle check: \(w.sorted().joined(separator: ","))." }
             if let c = options.customCleaners { msg += " Custom cleaners from \(c)." }
             if let e = options.customEdit { msg += " Opens the editor of \(e)." }
             if !options.probeProcesses.isEmpty { msg += " Processes running: \(options.probeProcesses.sorted().joined(separator: ","))." }
@@ -348,7 +349,10 @@ final class AppEnvironment {
         let menuBar = MenuBarController(state: state, actions: coordinator, permissions: permissions,
                                         preferences: preferences, updates: updater,
                                         quit: { NSApp.terminate(nil) },
-                                        trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil)
+                                        trace: options.dryRun ? { [weak self] in self?.trace($0) } : nil,
+                                        // 1.1.2: window and Dock icon events reach the system log in a real run
+                                        // too (one line each), so a window that did not show can be diagnosed.
+                                        windowTrace: options.dryRun ? nil : { [log] in log.notice("\($0, privacy: .public)") })
         self.menuBar = menuBar
         menuBar.windows.autosavesFrames = !options.dryRun
         if options.appearance == "light" || options.appearance == "dark" { menuBar.setPopoverAppearance(NSApp.appearance) }
@@ -411,6 +415,24 @@ final class AppEnvironment {
             let checkTrace: (String) -> Void = { [weak self] in self?.trace($0) }
             DispatchQueue.main.asyncAfter(deadline: .now() + options.openWindowAfter + 1.5) {
                 SettingsCheck(windows: menuBar.windows, trace: checkTrace).run()
+            }
+        }
+        if let sequences = options.windowCycleCheck {
+            let checkTrace: (String) -> Void = { [weak self] in self?.trace($0) }
+            let coordinator = self.coordinator
+            let state = self.state
+            let startClean: () -> (() -> Bool) = {
+                // The check needs a finished clean, not the first-clean preview.
+                coordinator.allowAutomaticCleaning()
+                let before = state.history.count
+                coordinator.runSingle(.trash)
+                return {
+                    if case .cleaning = state.phase { return false }
+                    return state.history.count > before
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                WindowCycleCheck(menuBar: menuBar, sequences: sequences, startClean: startClean, trace: checkTrace).run()
             }
         }
         if let cleaner = options.openLog {

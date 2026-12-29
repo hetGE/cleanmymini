@@ -392,7 +392,10 @@ Developer ID requirement as an update). Then:
    folder are deleted.
 7. `/bin/sh` in a session of its own waits (at most 30 s) for this pid to exit, then runs `open <app>`
    (a dry run: the bundle's executable with the same test flags, minus `--update-current-version`,
-   `--update-auto-install`, `--update-step-delay`); the app quits.
+   `--update-auto-install`, `--update-step-delay`); the app quits. From 1.1.2 the shell then checks
+   2 s later (`ps`) that a process of the new copy's executable runs, and runs the command again if
+   not, 3 tries in all (`open` can find the old copy still registered and do nothing). What's New
+   after an update is brought in front of other apps' windows like any window the user asked for.
 
 Any failure deletes the staging folder and says so in the panel and Settings: "The update could not be
 verified, so it was not installed. …" (refused by a check) or "The update did not finish. …" (network),
@@ -696,7 +699,7 @@ power log step treats EPERM the same way ("Left alone: … protected by macOS"),
 While the welcome, Settings, the Cleaning log or (1.1.1) the update window is open, the app is in the Dock even in "Menu bar only"
 (`DockDecision`, pure, `DockDecisionTests`), so the user can always get back to the window; when the
 last of them closes (`AppWindows.windowWillClose`, decided on the next turn so one window closing while
-another opens does not flicker), the chosen visibility applies again. Nothing is re-fronted then.
+another opens does not flicker), the chosen visibility applies again. Nothing is re-fronted then. From 1.1.2 every window the app opens is checked right after (at 0, 0.3 and 0.8 s): if it is not visible on the current Space, in front of other apps' windows and (when asked for) key, it is deminiaturised and brought forward again; dropping the Dock icon brings back a window of the app that is still showing (What's New, the main window). Window and Dock icon events (`window:`, `visibility:` lines) go to the system log in real runs too: `log show --predicate 'subsystem == "com.hetge.CleanMyMini"' --info --last 1h | grep -E 'window:|visibility:'`.
 
 ### Test hygiene (1.1)
 
@@ -928,6 +931,7 @@ Run the binary directly: `CleanMyMini.app/Contents/MacOS/CleanMyMini <flags>`.
 | `--settings-search trash` | Dry run only: the Settings sidebar search starts with this text. |
 | `--settings-reveal moleLeaveTrash` | Dry run only: shortly after the first `--open-window`, open that setting's pane and highlight its row (held 30 s for screenshots). Names are the `SettingID` cases in `Sources/CleanUI/SettingsCatalog.swift`. |
 | `--settings-check` | Dry run only: with Settings open, measure every pane for scrolling and drive the sidebar search with synthesized keys (⌘F, typing, arrows, Return, Esc) and the app menu's About item; one `settings-check:` line each on stderr. Steps run one after another; each pane is laid out and measured twice, and a figure that changed between the two is marked `UNSTABLE` (0.9: before, a pane could be credited with the previous pane's height). "spare N pt" is the room left; About fills the pane by design (its content is checked in `SettingsLayoutTests.testAboutFitsTheRealWindow`). `SettingsLayoutTests` takes 7 pt off its offscreen window's room (`realWindowShortfall`), so it is as strict as the real window. |
+| `--window-cycle-check [a,b,c,d,e,f,g]` | Dry run only (1.1.2): opens and closes windows through the paths a user's clicks take (the menu bar item's action, the popover's Settings, Review… and log buttons, the close button) and after every step prints one `window-cycle: PASS\|FAIL` line with the activation policy, whether the app is active, the frontmost app, and per window visible/key/minimised/on the active Space plus the window server's verdict (on screen, under which other app's window). Ends with a summary and exits 1 when a step failed. a) Settings ×4 with 0.2/1/3 s pauses; b) a dry-run clean of the Trash, then the log and Review…; c) log and Settings open together, closed in each order; d) a) and c) with Finder made frontmost before each click; e) a minimised window and one left behind another app, asked for again; f) only What's New at launch (with `--whats-new`; start the app in the background, e.g. from a detached shell or `open -n -g` on a copy, to mimic an update's relaunch); g) waits for another app to be frontmost (e.g. a test window of your own in full screen), then opens Settings and the log over it. No value or `all`: a to e. Use `--show-in menubar --control-socket off`. It shows windows on screen for about a minute. |
 | `--data-dir <absolute dir>` | Dry run only (0.9): a fresh install in a folder of its own: settings in `<dir>/defaults.plist` (a defaults suite of its own, not `com.hetge.CleanMyMini.dryrun`) and history, totals and trend in `<dir>`. A new folder is a truly fresh install; `--print-status --dry-run --data-dir <dir>` reads it. |
 | `--no-stall-monitor` | Dry run only (0.9): no 50 ms main-thread probe (the `main thread: worst stall` lines), to measure idle CPU and wake-ups as a release build has them. |
 | `--appearance light\|dark` | Dry run only: force the app's appearance (screenshots). |

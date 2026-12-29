@@ -38,6 +38,9 @@ struct LaunchOptions {
     /// `--settings-check` (dry run only): after the Settings window opens, measure every pane for
     /// scrolling and drive the search field with synthesized keys (⌘F, typing, arrows, Return); results on stderr.
     var settingsCheck = false
+    /// `--window-cycle-check [a,b,c,d,e,f]` (dry run only, 1.1.2): open and close the windows through
+    /// the popover's buttons and the close button and check each lands in front; nil: off.
+    var windowCycleCheck: Set<String>? = nil
     /// `--appearance light|dark` (dry run only): the app's windows use that appearance (screenshots).
     var appearance: String? = nil
     /// `--dry-run-unavailable mole` (dry run only): these cleaners report "not installed" and are hidden.
@@ -256,6 +259,13 @@ struct LaunchOptions {
         }
         if arguments.contains("--settings-check") {
             if dryRun { settingsCheck = true } else { ignored.append("--settings-check") }
+        }
+        if arguments.contains("--window-cycle-check") {
+            if dryRun {
+                windowCycleCheck = WindowCycleCheck.sequences(Self.value(after: "--window-cycle-check", in: arguments))
+            } else {
+                ignored.append("--window-cycle-check")
+            }
         }
         if let raw = Self.value(after: "--dry-run-unavailable", in: arguments) {
             if dryRun {

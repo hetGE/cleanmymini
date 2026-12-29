@@ -23,6 +23,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private let actions: any AppActions
     private let permissions: any PermissionActions
     private let trace: ((String) -> Void)?
+    /// Window and Dock icon events ("window:", "visibility:"): also in a real run (1.1.2), one line each.
+    private let windowTrace: ((String) -> Void)?
 
     public let windows: AppWindows
     /// nil while Settings › General › Show app in is "Dock only".
@@ -60,14 +62,17 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
     private var lastIconMarker = false
 
     /// - Parameter trace: if given, every popover size change is reported (dry run diagnostics).
+    /// - Parameter windowTrace: window and Dock icon events (the system log in a real run); `trace` when nil.
     /// - Parameter preferences: the UI preferences; shared with the Settings window.
     public init(state: AppState, actions: any AppActions, permissions: any PermissionActions,
                 preferences: UIPreferences? = nil, updates: (any UpdateActions)? = nil,
-                quit: @escaping () -> Void, trace: ((String) -> Void)? = nil) {
+                quit: @escaping () -> Void, trace: ((String) -> Void)? = nil,
+                windowTrace: ((String) -> Void)? = nil) {
         self.state = state
         self.actions = actions
         self.permissions = permissions
         self.trace = trace
+        self.windowTrace = windowTrace ?? trace
         let preferences = preferences ?? UIPreferences()
         self.preferences = preferences
         self.windows = AppWindows(state: state, actions: actions, permissions: permissions,
@@ -94,7 +99,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         windows.beforeShow = { [weak self] in self?.closePopover() }
         windows.showPanel = { [weak self] in self?.showMainInterfaceFromWindow() }
         windows.dockWindowsChanged = { [weak self] open in self?.dockWindowsChanged(open) }
-        windows.trace = trace
+        windows.trace = self.windowTrace
         windows.observePreviews()
 
         popover.contentViewController = hosting
@@ -162,7 +167,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         // The Dock tile shows `applicationIconImage`; set it again once the app is regular.
         lastAppIcon = nil
         applyAppIcon()
-        trace?("visibility: \(visibility.rawValue) (dock \(presentation.showsDockIcon), status item \(presentation.showsStatusItem))")
+        windowTrace?("visibility: \(visibility.rawValue) (dock \(presentation.showsDockIcon), status item \(presentation.showsStatusItem))")
 
         guard !initial, policyChanges, let front else { return }
         // Becoming an accessory app deactivates it and sends its windows behind other apps';
@@ -182,19 +187,27 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
         guard let app = NSApp, let visibility = appliedVisibility else { return }
         let policy = DockDecision.activationPolicy(visibility, openWindows: open)
         guard app.activationPolicy() != policy else { return }
+        // Becoming an accessory app deactivates it and sends its windows behind other apps'. A
+        // window of the app that is still showing (What's New, the main window) was in front a
+        // moment ago: it comes back, as it would in an app that keeps its Dock icon (1.1.2).
+        let wasActive = app.isActive
+        let keep = policy == .accessory && !popover.isShown ? windows.frontWindow : nil
         app.setActivationPolicy(policy)
         if policy == .regular {
             lastAppIcon = nil
             applyAppIcon()
         }
-        trace?("visibility: dock \(policy == .regular) (open windows: \(open.sorted().joined(separator: ",")))")
+        windowTrace?("visibility: dock \(policy == .regular) (open windows: \(open.sorted().joined(separator: ",")))\(keep.map { " keeps \($0.identifier?.rawValue ?? "window") in front" } ?? "")")
+        guard DockDecision.refrontsAfterDroppingDock(wasActive: wasActive, windowStillShowing: keep != nil), let keep else { return }
+        DispatchQueue.main.async { [weak self] in self?.refront(keep) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refront(keep) }
     }
 
     private func refront(_ window: NSWindow) {
         guard window.isVisible, !(window.isKeyWindow && NSApp.isActive) else { return }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        trace?("visibility: re-fronted \(window.identifier?.rawValue ?? "window") key \(window.isKeyWindow) active \(NSApp.isActive)")
+        windowTrace?("visibility: re-fronted \(window.identifier?.rawValue ?? "window") key \(window.isKeyWindow) active \(NSApp.isActive)")
     }
 
     /// Whether the menu bar item exists right now.
@@ -490,6 +503,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
             return
         }
         guard !popover.isShown else { return }
+        windows.stopChecking()
         actions.refreshEstimates()
         permissions.refreshPermissions()
         // LSUIElement app: activate so the popover window becomes key (buttons, Return, Esc, ⌘Q).
@@ -548,6 +562,33 @@ public final class MenuBarController: NSObject, NSPopoverDelegate {
 
     static func describe(_ size: NSSize) -> String {
         "\(Int(size.width.rounded()))×\(Int(size.height.rounded()))"
+    }
+
+    // MARK: Dry-run self-check (`--window-cycle-check`)
+
+    /// The popover's buttons that open a window.
+    public enum PopoverButton {
+        case settings
+        /// The "Review…" banner's button (Settings › Cleaners).
+        case review
+        /// A cleaner row's log button, or the log box's expand button (nil cleaner).
+        case log(CleanerID?)
+    }
+
+    /// Clicks the menu bar item the way a click does (its button's action).
+    public func clickStatusItem() { statusItem?.button?.performClick(nil) }
+
+    /// Calls what the popover's button calls. False when the popover is not shown (no button to press).
+    @discardableResult
+    public func pressPopoverButton(_ button: PopoverButton) -> Bool {
+        guard popover.isShown else { return false }
+        let view = hosting.rootView
+        switch button {
+        case .settings: view.openSettings()
+        case .review: view.openSettingsPane(.cleaners)
+        case .log(let cleaner): view.openLog(LogWindowRequest(cleaner: cleaner))
+        }
+        return true
     }
 }
 
@@ -695,8 +736,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     /// Opening it never touches the run.
     public func showLog(_ request: LogWindowRequest) {
         logModel.open(request, logs: state.logs)
-        present(.log)
-        trace?("window: log on \(request.preview ? "preview" : request.cleaner?.rawValue ?? "current run")")
+        present(.log, detail: " on \(request.preview ? "preview" : request.cleaner?.rawValue ?? "current run")")
     }
 
     /// Brings the window to the front and makes it key, creating it the first time.
@@ -749,8 +789,7 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     public func showSettings(_ pane: SettingsPane? = nil) {
         if let pane { settingsNavigation.open(pane) }
         if !isVisible(.settings) { settingsNavigation.clearSearch() }
-        present(.settings)
-        trace?("window: settings on \(settingsNavigation.pane.rawValue)")
+        present(.settings, detail: " on \(settingsNavigation.pane.rawValue)")
     }
 
     /// Opens Settings › Cleaners with the read-only script viewer of `cleaner`, as its Script… button does.
@@ -787,16 +826,28 @@ public final class AppWindows: NSObject, NSWindowDelegate {
     /// The Settings window, when it exists (dry-run diagnostics).
     public var settingsWindow: NSWindow? { windows[.settings] }
 
-    private func present(_ kind: Kind, byItself: Bool = false) {
+    /// The window of `kind`, when it exists (dry-run diagnostics).
+    public func window(_ kind: Kind) -> NSWindow? { windows[kind] }
+
+    /// Brings `kind` forward, creating it the first time, and makes sure it lands (1.1.2): visible on
+    /// this Space, in front of other apps' windows, and, when asked for, key in the active app.
+    /// Shortly afterwards it looks again (`WindowPresence.verifyDelays`) and brings the window forward
+    /// once more only while it is not where it should be.
+    /// - Parameter detail: added to the one trace line of this opening ("on cleaners").
+    private func present(_ kind: Kind, byItself: Bool = false, detail: String = "") {
         beforeShow?()
         let reused = windows[kind] != nil
         let window = windows[kind] ?? makeWindow(kind)
+        if !reused { window.collectionBehavior.formUnion(Self.spaceBehavior(kind)) }
         windows[kind] = window
+        // The newest request wins: an earlier window still being checked stops being pulled forward.
+        presentation += 1
+        verifying = [kind: presentation]
         if kind == .main, window.isVisible {
             // Already showing: just bring it forward (keeps the OrbStack confirmation).
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            trace?("window: main reused \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow)")
+            bringForward(window, focus: .take)
+            trace?("window: main reused \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow) active \(NSApp.isActive)")
+            verify(kind, window, focus: .take, token: presentation, step: 0)
             return
         }
         // Before activating, so the app is already in the Dock when the window comes forward.
@@ -804,26 +855,109 @@ public final class AppWindows: NSObject, NSWindowDelegate {
         if window.contentViewController == nil {
             let frame = window.frame
             window.contentViewController = makeContent(kind)
-            if kind == .log {
-                window.setFrame(frame, display: false)       // keep the user's size
-            } else {
-                window.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))
-            }
+            // Setting new content sizes the window to the content's view, which a hosting controller
+            // without sizing options reports as zero: the window would come back 0 pt wide, on screen
+            // but invisible (1.1.2: a reopened Settings window did that). Give it its size back.
+            restoreSize(kind, window, previous: frame)
         }
-        if byItself, NSApp.isActive, let key = NSApp.keyWindow, key !== window, key.isVisible {
+        let otherKey = NSApp.keyWindow.map { $0 !== window && $0.isVisible } ?? false
+        let focus = WindowPresence.focus(byItself: byItself, appActive: NSApp.isActive, anotherOwnWindowIsKey: otherKey)
+        bringForward(window, focus: focus)
+        trace?("window: \(kind.rawValue) \(reused ? "reused" : "created")\(byItself ? " by itself" : "")\(detail) \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow) active \(NSApp.isActive) policy \(NSApp.activationPolicy() == .regular ? "regular" : "accessory")")
+        verify(kind, window, focus: focus, token: presentation, step: 0)
+    }
+
+    /// Where a window shows when it is asked for while the user is on another Space (1.1.2): it
+    /// comes to the Space the user is on, also over an app in full screen, instead of staying (or
+    /// sending the user back) where it was last. The resizable log window keeps its own full screen.
+    public static func spaceBehavior(_ kind: Kind) -> NSWindow.CollectionBehavior {
+        kind == .log ? [.moveToActiveSpace] : [.moveToActiveSpace, .fullScreenAuxiliary]
+    }
+
+    /// The content size a window of `kind` is made with (nil: the main window follows its content).
+    static func defaultContentSize(_ kind: Kind) -> NSSize? {
+        switch kind {
+        case .settings, .permissions: SettingsView.windowSize
+        case .log: logDefaultSize
+        case .welcome: WelcomeView.windowSize
+        case .whatsNew: WhatsNewView.windowSize
+        case .update: UpdateWindowView.windowSize
+        case .main: nil
+        }
+    }
+
+    /// Puts `window` back at `previous` (the user's size and place) after its content was replaced,
+    /// or, when that frame is no use, at the size it is made with, keeping its top-left corner.
+    private func restoreSize(_ kind: Kind, _ window: NSWindow, previous: NSRect) {
+        if kind == .main {
+            if let size = window.contentViewController?.view.fittingSize, size.width > 0, size.height > 0 {
+                window.setContentSize(size)
+            }
+            window.setFrameTopLeftPoint(NSPoint(x: previous.minX, y: previous.maxY))
+        } else if !WindowPresence.isCollapsed(previous.size) {
+            window.setFrame(previous, display: false)
+        } else if let size = Self.defaultContentSize(kind) {
+            window.setContentSize(size)
+            window.center()
+        }
+    }
+
+    /// The popover opened (a new click): no window being checked is pulled forward over it.
+    func stopChecking() { verifying = [:] }
+
+    /// Counts `present` calls; `verifying` holds the one whose window is still being checked.
+    private var presentation = 0
+    private var verifying: [Kind: Int] = [:]
+
+    /// Out of the Dock, onto this Space, in front of every app's windows; key when `focus` allows.
+    private func bringForward(_ window: NSWindow, focus: WindowPresence.Focus) {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        switch focus {
+        case .keep:
             // Someone is working in another of the app's windows: show it, keep their focus.
-            window.orderFront(nil)
-        } else if byItself {
+            window.orderFrontRegardless()
+        case .ifAllowed:
             // macOS decides whether the app may become active (it does not take focus from an
             // app being typed in); the window comes to the top either way.
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
-        } else {
+        case .take:
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
+            // On top even if macOS has not (yet) let the app become active: an inactive app's
+            // `makeKeyAndOrderFront` leaves the window behind the active app's windows.
+            window.orderFrontRegardless()
         }
-        trace?("window: \(kind.rawValue) \(reused ? "reused" : "created")\(byItself ? " by itself" : "") \(MenuBarController.describe(window.frame.size)) key \(window.isKeyWindow) active \(NSApp.isActive)")
+    }
+
+    /// Looks whether `window` landed, `WindowPresence.verifyDelays[step]` s after it was presented,
+    /// and brings it forward again if not. Stops when the window is in place, was closed or
+    /// minimised, or another window was asked for since.
+    private func verify(_ kind: Kind, _ window: NSWindow, focus: WindowPresence.Focus, token: Int, step: Int) {
+        let delays = WindowPresence.verifyDelays
+        let last = step >= delays.count
+        let wait = last ? WindowPresence.finalLook - (delays.last ?? 0) : delays[step] - (step > 0 ? delays[step - 1] : 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, wait)) { [weak self] in
+            guard let self, self.verifying[kind] == token, self.windows[kind] === window else { return }
+            let reading = WindowPresence.read(window)
+            let problems = WindowPresence.problems(reading, byItself: focus != .take)
+            guard !problems.isEmpty else {
+                self.verifying[kind] = nil
+                if step > 0 { self.trace?("window: \(kind.rawValue) in front after another try") }
+                return
+            }
+            let what = WindowPresence.describe(reading, byItself: focus != .take)
+            if last {
+                self.verifying[kind] = nil
+                self.trace?("window: \(kind.rawValue) still not in front (\(what))")
+                return
+            }
+            self.trace?("window: \(kind.rawValue) not in front after \(Int(delays[step] * 1000)) ms (\(what)); bringing it forward again")
+            if problems.contains(.collapsed) { self.restoreSize(kind, window, previous: .zero) }
+            self.bringForward(window, focus: focus)
+            self.verify(kind, window, focus: focus, token: token, step: step + 1)
+        }
     }
 
     public func isVisible(_ kind: Kind) -> Bool { windows[kind]?.isVisible ?? false }
@@ -1032,16 +1166,42 @@ public final class AppWindows: NSObject, NSWindowDelegate {
             trace?("window: update closed")
             onUpdateWindowClosed?()
         }
-        if let kind = windows.first(where: { $0.value === window })?.key, openDockWindows.remove(kind) != nil {
+        let kind = windows.first(where: { $0.value === window })?.key
+        if let kind {
+            verifying[kind] = nil
+            if kind != .welcome && kind != .update { trace?("window: \(kind.rawValue) closed") }
+        }
+        if let kind, openDockWindows.remove(kind) != nil {
             // On the next turn: a window opened right after this one closed keeps the Dock icon
             // without it disappearing and coming back.
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.dockWindowsChanged?(Set(self.openDockWindows.map(\.rawValue)))
-            }
+            DispatchQueue.main.async { [weak self] in self?.settleDockWindows() }
         }
-        // Drop the SwiftUI content (stops its tasks); the window itself is kept for reuse.
-        DispatchQueue.main.async { window.contentViewController = nil }
+        // Drop the SwiftUI content (stops its tasks); the window itself is kept for reuse. Not when
+        // it was opened again in the same turn: `present` kept the content it found.
+        DispatchQueue.main.async {
+            guard !window.isVisible, !window.isMiniaturized else { return }
+            window.contentViewController = nil
+        }
+    }
+
+    /// The user minimised a window: it is not pulled out of the Dock again by a pending check.
+    public func windowWillMiniaturize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let kind = windows.first(where: { $0.value === window })?.key else { return }
+        verifying[kind] = nil
+    }
+
+    /// Tells the menu bar controller which Dock windows are still open, and which of the app's
+    /// windows is in front among those still showing (`AppWindows.frontWindow`), so dropping the
+    /// Dock icon can bring that one back.
+    private func settleDockWindows() {
+        dockWindowsChanged?(Set(openDockWindows.map(\.rawValue)))
+    }
+
+    /// The frontmost of the app's own windows that is showing (not minimised), if any.
+    var frontWindow: NSWindow? {
+        let own = Set(windows.values.map(ObjectIdentifier.init))
+        return NSApp.orderedWindows.first { own.contains(ObjectIdentifier($0)) && $0.isVisible && !$0.isMiniaturized }
     }
 }
 

@@ -171,6 +171,14 @@ public enum DockDecision {
     public static func activationPolicy(_ visibility: AppVisibility, openWindows: Set<String>) -> NSApplication.ActivationPolicy {
         showsDockIcon(visibility, openWindows: openWindows) ? .regular : .accessory
     }
+
+    /// Dropping the Dock icon deactivates the app and sends its windows behind other apps'. When the
+    /// app was active and one of its windows is still showing (What's New, the main window), that
+    /// window is brought back in front (1.1.2); otherwise the app lets go, as any app does when its
+    /// last window closes.
+    public static func refrontsAfterDroppingDock(wasActive: Bool, windowStillShowing: Bool) -> Bool {
+        wasActive && windowStillShowing
+    }
 }
 
 /// The app's UI preferences, kept in user defaults outside CleanCore's Settings:

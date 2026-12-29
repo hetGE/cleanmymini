@@ -569,8 +569,9 @@ final class Updater: UpdateActions {
             command = Relauncher.openCommand(app: appURL)
         }
         do {
-            let child = try Relauncher.spawn(waitingFor: getpid(), command: command)
-            trace("update: relauncher pid \(child) waits for pid \(getpid()), then runs \(command.joined(separator: " "))")
+            let executable = Relauncher.executablePath(app: appURL)
+            let child = try Relauncher.spawn(waitingFor: getpid(), expecting: executable, command: command)
+            trace("update: relauncher pid \(child) waits for pid \(getpid()), then runs \(command.joined(separator: " ")) (again after \(Int(Relauncher.retryAfter)) s while \(executable) is not running, \(Relauncher.tries) tries)")
         } catch {
             state.update.install = .failed("Installed. Open CleanMyMini again to finish.", notVerified: false)
             trace("update: relauncher failed: \(error)")

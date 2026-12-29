@@ -98,28 +98,54 @@ public enum BundleSwap {
 }
 
 /// Starts the new copy once this process has quit: a tiny shell, in a session of its own (so it
-/// outlives the app), waits for this pid to exit (at most 30 s), then runs `command`.
+/// outlives the app), waits for this pid to exit (at most 30 s), then runs `command`. If no process
+/// of the new copy's executable is running `retryAfter` s later (`open` can find the old copy still
+/// registered as running and do nothing), it runs `command` again, `tries` times in all (1.1.2).
 public enum Relauncher {
-    static let script = "pid=$1; shift; i=0; while /bin/kill -0 \"$pid\" 2>/dev/null && [ $i -lt 300 ]; do /bin/sleep 0.1; i=$((i+1)); done; exec \"$@\""
+    /// $1 the pid to wait for, $2 the executable that must be running afterwards, $3 seconds
+    /// between tries, $4 tries; then the command. Exits 0 once the executable runs, 1 otherwise.
+    static let script = """
+        pid=$1; exe=$2; pause=$3; tries=$4; shift 4; i=0
+        while /bin/kill -0 "$pid" 2>/dev/null && [ $i -lt 300 ]; do /bin/sleep 0.1; i=$((i+1)); done
+        n=0
+        while [ $n -lt "$tries" ]; do
+          n=$((n+1))
+          "$@" </dev/null &
+          /bin/sleep "$pause"
+          if /bin/ps -axww -o comm= | /usr/bin/grep -qxF -- "$exe"; then exit 0; fi
+          echo "relauncher: $exe is not running after try $n" >&2
+        done
+        exit 1
+        """
+
+    public static let retryAfter: Double = 2
+    public static let tries = 3
 
     /// `open <app>` for an installed copy.
     public static func openCommand(app: URL) -> [String] { ["/usr/bin/open", app.path] }
 
     /// The bundle's executable with `arguments` (dry run: the new copy runs with the same test flags).
     public static func directCommand(app: URL, executable: String = "CleanMyMini", arguments: [String]) -> [String] {
-        [app.appendingPathComponent("Contents/MacOS/\(executable)").path] + arguments
+        [executablePath(app: app, executable: executable)] + arguments
+    }
+
+    /// The path the new copy's process runs from (what `ps` lists for it).
+    public static func executablePath(app: URL, executable: String = "CleanMyMini") -> String {
+        app.appendingPathComponent("Contents/MacOS/\(executable)").path
     }
 
     /// The shell's arguments (for tests and the dry run's log).
-    public static func arguments(waitingFor pid: pid_t, command: [String]) -> [String] {
-        ["/bin/sh", "-c", script, "sh", String(pid)] + command
+    public static func arguments(waitingFor pid: pid_t, expecting executable: String, retryAfter: Double = retryAfter,
+                                 tries: Int = tries, command: [String]) -> [String] {
+        ["/bin/sh", "-c", script, "sh", String(pid), executable, String(retryAfter), String(max(1, tries))] + command
     }
 
     /// Spawns the waiter and returns its pid. stdin is /dev/null; stdout and stderr are this
     /// process's (a dry run's log keeps going).
     @discardableResult
-    public static func spawn(waitingFor pid: pid_t, command: [String]) throws -> pid_t {
-        let argv = arguments(waitingFor: pid, command: command)
+    public static func spawn(waitingFor pid: pid_t, expecting executable: String, retryAfter: Double = retryAfter,
+                             tries: Int = tries, command: [String]) throws -> pid_t {
+        let argv = arguments(waitingFor: pid, expecting: executable, retryAfter: retryAfter, tries: tries, command: command)
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
